@@ -7,7 +7,7 @@ use tokio::sync::broadcast;
 pub const DEFAULT_ROOTFS: &str = "/data/local/agy-rootfs";
 pub const DEFAULT_WORKSPACE: &str = "/sdcard";
 pub const DEFAULT_ROOTFS_URL: &str =
-    "https://cloud-images.ubuntu.com/minimal/releases/noble/release/ubuntu-24.04-minimal-cloudimg-arm64-root.tar.xz";
+    "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz";
 
 /// Run a shell command with Android root (`su -M -c ...`) so mount namespaces are global.
 pub async fn run_su(cmd: &str) -> Result<(bool, String)> {
@@ -153,7 +153,7 @@ pub async fn bootstrap_rootfs(
         r#"
         set -e
         ROOTFS="{rootfs}"
-        TAR="/data/local/tmp/agy-rootfs.tar"
+        TAR="/data/local/tmp/agy-rootfs.tar.gz"
         echo "[1/4] Preparing $ROOTFS ..."
         mkdir -p "$ROOTFS" /data/local/tmp
         echo "[2/4] Downloading ARM64 rootfs from {url} ..."
@@ -165,8 +165,8 @@ pub async fn bootstrap_rootfs(
           echo "ERROR: neither curl nor wget found on Android host" >&2
           exit 1
         fi
-        echo "[3/4] Extracting rootfs (this may take 30-60s) ..."
-        tar -xf "$TAR" -C "$ROOTFS"
+        echo "[3/4] Extracting rootfs (gzip, Toybox native) ..."
+        tar -xzf "$TAR" -C "$ROOTFS"
         rm -f "$TAR"
         echo "[4/4] Configuring DNS & mounts ..."
         mkdir -p "$ROOTFS/etc"
