@@ -432,7 +432,8 @@ class CoreClient {
 
   void dispose() {
     _ws?.sink.close();
-    _daemon?.kill();
+    // Intentionally keep libagy_core.so running so returning to the app
+    // reconnects to the existing ACP session immediately without restarting.
     _eventCtrl.close();
   }
 }
