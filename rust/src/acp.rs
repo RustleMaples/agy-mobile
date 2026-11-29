@@ -1,5 +1,5 @@
 use crate::chroot::{chroot_shell_cmd, ensure_mounted};
-use crate::types::{CoreEvent, PermissionOption};
+use crate::types::{CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, SessionMeta};
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -18,6 +18,7 @@ pub struct AcpSession {
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     pub session_id: String,
     pub workspace: String,
+    pub meta: Mutex<SessionMeta>,
 }
 
 impl AcpSession {
@@ -51,7 +52,6 @@ impl AcpSession {
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>> =
             Arc::new(Mutex::new(HashMap::new()));
 
-        // Forward stderr lines to SetupLog
         let tx_err = tx.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stderr).lines();
@@ -62,7 +62,6 @@ impl AcpSession {
             }
         });
 
-        // Parse NDJSON JSON-RPC 2.0 messages from stdout
         let pending_reader = Arc::clone(&pending);
         let tx_reader = tx.clone();
         tokio::spawn(async move {
@@ -80,7 +79,6 @@ impl AcpSession {
                     }
                 };
 
-                // Case 1: Response to our client->agent request (has `id`, no `method`)
                 if msg.get("method").is_none() && msg.get("id").is_some() {
                     if let Some(id) = msg.get("id").and_then(|v| v.as_u64()) {
                         let waiter = pending_reader.lock().await.remove(&id);
@@ -95,20 +93,15 @@ impl AcpSession {
                     continue;
                 }
 
-                // Case 2: Notification or agent->client request
                 if let Some(method) = msg.get("method").and_then(|v| v.as_str()) {
                     let params = msg.get("params").cloned().unwrap_or(Value::Null);
                     match method {
-                        "session/update" => {
-                            handle_session_update(&params, &tx_reader);
-                        }
+                        "session/update" => handle_session_update(&params, &tx_reader),
                         "session/request_permission" => {
                             let rpc_id = msg.get("id").cloned().unwrap_or(Value::Null);
                             handle_permission_request(rpc_id, &params, &tx_reader);
                         }
-                        other => {
-                            info!("unhandled ACP method: {other}");
-                        }
+                        other => info!("unhandled ACP method: {other}"),
                     }
                 }
             }
@@ -117,6 +110,16 @@ impl AcpSession {
             });
         });
 
+        let empty_meta = SessionMeta {
+            session_id: String::new(),
+            workspace: workspace.to_string(),
+            tier_name: String::new(),
+            current_model: String::new(),
+            models: Vec::new(),
+            current_mode: "default".to_string(),
+            modes: Vec::new(),
+        };
+
         let temp = Arc::new(Self {
             child: Mutex::new(child),
             stdin: Mutex::new(stdin),
@@ -124,18 +127,15 @@ impl AcpSession {
             pending,
             session_id: String::new(),
             workspace: workspace.to_string(),
+            meta: Mutex::new(empty_meta),
         });
 
-        // 1. ACP initialize handshake
         let _init_res = temp
             .request(
                 "initialize",
                 json!({
                     "protocolVersion": 1,
-                    "clientInfo": {
-                        "name": "agy-mobile",
-                        "version": "0.1.0"
-                    },
+                    "clientInfo": { "name": "agy-mobile", "version": "0.2.0" },
                     "clientCapabilities": {
                         "fs": { "readTextFile": false, "writeTextFile": false }
                     }
@@ -144,7 +144,6 @@ impl AcpSession {
             .await
             .context("ACP initialize failed")?;
 
-        // 2. Create ACP session
         let sess_res = temp
             .request(
                 "session/new",
@@ -156,23 +155,50 @@ impl AcpSession {
             .await
             .context("ACP session/new failed")?;
 
-        let session_id = sess_res
-            .get("sessionId")
-            .and_then(|v| v.as_str())
-            .unwrap_or("default")
-            .to_string();
+        let meta = parse_session_meta(&sess_res, workspace);
+        let session_id = meta.session_id.clone();
 
-        // Build final Arc with populated session_id
         let mut inner = Arc::try_unwrap(temp).map_err(|_| anyhow!("arc unwrap failed"))?;
-        inner.session_id = session_id.clone();
+        inner.session_id = session_id;
+        inner.meta = Mutex::new(meta.clone());
         let session = Arc::new(inner);
 
-        let _ = tx.send(CoreEvent::SessionStarted {
-            session_id,
-            workspace: workspace.to_string(),
-        });
-
+        let _ = tx.send(CoreEvent::SessionStarted { meta });
         Ok(session)
+    }
+
+    pub async fn set_model(&self, model_id: &str) -> Result<SessionMeta> {
+        let _ = self
+            .request(
+                "session/set_model",
+                json!({
+                    "sessionId": self.session_id,
+                    "modelId": model_id
+                }),
+            )
+            .await?;
+        let mut m = self.meta.lock().await;
+        m.current_model = model_id.to_string();
+        Ok(m.clone())
+    }
+
+    pub async fn set_mode(&self, mode_id: &str) -> Result<SessionMeta> {
+        let _ = self
+            .request(
+                "session/set_mode",
+                json!({
+                    "sessionId": self.session_id,
+                    "modeId": mode_id
+                }),
+            )
+            .await?;
+        let mut m = self.meta.lock().await;
+        m.current_mode = mode_id.to_string();
+        Ok(m.clone())
+    }
+
+    pub async fn get_meta(&self) -> SessionMeta {
+        self.meta.lock().await.clone()
     }
 
     pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
@@ -247,11 +273,8 @@ impl AcpSession {
     }
 
     pub async fn cancel(&self) -> Result<()> {
-        self.notify(
-            "session/cancel",
-            json!({ "sessionId": self.session_id }),
-        )
-        .await
+        self.notify("session/cancel", json!({ "sessionId": self.session_id }))
+            .await
     }
 
     pub async fn stop(&self) {
@@ -266,6 +289,70 @@ impl AcpSession {
         stdin.write_all(line.as_bytes()).await?;
         stdin.flush().await?;
         Ok(())
+    }
+}
+
+fn parse_session_meta(v: &Value, workspace: &str) -> SessionMeta {
+    let session_id = v
+        .get("sessionId")
+        .and_then(|x| x.as_str())
+        .unwrap_or("default")
+        .to_string();
+    let tier_name = v
+        .pointer("/_meta/antigravity/tier/name")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let current_model = v
+        .pointer("/models/currentModelId")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
+    let models = v
+        .pointer("/models/availableModels")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|m| ModelInfo {
+                    id: m.get("modelId").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    name: m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                })
+                .filter(|m| !m.id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+    let current_mode = v
+        .pointer("/modes/currentModeId")
+        .and_then(|x| x.as_str())
+        .unwrap_or("default")
+        .to_string();
+    let modes = v
+        .pointer("/modes/availableModes")
+        .and_then(|x| x.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|m| ModeInfo {
+                    id: m.get("id").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    name: m.get("name").and_then(|x| x.as_str()).unwrap_or("").to_string(),
+                    description: m
+                        .get("description")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                })
+                .filter(|m| !m.id.is_empty())
+                .collect()
+        })
+        .unwrap_or_default();
+
+    SessionMeta {
+        session_id,
+        workspace: workspace.to_string(),
+        tier_name,
+        current_model,
+        models,
+        current_mode,
+        modes,
     }
 }
 
@@ -313,6 +400,48 @@ fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
                 kind: tool_kind,
                 raw_input,
                 raw_output,
+            });
+        }
+        "plan" => {
+            let steps = update
+                .get("entries")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(|e| PlanStep {
+                            content: e
+                                .get("content")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            status: e
+                                .get("status")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("pending")
+                                .to_string(),
+                            priority: e
+                                .get("priority")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("medium")
+                                .to_string(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            let _ = tx.send(CoreEvent::PlanUpdate { steps });
+        }
+        "usage_update" => {
+            let used = update.get("used").and_then(|v| v.as_u64());
+            let size = update.get("size").and_then(|v| v.as_u64());
+            let quota_text = update
+                .pointer("/_meta/antigravity/quota")
+                .or_else(|| update.get("quota"))
+                .map(|q| q.to_string());
+            let _ = tx.send(CoreEvent::UsageUpdate {
+                used,
+                size,
+                quota_text,
+                raw: update.clone(),
             });
         }
         _ => {}

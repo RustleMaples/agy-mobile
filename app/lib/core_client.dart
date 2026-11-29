@@ -63,6 +63,76 @@ class PermissionOption {
       );
 }
 
+class ModelInfo {
+  final String id;
+  final String name;
+  const ModelInfo({required this.id, required this.name});
+  factory ModelInfo.fromJson(Map<String, dynamic> j) => ModelInfo(
+        id: (j['id'] ?? '').toString(),
+        name: (j['name'] ?? j['id'] ?? '').toString(),
+      );
+}
+
+class ModeInfo {
+  final String id;
+  final String name;
+  final String description;
+  const ModeInfo({required this.id, required this.name, required this.description});
+  factory ModeInfo.fromJson(Map<String, dynamic> j) => ModeInfo(
+        id: (j['id'] ?? '').toString(),
+        name: (j['name'] ?? j['id'] ?? '').toString(),
+        description: (j['description'] ?? '').toString(),
+      );
+}
+
+class PlanStep {
+  final String content;
+  final String status;
+  final String priority;
+  const PlanStep({required this.content, required this.status, required this.priority});
+  factory PlanStep.fromJson(Map<String, dynamic> j) => PlanStep(
+        content: (j['content'] ?? '').toString(),
+        status: (j['status'] ?? 'pending').toString(),
+        priority: (j['priority'] ?? 'medium').toString(),
+      );
+}
+
+class SessionMeta {
+  final String sessionId;
+  final String workspace;
+  final String tierName;
+  final String currentModel;
+  final List<ModelInfo> models;
+  final String currentMode;
+  final List<ModeInfo> modes;
+
+  const SessionMeta({
+    this.sessionId = '',
+    this.workspace = '/sdcard',
+    this.tierName = '',
+    this.currentModel = '',
+    this.models = const [],
+    this.currentMode = 'default',
+    this.modes = const [],
+  });
+
+  factory SessionMeta.fromJson(Map<String, dynamic> j) => SessionMeta(
+        sessionId: (j['session_id'] ?? '').toString(),
+        workspace: (j['workspace'] ?? '/sdcard').toString(),
+        tierName: (j['tier_name'] ?? '').toString(),
+        currentModel: (j['current_model'] ?? '').toString(),
+        models: (j['models'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(ModelInfo.fromJson)
+            .toList(),
+        currentMode: (j['current_mode'] ?? 'default').toString(),
+        modes: (j['modes'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(ModeInfo.fromJson)
+            .toList(),
+      );
+}
+
 class CoreClient {
   static const _channel = MethodChannel('agy.mobile/core');
   static const String baseUrl = 'http://127.0.0.1:18421';
@@ -194,7 +264,7 @@ class CoreClient {
     }
   }
 
-  Future<Map<String, dynamic>> startSession({
+  Future<SessionMeta> startSession({
     required String workspace,
     bool skipPermissions = false,
   }) async {
@@ -210,7 +280,40 @@ class CoreClient {
     if (res.statusCode != 200) {
       throw Exception(body['error'] ?? 'Failed to start session');
     }
-    return body;
+    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
+  }
+
+  Future<SessionMeta?> getSessionMeta() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/session/meta'));
+    if (res.statusCode != 200) return null;
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
+  }
+
+  Future<SessionMeta> setModel(String modelId) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/session/model'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'model_id': modelId}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? 'Failed to set model');
+    }
+    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
+  }
+
+  Future<SessionMeta> setMode(String modeId) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/session/mode'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'mode_id': modeId}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? 'Failed to set mode');
+    }
+    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
 
   Future<void> sendPrompt(String text) async {

@@ -16,6 +16,37 @@ pub struct EnvStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ModeInfo {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PlanStep {
+    pub content: String,
+    pub status: String,
+    pub priority: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionMeta {
+    pub session_id: String,
+    pub workspace: String,
+    pub tier_name: String,
+    pub current_model: String,
+    pub models: Vec<ModelInfo>,
+    pub current_mode: String,
+    pub modes: Vec<ModeInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum CoreEvent {
     StatusChanged {
@@ -28,8 +59,7 @@ pub enum CoreEvent {
         url: String,
     },
     SessionStarted {
-        session_id: String,
-        workspace: String,
+        meta: SessionMeta,
     },
     AgentTextChunk {
         text: String,
@@ -44,6 +74,15 @@ pub enum CoreEvent {
         kind: Option<String>,
         raw_input: Option<Value>,
         raw_output: Option<Value>,
+    },
+    PlanUpdate {
+        steps: Vec<PlanStep>,
+    },
+    UsageUpdate {
+        used: Option<u64>,
+        size: Option<u64>,
+        quota_text: Option<String>,
+        raw: Value,
     },
     PermissionRequest {
         rpc_id: Value,

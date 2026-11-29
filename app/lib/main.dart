@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
@@ -9,20 +10,36 @@ void main() {
   runApp(const AgyMobileApp());
 }
 
-class AgyMobileApp extends StatelessWidget {
+class AgyMobileApp extends StatefulWidget {
   const AgyMobileApp({super.key});
+
+  @override
+  State<AgyMobileApp> createState() => _AgyMobileAppState();
+}
+
+class _AgyMobileAppState extends State<AgyMobileApp> {
+  ThemeMode _themeMode = ThemeMode.system;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'AGY Mobile',
       debugShowCheckedModeBanner: false,
+      themeMode: _themeMode,
       theme: ThemeData(
+        useMaterial3: true,
+        colorSchemeSeed: const Color(0xFF4285F4),
+        brightness: Brightness.light,
+      ),
+      darkTheme: ThemeData(
         useMaterial3: true,
         colorSchemeSeed: const Color(0xFF4285F4),
         brightness: Brightness.dark,
       ),
-      home: const HomeShell(),
+      home: HomeShell(
+        themeMode: _themeMode,
+        onThemeChanged: (m) => setState(() => _themeMode = m),
+      ),
     );
   }
 }
@@ -45,7 +62,8 @@ class ToolCallItem {
   final String id;
   String title;
   String status;
-  ToolCallItem({required this.id, required this.title, required this.status});
+  String? detail;
+  ToolCallItem({required this.id, required this.title, required this.status, this.detail});
 }
 
 class PendingPermission {
@@ -56,7 +74,14 @@ class PendingPermission {
 }
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+  final ThemeMode themeMode;
+  final ValueChanged<ThemeMode> onThemeChanged;
+
+  const HomeShell({
+    super.key,
+    required this.themeMode,
+    required this.onThemeChanged,
+  });
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -72,6 +97,11 @@ class _HomeShellState extends State<HomeShell> {
 
   int _tab = 0;
   EnvStatus _status = const EnvStatus();
+  SessionMeta? _meta;
+  List<PlanStep> _planSteps = const [];
+  int? _ctxUsed;
+  int? _ctxSize;
+  String? _quotaText;
   bool _busy = false;
   bool _skipPermissions = false;
   String? _loginUrl;
@@ -90,6 +120,10 @@ class _HomeShellState extends State<HomeShell> {
     _sub = _core.events.listen(_onCoreEvent);
     await _core.startDaemon();
     await _refreshStatus();
+    final meta = await _core.getSessionMeta();
+    if (mounted && meta != null) {
+      setState(() => _meta = meta);
+    }
   }
 
   Future<void> _refreshStatus() async {
@@ -128,8 +162,24 @@ class _HomeShellState extends State<HomeShell> {
         setState(() => _loginUrl = (evt['url'] ?? '').toString());
         break;
       case 'session_started':
-        _appendLog('ACP session started: ${evt['session_id']}');
+        if (evt['meta'] is Map<String, dynamic>) {
+          setState(() => _meta = SessionMeta.fromJson(evt['meta']));
+        }
         _refreshStatus();
+        break;
+      case 'plan_update':
+        final steps = (evt['steps'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(PlanStep.fromJson)
+            .toList();
+        setState(() => _planSteps = steps);
+        break;
+      case 'usage_update':
+        setState(() {
+          if (evt['used'] is num) _ctxUsed = (evt['used'] as num).toInt();
+          if (evt['size'] is num) _ctxSize = (evt['size'] as num).toInt();
+          if (evt['quota_text'] != null) _quotaText = evt['quota_text'].toString();
+        });
         break;
       case 'agent_text_chunk':
         setState(() {
@@ -156,12 +206,22 @@ class _HomeShellState extends State<HomeShell> {
           final id = (evt['id'] ?? '').toString();
           final title = (evt['title'] ?? 'Tool').toString();
           final status = (evt['status'] ?? 'in_progress').toString();
+          final rawIn = evt['raw_input'];
+          final rawOut = evt['raw_output'];
+          String? detail;
+          if (rawIn != null || rawOut != null) {
+            final buf = StringBuffer();
+            if (rawIn != null) buf.writeln('Input:\n${const JsonEncoder.withIndent('  ').convert(rawIn)}');
+            if (rawOut != null) buf.writeln('Output:\n${const JsonEncoder.withIndent('  ').convert(rawOut)}');
+            detail = buf.toString().trim();
+          }
           final idx = _messages.last.tools.indexWhere((t) => t.id == id);
           if (idx >= 0) {
             _messages.last.tools[idx].title = title;
             _messages.last.tools[idx].status = status;
+            if (detail != null) _messages.last.tools[idx].detail = detail;
           } else {
-            _messages.last.tools.add(ToolCallItem(id: id, title: title, status: status));
+            _messages.last.tools.add(ToolCallItem(id: id, title: title, status: status, detail: detail));
           }
         });
         _scrollToBottom();
@@ -207,14 +267,91 @@ class _HomeShellState extends State<HomeShell> {
 
   Future<void> _startSession() async {
     try {
-      await _core.startSession(
+      final meta = await _core.startSession(
         workspace: _wsCtrl.text.trim().isEmpty ? '/sdcard' : _wsCtrl.text.trim(),
         skipPermissions: _skipPermissions,
       );
+      setState(() {
+        _meta = meta;
+        _planSteps = const [];
+      });
       await _refreshStatus();
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('启动失败: $e')));
+      }
+    }
+  }
+
+  Future<void> _showModelPicker() async {
+    final models = _meta?.models ?? const [];
+    if (models.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('请先启动会话以加载可用模型列表')),
+      );
+      return;
+    }
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(
+            title: Text('选择模型', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          for (final m in models)
+            ListTile(
+              title: Text(m.name),
+              subtitle: Text(m.id, style: const TextStyle(fontSize: 11)),
+              trailing: m.id == _meta?.currentModel ? const Icon(Icons.check, color: Colors.green) : null,
+              onTap: () => Navigator.pop(ctx, m.id),
+            ),
+        ],
+      ),
+    );
+    if (picked != null && picked != _meta?.currentModel) {
+      try {
+        final updated = await _core.setModel(picked);
+        setState(() => _meta = updated);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('切换模型失败: $e')));
+        }
+      }
+    }
+  }
+
+  Future<void> _showModePicker() async {
+    final modes = _meta?.modes ?? const [];
+    if (modes.isEmpty) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => ListView(
+        shrinkWrap: true,
+        children: [
+          const ListTile(
+            title: Text('执行模式', style: TextStyle(fontWeight: FontWeight.bold)),
+          ),
+          for (final m in modes)
+            ListTile(
+              title: Text(m.name),
+              subtitle: Text(m.description, style: const TextStyle(fontSize: 12)),
+              trailing: m.id == _meta?.currentMode ? const Icon(Icons.check, color: Colors.green) : null,
+              onTap: () => Navigator.pop(ctx, m.id),
+            ),
+        ],
+      ),
+    );
+    if (picked != null && picked != _meta?.currentMode) {
+      try {
+        final updated = await _core.setMode(picked);
+        setState(() => _meta = updated);
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('切换模式失败: $e')));
+        }
       }
     }
   }
@@ -243,6 +380,15 @@ class _HomeShellState extends State<HomeShell> {
     }
   }
 
+  String _currentModelLabel() {
+    final cur = _meta?.currentModel ?? '';
+    if (cur.isEmpty) return '未选择模型';
+    for (final m in _meta?.models ?? const []) {
+      if (m.id == cur) return m.name;
+    }
+    return cur;
+  }
+
   @override
   void dispose() {
     _sub?.cancel();
@@ -261,6 +407,14 @@ class _HomeShellState extends State<HomeShell> {
       appBar: AppBar(
         title: const Text('AGY Mobile'),
         actions: [
+          if (_meta?.tierName.isNotEmpty == true)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: Chip(
+                label: Text(_meta!.tierName, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+              ),
+            ),
           IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '刷新状态',
@@ -274,51 +428,128 @@ class _HomeShellState extends State<HomeShell> {
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '对话'),
-          NavigationDestination(icon: Icon(Icons.terminal), label: 'Root 环境'),
+          NavigationDestination(icon: Icon(Icons.tune), label: '环境与设置'),
         ],
       ),
     );
   }
 
   Widget _buildChatTab() {
+    final cs = Theme.of(context).colorScheme;
+    final ctxRatio = (_ctxUsed != null && _ctxSize != null && _ctxSize! > 0)
+        ? (_ctxUsed! / _ctxSize!).clamp(0.0, 1.0)
+        : null;
+
     return Column(
       children: [
-        // Top session status bar
+        // Top model / mode / quota bar
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          color: Theme.of(context).colorScheme.surfaceContainerHighest.withOpacity(0.5),
-          child: Row(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          color: cs.surfaceContainerHighest.withOpacity(0.55),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(
-                _status.sessionActive ? Icons.circle : Icons.circle_outlined,
-                size: 12,
-                color: _status.sessionActive ? Colors.greenAccent : Colors.orangeAccent,
+              Row(
+                children: [
+                  Icon(
+                    _status.sessionActive ? Icons.circle : Icons.circle_outlined,
+                    size: 10,
+                    color: _status.sessionActive ? Colors.green : Colors.orange,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ActionChip(
+                            avatar: const Icon(Icons.auto_awesome, size: 14),
+                            label: Text(_currentModelLabel(), style: const TextStyle(fontSize: 12)),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: _showModelPicker,
+                          ),
+                          const SizedBox(width: 6),
+                          if (_meta != null)
+                            ActionChip(
+                              avatar: const Icon(Icons.shield_outlined, size: 14),
+                              label: Text(_meta!.currentMode, style: const TextStyle(fontSize: 12)),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: _showModePicker,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _startSession,
+                    child: Text(_status.sessionActive ? '新会话' : '启动'),
+                  ),
+                ],
               ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  _status.sessionActive
-                      ? 'ACP 在线 · ${_status.workspace}'
-                      : '未启动会话（请先在「Root 环境」准备好 chroot 与 agy）',
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 12),
+              if (ctxRatio != null || _quotaText != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Row(
+                    children: [
+                      if (ctxRatio != null) ...[
+                        Text(
+                          '上下文 ${(_ctxUsed! / 1000).toStringAsFixed(1)}k / ${(_ctxSize! / 1000).toStringAsFixed(0)}k (${(ctxRatio * 100).toStringAsFixed(0)}%)',
+                          style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: LinearProgressIndicator(value: ctxRatio, minHeight: 4),
+                        ),
+                      ],
+                      if (_quotaText != null)
+                        Padding(
+                          padding: const EdgeInsets.only(left: 8),
+                          child: Text(_quotaText!, style: TextStyle(fontSize: 11, color: cs.primary)),
+                        ),
+                    ],
+                  ),
                 ),
-              ),
-              TextButton(
-                onPressed: _startSession,
-                child: Text(_status.sessionActive ? '重启会话' : '启动会话'),
-              ),
             ],
           ),
         ),
+        // Step-by-step Plan / Checklist card (matching CLI update_steps)
+        if (_planSteps.isNotEmpty)
+          Card(
+            margin: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+            child: ExpansionTile(
+              initiallyExpanded: true,
+              dense: true,
+              leading: const Icon(Icons.checklist, size: 18),
+              title: Text(
+                '执行步骤 (${_planSteps.where((s) => s.status == 'completed').length}/${_planSteps.length})',
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+              ),
+              children: [
+                for (final step in _planSteps)
+                  ListTile(
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    leading: _stepIcon(step.status),
+                    title: Text(
+                      step.content,
+                      style: TextStyle(
+                        fontSize: 13,
+                        decoration: step.status == 'completed' ? TextDecoration.lineThrough : null,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
         // Chat list
         Expanded(
           child: _messages.isEmpty
-              ? const Center(
+              ? Center(
                   child: Text(
                     '原生中文输入 · Root chroot + agy acp\n在下方输入消息即可开始',
                     textAlign: TextAlign.center,
-                    style: TextStyle(color: Colors.white54),
+                    style: TextStyle(color: cs.onSurfaceVariant),
                   ),
                 )
               : ListView.builder(
@@ -406,15 +637,46 @@ class _HomeShellState extends State<HomeShell> {
     );
   }
 
+  Widget _stepIcon(String status) {
+    switch (status) {
+      case 'completed':
+        return const Icon(Icons.check_circle, size: 18, color: Colors.green);
+      case 'in_progress':
+        return const SizedBox(
+          width: 16,
+          height: 16,
+          child: CircularProgressIndicator(strokeWidth: 2),
+        );
+      default:
+        return const Icon(Icons.radio_button_unchecked, size: 18, color: Colors.grey);
+    }
+  }
+
   Widget _buildMessageCard(ChatMessage m) {
+    final cs = Theme.of(context).colorScheme;
     final align = m.isUser ? Alignment.centerRight : Alignment.centerLeft;
-    final bg = m.isUser
-        ? Theme.of(context).colorScheme.primaryContainer
-        : Theme.of(context).colorScheme.surfaceContainer;
+    final bg = m.isUser ? cs.primaryContainer : cs.surfaceContainer;
+    final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      code: TextStyle(
+        fontFamily: 'monospace',
+        fontSize: 12.5,
+        backgroundColor: cs.surfaceContainerHighest,
+        color: cs.onSurface,
+      ),
+      codeblockDecoration: BoxDecoration(
+        color: cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      blockquoteDecoration: BoxDecoration(
+        border: Border(left: BorderSide(color: cs.primary, width: 3)),
+        color: cs.surfaceContainerHighest.withOpacity(0.4),
+      ),
+    );
+
     return Align(
       alignment: align,
       child: Container(
-        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.9),
+        constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.92),
         margin: const EdgeInsets.symmetric(vertical: 6),
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
@@ -427,26 +689,44 @@ class _HomeShellState extends State<HomeShell> {
             if (m.thought.isNotEmpty)
               ExpansionTile(
                 tilePadding: EdgeInsets.zero,
-                title: const Text('思考过程', style: TextStyle(fontSize: 12, color: Colors.white70)),
+                dense: true,
+                title: Text('思考过程', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
                 children: [
-                  SelectableText(m.thought, style: const TextStyle(fontSize: 12, color: Colors.white60)),
+                  SelectableText(
+                    m.thought,
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
                 ],
               ),
             for (final t in m.tools)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 4),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
+              Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withOpacity(0.5),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: ExpansionTile(
+                  dense: true,
+                  tilePadding: const EdgeInsets.symmetric(horizontal: 8),
+                  leading: Icon(
+                    t.status == 'completed'
+                        ? Icons.check_circle
+                        : (t.status == 'failed' ? Icons.error : Icons.build_circle),
+                    size: 16,
+                    color: t.status == 'completed'
+                        ? Colors.green
+                        : (t.status == 'failed' ? Colors.red : cs.primary),
+                  ),
+                  title: Text('${t.title} (${t.status})', style: const TextStyle(fontSize: 12)),
                   children: [
-                    Icon(
-                      t.status == 'completed' ? Icons.check_circle : Icons.build_circle,
-                      size: 14,
-                      color: t.status == 'completed' ? Colors.greenAccent : Colors.lightBlueAccent,
-                    ),
-                    const SizedBox(width: 6),
-                    Flexible(
-                      child: Text('${t.title} (${t.status})', style: const TextStyle(fontSize: 12)),
-                    ),
+                    if (t.detail != null)
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                        child: SelectableText(
+                          t.detail!,
+                          style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -459,7 +739,11 @@ class _HomeShellState extends State<HomeShell> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             else
-              MarkdownBody(data: m.text, selectable: true),
+              MarkdownBody(
+                data: m.text,
+                selectable: true,
+                styleSheet: mdStyle,
+              ),
           ],
         ),
       ),
@@ -467,9 +751,32 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _buildEnvTab() {
+    final cs = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('显示主题', style: TextStyle(fontWeight: FontWeight.bold)),
+                const SizedBox(height: 8),
+                SegmentedButton<ThemeMode>(
+                  segments: const [
+                    ButtonSegment(value: ThemeMode.system, label: Text('跟随系统'), icon: Icon(Icons.brightness_auto, size: 16)),
+                    ButtonSegment(value: ThemeMode.light, label: Text('浅色'), icon: Icon(Icons.light_mode, size: 16)),
+                    ButtonSegment(value: ThemeMode.dark, label: Text('深色'), icon: Icon(Icons.dark_mode, size: 16)),
+                  ],
+                  selected: {widget.themeMode},
+                  onSelectionChanged: (s) => widget.onThemeChanged(s.first),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 8),
         Card(
           child: Padding(
             padding: const EdgeInsets.all(12),
@@ -502,7 +809,7 @@ class _HomeShellState extends State<HomeShell> {
                   children: [
                     FilledButton(
                       onPressed: () => _core.bootstrapRootfs(),
-                      child: const Text('1. 下载并部署 Ubuntu 24.04 Rootfs'),
+                      child: const Text('1. 部署 Ubuntu 24.04'),
                     ),
                     FilledButton.tonal(
                       onPressed: () async {
@@ -515,7 +822,7 @@ class _HomeShellState extends State<HomeShell> {
                       onPressed: () => _core.execInChroot(
                         'apt-get update && apt-get install -y ca-certificates curl git',
                       ),
-                      child: const Text('3. 装基础工具 (curl/git)'),
+                      child: const Text('3. 装基础工具'),
                     ),
                     OutlinedButton(
                       onPressed: () => _core.execInChroot(
@@ -537,9 +844,9 @@ class _HomeShellState extends State<HomeShell> {
                   Container(
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
-                      color: Colors.blue.withOpacity(0.12),
+                      color: cs.primaryContainer.withOpacity(0.4),
                       borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: Colors.blueAccent.withOpacity(0.4)),
+                      border: Border.all(color: cs.primary.withOpacity(0.4)),
                     ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -625,7 +932,7 @@ class _HomeShellState extends State<HomeShell> {
                       child: TextField(
                         controller: _cmdCtrl,
                         decoration: const InputDecoration(
-                          hintText: '例如: agy --version 或 agy acp --login',
+                          hintText: '例如: agy --version 或 adb devices',
                           border: OutlineInputBorder(),
                           isDense: true,
                         ),
@@ -647,7 +954,7 @@ class _HomeShellState extends State<HomeShell> {
                   width: double.infinity,
                   padding: const EdgeInsets.all(8),
                   decoration: BoxDecoration(
-                    color: Colors.black54,
+                    color: cs.surfaceContainerHighest,
                     borderRadius: BorderRadius.circular(8),
                   ),
                   child: SingleChildScrollView(
@@ -666,12 +973,13 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   Widget _statusRow(String label, bool ok, {String detail = ''}) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 3),
       child: Row(
         children: [
           Icon(ok ? Icons.check_circle : Icons.cancel,
-              size: 16, color: ok ? Colors.greenAccent : Colors.redAccent),
+              size: 16, color: ok ? Colors.green : Colors.red),
           const SizedBox(width: 8),
           Text(label),
           if (detail.isNotEmpty) ...[
@@ -680,7 +988,7 @@ class _HomeShellState extends State<HomeShell> {
               child: Text(
                 detail,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: Colors.white54),
+                style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
               ),
             ),
           ],

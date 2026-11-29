@@ -52,6 +52,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/auth/start", post(post_auth_start))
         .route("/api/auth/submit", post(post_auth_submit))
         .route("/api/session/start", post(post_session_start))
+        .route("/api/session/meta", get(get_session_meta))
+        .route("/api/session/model", post(post_session_model))
+        .route("/api/session/mode", post(post_session_mode))
         .route("/api/session/prompt", post(post_session_prompt))
         .route("/api/session/permission", post(post_session_permission))
         .route("/api/session/cancel", post(post_session_cancel))
@@ -275,13 +278,62 @@ async fn post_session_start(
 
     match AcpSession::start(&rootfs, &workspace, skip_perms, state.events.clone()).await {
         Ok(sess) => {
-            let sid = sess.session_id.clone();
+            let meta = sess.get_meta().await;
             *state.session.lock().await = Some(sess);
-            (
-                StatusCode::OK,
-                Json(json!({"session_id": sid, "workspace": workspace})),
-            )
+            (StatusCode::OK, Json(json!({ "meta": meta })))
         }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("{e:#}")})),
+        ),
+    }
+}
+
+async fn get_session_meta(State(state): State<AppState>) -> impl IntoResponse {
+    let sess = state.session.lock().await.clone();
+    match sess {
+        Some(s) => (StatusCode::OK, Json(json!({ "meta": s.get_meta().await }))),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "No active session" }))),
+    }
+}
+
+#[derive(Deserialize)]
+struct SetModelReq {
+    model_id: String,
+}
+
+async fn post_session_model(
+    State(state): State<AppState>,
+    Json(req): Json<SetModelReq>,
+) -> impl IntoResponse {
+    let sess = state.session.lock().await.clone();
+    let Some(sess) = sess else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "No active session"})));
+    };
+    match sess.set_model(&req.model_id).await {
+        Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("{e:#}")})),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct SetModeReq {
+    mode_id: String,
+}
+
+async fn post_session_mode(
+    State(state): State<AppState>,
+    Json(req): Json<SetModeReq>,
+) -> impl IntoResponse {
+    let sess = state.session.lock().await.clone();
+    let Some(sess) = sess else {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error": "No active session"})));
+    };
+    match sess.set_mode(&req.mode_id).await {
+        Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": format!("{e:#}")})),
