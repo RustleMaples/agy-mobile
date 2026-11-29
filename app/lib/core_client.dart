@@ -176,6 +176,24 @@ class CoreClient {
     );
   }
 
+  Future<void> startGoogleLogin() async {
+    final res = await http.post(Uri.parse('$baseUrl/api/auth/start'));
+    if (res.statusCode != 202 && res.statusCode != 200) {
+      throw Exception(res.body);
+    }
+  }
+
+  Future<void> submitGoogleAuthCode(String code) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/auth/submit'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'code': code}),
+    );
+    if (res.statusCode != 200) {
+      throw Exception(res.body);
+    }
+  }
+
   Future<Map<String, dynamic>> startSession({
     required String workspace,
     bool skipPermissions = false,

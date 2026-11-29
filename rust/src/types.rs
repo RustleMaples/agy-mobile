@@ -24,6 +24,9 @@ pub enum CoreEvent {
     SetupLog {
         line: String,
     },
+    LoginUrl {
+        url: String,
+    },
     SessionStarted {
         session_id: String,
         workspace: String,

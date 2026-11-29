@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'core_client.dart';
 
@@ -65,6 +66,7 @@ class _HomeShellState extends State<HomeShell> {
   final _core = CoreClient();
   final _inputCtrl = TextEditingController();
   final _cmdCtrl = TextEditingController();
+  final _authCodeCtrl = TextEditingController();
   final _wsCtrl = TextEditingController(text: '/sdcard');
   final _scrollCtrl = ScrollController();
 
@@ -72,6 +74,7 @@ class _HomeShellState extends State<HomeShell> {
   EnvStatus _status = const EnvStatus();
   bool _busy = false;
   bool _skipPermissions = false;
+  String? _loginUrl;
   final List<ChatMessage> _messages = [];
   final List<String> _logs = [];
   PendingPermission? _pendingPerm;
@@ -120,6 +123,9 @@ class _HomeShellState extends State<HomeShell> {
         break;
       case 'setup_log':
         _appendLog((evt['line'] ?? '').toString());
+        break;
+      case 'login_url':
+        setState(() => _loginUrl = (evt['url'] ?? '').toString());
         break;
       case 'session_started':
         _appendLog('ACP session started: ${evt['session_id']}');
@@ -243,6 +249,7 @@ class _HomeShellState extends State<HomeShell> {
     _core.dispose();
     _inputCtrl.dispose();
     _cmdCtrl.dispose();
+    _authCodeCtrl.dispose();
     _wsCtrl.dispose();
     _scrollCtrl.dispose();
     super.dispose();
@@ -510,8 +517,80 @@ class _HomeShellState extends State<HomeShell> {
                       ),
                       child: const Text('3. 装基础工具 (curl/git)'),
                     ),
+                    OutlinedButton(
+                      onPressed: () => _core.execInChroot(
+                        'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+                      ),
+                      child: const Text('4. 安装 agy CLI'),
+                    ),
+                    FilledButton(
+                      onPressed: () async {
+                        setState(() => _loginUrl = null);
+                        await _core.startGoogleLogin();
+                      },
+                      child: const Text('5. 登录 Google'),
+                    ),
                   ],
                 ),
+                if (_loginUrl != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: Colors.blue.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: Colors.blueAccent.withOpacity(0.4)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text('Google OAuth 登录已就绪',
+                                  style: TextStyle(fontWeight: FontWeight.bold)),
+                            ),
+                            FilledButton.tonal(
+                              onPressed: () {
+                                Clipboard.setData(ClipboardData(text: _loginUrl!));
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('已复制登录链接，请粘贴到浏览器打开')),
+                                );
+                              },
+                              child: const Text('复制链接'),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: TextField(
+                                controller: _authCodeCtrl,
+                                decoration: const InputDecoration(
+                                  hintText: '粘贴浏览器里的授权码或完整回调链接',
+                                  border: OutlineInputBorder(),
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            FilledButton(
+                              onPressed: () async {
+                                final code = _authCodeCtrl.text.trim();
+                                if (code.isEmpty) return;
+                                await _core.submitGoogleAuthCode(code);
+                                _authCodeCtrl.clear();
+                                setState(() => _loginUrl = null);
+                              },
+                              child: const Text('提交'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 TextField(
                   controller: _wsCtrl,
