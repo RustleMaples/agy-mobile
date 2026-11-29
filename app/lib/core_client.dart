@@ -97,6 +97,30 @@ class PlanStep {
       );
 }
 
+class QuotaItem {
+  final String group;
+  final String limitName;
+  final String remaining;
+  final double? percent;
+  final String resetAt;
+
+  const QuotaItem({
+    required this.group,
+    required this.limitName,
+    required this.remaining,
+    required this.percent,
+    required this.resetAt,
+  });
+
+  factory QuotaItem.fromJson(Map<String, dynamic> j) => QuotaItem(
+        group: (j['group'] ?? '').toString(),
+        limitName: (j['limit_name'] ?? '').toString(),
+        remaining: (j['remaining'] ?? '').toString(),
+        percent: (j['percent'] is num) ? (j['percent'] as num).toDouble() : null,
+        resetAt: (j['reset_at'] ?? '').toString(),
+      );
+}
+
 class SessionSummary {
   final String sessionId;
   final String title;
@@ -240,6 +264,18 @@ class CoreClient {
       throw Exception('Status HTTP ${res.statusCode}');
     }
     return EnvStatus.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<List<QuotaItem>> getQuota() async {
+    final res = await http
+        .get(Uri.parse('$baseUrl/api/quota'))
+        .timeout(const Duration(seconds: 20));
+    if (res.statusCode != 200) return const [];
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['items'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(QuotaItem.fromJson)
+        .toList();
   }
 
   Future<void> bootstrapRootfs({String? tarballUrl}) async {

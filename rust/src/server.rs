@@ -1,9 +1,9 @@
 use crate::acp::AcpSession;
 use crate::chroot::{
     bootstrap_rootfs, chroot_shell_cmd, ensure_mounted, exec_in_chroot_stream, probe_status,
-    DEFAULT_ROOTFS, DEFAULT_WORKSPACE,
+    run_su, DEFAULT_ROOTFS, DEFAULT_WORKSPACE,
 };
-use crate::types::CoreEvent;
+use crate::types::{CoreEvent, QuotaItem};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -46,6 +46,7 @@ pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/api/health", get(|| async { Json(json!({"ok": true})) }))
         .route("/api/status", get(get_status))
+        .route("/api/quota", get(get_quota))
         .route("/api/rootfs/bootstrap", post(post_bootstrap))
         .route("/api/chroot/mount", post(post_mount))
         .route("/api/chroot/exec", post(post_chroot_exec))
@@ -77,6 +78,51 @@ async fn get_status(State(state): State<AppState>) -> impl IntoResponse {
         .map(|s| s.session_id.clone());
     let status = probe_status(&rootfs, &workspace, session_id).await;
     Json(status)
+}
+
+async fn get_quota(State(state): State<AppState>) -> impl IntoResponse {
+    let rootfs = state.rootfs.lock().await.clone();
+    if let Err(e) = ensure_mounted(&rootfs).await {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("{e:#}"), "items": [] })),
+        );
+    }
+    let cmd = chroot_shell_cmd(&rootfs, "agy -p /usage 2>/dev/null");
+    let (ok, out) = match run_su(&cmd).await {
+        Ok(res) => res,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "error": format!("{e:#}"), "items": [] })),
+            );
+        }
+    };
+    let mut items = Vec::new();
+    for line in out.lines() {
+        let parts: Vec<&str> = line.split('\t').collect();
+        if parts.len() >= 3 {
+            let group = parts[0].trim().to_string();
+            let limit_name = parts[1].trim().to_string();
+            let remaining = parts[2].trim().to_string();
+            let reset_at = parts.get(3).map(|s| s.trim().to_string()).unwrap_or_default();
+            let percent = remaining
+                .strip_suffix('%')
+                .and_then(|s| s.trim().parse::<f64>().ok())
+                .map(|v| (v / 100.0).clamp(0.0, 1.0));
+            items.push(QuotaItem {
+                group,
+                limit_name,
+                remaining,
+                percent,
+                reset_at,
+            });
+        }
+    }
+    (
+        StatusCode::OK,
+        Json(json!({ "ok": ok, "items": items, "raw": out })),
+    )
 }
 
 #[derive(Deserialize)]

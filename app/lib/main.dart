@@ -99,6 +99,9 @@ class _HomeShellState extends State<HomeShell> {
   EnvStatus _status = const EnvStatus();
   SessionMeta? _meta;
   List<SessionSummary> _sessions = const [];
+  List<QuotaItem> _quotas = const [];
+  bool _loadingQuota = false;
+  bool _showRightPane = true;
   List<PlanStep> _planSteps = const [];
   int? _ctxUsed;
   int? _ctxSize;
@@ -126,6 +129,19 @@ class _HomeShellState extends State<HomeShell> {
     if (mounted && meta != null) {
       setState(() => _meta = meta);
       await _refreshSessions();
+    }
+    _refreshQuota();
+  }
+
+  Future<void> _refreshQuota() async {
+    if (_loadingQuota) return;
+    if (mounted) setState(() => _loadingQuota = true);
+    try {
+      final items = await _core.getQuota();
+      if (mounted) setState(() => _quotas = items);
+    } catch (_) {
+    } finally {
+      if (mounted) setState(() => _loadingQuota = false);
     }
   }
 
@@ -309,6 +325,7 @@ class _HomeShellState extends State<HomeShell> {
         break;
       case 'turn_complete':
         setState(() => _busy = false);
+        _refreshQuota();
         break;
       case 'error':
         final msg = (evt['message'] ?? 'Unknown error').toString();
@@ -469,10 +486,39 @@ class _HomeShellState extends State<HomeShell> {
     super.dispose();
   }
 
+  String _formatResetTime(String iso) {
+    if (iso.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      final m = dt.month.toString().padLeft(2, '0');
+      final d = dt.day.toString().padLeft(2, '0');
+      final h = dt.hour.toString().padLeft(2, '0');
+      final min = dt.minute.toString().padLeft(2, '0');
+      return '$m-$d $h:$min 重置';
+    } catch (_) {
+      return iso;
+    }
+  }
+
+  void _showQuotaSheet() {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        child: SingleChildScrollView(child: _buildQuotaCard()),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final width = MediaQuery.of(context).size.width;
+    final isWide = width >= 800;
+    final canShowRight = width >= 1000;
+
     return Scaffold(
-      drawer: _buildSessionDrawer(),
+      drawer: isWide ? null : Drawer(child: _buildSidebarContent(inDrawer: true)),
       appBar: AppBar(
         title: const Text('AGY Mobile'),
         actions: [
@@ -483,6 +529,21 @@ class _HomeShellState extends State<HomeShell> {
                 label: Text(_meta!.tierName, style: const TextStyle(fontSize: 11)),
                 visualDensity: VisualDensity.compact,
               ),
+            ),
+          if (!canShowRight)
+            IconButton(
+              icon: const Icon(Icons.pie_chart_outline),
+              tooltip: '查看配额 (Quota)',
+              onPressed: () {
+                _refreshQuota();
+                _showQuotaSheet();
+              },
+            ),
+          if (canShowRight)
+            IconButton(
+              icon: Icon(_showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined),
+              tooltip: _showRightPane ? '收起右侧信息栏' : '展开右侧信息栏',
+              onPressed: () => setState(() => _showRightPane = !_showRightPane),
             ),
           IconButton(
             icon: const Icon(Icons.compress),
@@ -496,105 +557,319 @@ class _HomeShellState extends State<HomeShell> {
           ),
           IconButton(
             icon: const Icon(Icons.refresh),
-            tooltip: '刷新状态',
+            tooltip: '刷新状态与配额',
             onPressed: () {
               _refreshStatus();
               _refreshSessions();
+              _refreshQuota();
             },
           ),
         ],
       ),
-      body: _tab == 0 ? _buildChatTab() : _buildEnvTab(),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '对话'),
-          NavigationDestination(icon: Icon(Icons.tune), label: '环境与设置'),
+      body: isWide
+          ? Row(
+              children: [
+                SizedBox(
+                  width: 256,
+                  child: Material(
+                    color: Theme.of(context).colorScheme.surfaceContainerLow,
+                    child: _buildSidebarContent(inDrawer: false),
+                  ),
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: _tab == 0
+                      ? _buildChatTab(hideInlinePlan: canShowRight && _showRightPane)
+                      : _buildEnvTab(),
+                ),
+                if (canShowRight && _showRightPane) ...[
+                  const VerticalDivider(width: 1),
+                  SizedBox(
+                    width: 300,
+                    child: Material(
+                      color: Theme.of(context).colorScheme.surfaceContainerLow,
+                      child: _buildRightAuxPane(),
+                    ),
+                  ),
+                ],
+              ],
+            )
+          : (_tab == 0 ? _buildChatTab(hideInlinePlan: false) : _buildEnvTab()),
+      bottomNavigationBar: isWide
+          ? null
+          : NavigationBar(
+              selectedIndex: _tab,
+              onDestinationSelected: (i) => setState(() => _tab = i),
+              destinations: const [
+                NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '对话'),
+                NavigationDestination(icon: Icon(Icons.tune), label: '环境与设置'),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildSidebarContent({required bool inDrawer}) {
+    final cs = Theme.of(context).colorScheme;
+    return SafeArea(
+      child: Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            child: Row(
+              children: [
+                const Expanded(
+                  child: Text('对话列表', style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold)),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.refresh, size: 18),
+                  tooltip: '刷新对话',
+                  onPressed: _refreshSessions,
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('新建对话'),
+                onPressed: () {
+                  if (inDrawer) Navigator.pop(context);
+                  setState(() => _tab = 0);
+                  _createNewConversation();
+                },
+              ),
+            ),
+          ),
+          const Divider(height: 16),
+          Expanded(
+            child: _sessions.isEmpty
+                ? Center(
+                    child: Text(
+                      _status.sessionActive ? '暂无历史对话' : '请先启动会话',
+                      style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    ),
+                  )
+                : ListView.builder(
+                    itemCount: _sessions.length,
+                    itemBuilder: (ctx, i) {
+                      final s = _sessions[i];
+                      final active = s.sessionId == _meta?.sessionId;
+                      return ListTile(
+                        dense: true,
+                        selected: active,
+                        selectedTileColor: cs.primaryContainer.withOpacity(0.35),
+                        leading: Icon(active ? Icons.chat_bubble : Icons.chat_bubble_outline, size: 16),
+                        title: Text(
+                          s.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        subtitle: Text(
+                          '${s.cwd} · ${s.updatedAt.length >= 16 ? s.updatedAt.substring(5, 16).replaceFirst('T', ' ') : s.updatedAt}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 11),
+                        ),
+                        onTap: () {
+                          if (inDrawer) Navigator.pop(context);
+                          setState(() => _tab = 0);
+                          _switchToSession(s);
+                        },
+                      );
+                    },
+                  ),
+          ),
+          if (!inDrawer) ...[
+            const Divider(height: 1),
+            ListTile(
+              dense: true,
+              selected: _tab == 0,
+              leading: const Icon(Icons.chat_bubble_outline, size: 18),
+              title: const Text('对话界面'),
+              onTap: () => setState(() => _tab = 0),
+            ),
+            ListTile(
+              dense: true,
+              selected: _tab == 1,
+              leading: const Icon(Icons.tune, size: 18),
+              title: const Text('环境与设置'),
+              onTap: () => setState(() => _tab = 1),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildSessionDrawer() {
+  Widget _buildRightAuxPane() {
     final cs = Theme.of(context).colorScheme;
-    return Drawer(
-      child: SafeArea(
-        child: Column(
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
-              child: Row(
+    final ctxRatio = (_ctxUsed != null && _ctxSize != null && _ctxSize! > 0)
+        ? (_ctxUsed! / _ctxSize!).clamp(0.0, 1.0)
+        : null;
+    return ListView(
+      padding: const EdgeInsets.all(10),
+      children: [
+        _buildQuotaCard(),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.checklist, size: 16),
+                    SizedBox(width: 6),
+                    Text('执行步骤', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_planSteps.isEmpty)
+                  Text('当前无进行中的分步计划', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant))
+                else
+                  for (final step in _planSteps)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _stepIcon(step.status),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              step.content,
+                              style: TextStyle(
+                                fontSize: 12,
+                                decoration: step.status == 'completed' ? TextDecoration.lineThrough : null,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+              ],
+            ),
+          ),
+        ),
+        if (ctxRatio != null) ...[
+          const SizedBox(height: 10),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Expanded(
-                    child: Text('对话列表', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.refresh),
-                    tooltip: '刷新对话',
-                    onPressed: _refreshSessions,
+                  const Text('上下文窗口', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                  const SizedBox(height: 6),
+                  LinearProgressIndicator(value: ctxRatio, minHeight: 6),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${(_ctxUsed! / 1000).toStringAsFixed(1)}k / ${(_ctxSize! / 1000).toStringAsFixed(0)}k (${(ctxRatio * 100).toStringAsFixed(0)}%)',
+                    style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  icon: const Icon(Icons.add),
-                  label: const Text('新建对话'),
-                  onPressed: () {
-                    Navigator.pop(context);
-                    _createNewConversation();
-                  },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildQuotaCard() {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.pie_chart_outline, size: 16),
+                const SizedBox(width: 6),
+                const Expanded(
+                  child: Text('配额与限额 (Quota)', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
                 ),
-              ),
+                if (_loadingQuota)
+                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+                else
+                  InkWell(
+                    onTap: _refreshQuota,
+                    child: const Icon(Icons.refresh, size: 16),
+                  ),
+              ],
             ),
-            const Divider(),
-            Expanded(
-              child: _sessions.isEmpty
-                  ? Center(
-                      child: Text(
-                        _status.sessionActive ? '暂无历史对话' : '请先启动会话以加载历史对话',
-                        style: TextStyle(color: cs.onSurfaceVariant),
+            const SizedBox(height: 8),
+            if (_quotas.isEmpty)
+              Text(
+                _loadingQuota ? '正在获取配额…' : '暂无配额数据（请先完成 Google 登录并点击刷新）',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              )
+            else
+              for (final q in _quotas)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '${q.group} · ${q.limitName.replaceAll(' Limit Remaining', '')}',
+                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            q.remaining,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: q.percent == null
+                                  ? cs.onSurfaceVariant
+                                  : (q.percent! > 0.4
+                                      ? Colors.green
+                                      : (q.percent! > 0.15 ? Colors.orange : Colors.red)),
+                            ),
+                          ),
+                        ],
                       ),
-                    )
-                  : ListView.builder(
-                      itemCount: _sessions.length,
-                      itemBuilder: (ctx, i) {
-                        final s = _sessions[i];
-                        final active = s.sessionId == _meta?.sessionId;
-                        return ListTile(
-                          selected: active,
-                          leading: Icon(active ? Icons.chat_bubble : Icons.chat_bubble_outline, size: 18),
-                          title: Text(
-                            s.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13),
+                      if (q.percent != null) ...[
+                        const SizedBox(height: 4),
+                        LinearProgressIndicator(
+                          value: q.percent,
+                          minHeight: 5,
+                          color: q.percent! > 0.4
+                              ? Colors.green
+                              : (q.percent! > 0.15 ? Colors.orange : Colors.red),
+                        ),
+                      ],
+                      if (q.resetAt.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            _formatResetTime(q.resetAt),
+                            style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
                           ),
-                          subtitle: Text(
-                            '${s.cwd} · ${s.updatedAt.length >= 16 ? s.updatedAt.substring(5, 16).replaceFirst('T', ' ') : s.updatedAt}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          onTap: () {
-                            Navigator.pop(context);
-                            _switchToSession(s);
-                          },
-                        );
-                      },
-                    ),
-            ),
+                        ),
+                    ],
+                  ),
+                ),
           ],
         ),
       ),
     );
   }
 
-  Widget _buildChatTab() {
+  Widget _buildChatTab({required bool hideInlinePlan}) {
     final cs = Theme.of(context).colorScheme;
     final ctxRatio = (_ctxUsed != null && _ctxSize != null && _ctxSize! > 0)
         ? (_ctxUsed! / _ctxSize!).clamp(0.0, 1.0)
@@ -674,7 +949,7 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ),
         // Step-by-step Plan / Checklist card (matching CLI update_steps)
-        if (_planSteps.isNotEmpty)
+        if (_planSteps.isNotEmpty && !hideInlinePlan)
           Card(
             margin: const EdgeInsets.fromLTRB(10, 8, 10, 0),
             child: ExpansionTile(

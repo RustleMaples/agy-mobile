@@ -36,6 +36,15 @@ pub struct PlanStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct QuotaItem {
+    pub group: String,
+    pub limit_name: String,
+    pub remaining: String,
+    pub percent: Option<f64>,
+    pub reset_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionSummary {
     pub session_id: String,
     pub title: String,
