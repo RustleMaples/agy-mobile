@@ -97,6 +97,25 @@ class PlanStep {
       );
 }
 
+class SessionSummary {
+  final String sessionId;
+  final String title;
+  final String cwd;
+  final String updatedAt;
+  const SessionSummary({
+    required this.sessionId,
+    required this.title,
+    required this.cwd,
+    required this.updatedAt,
+  });
+  factory SessionSummary.fromJson(Map<String, dynamic> j) => SessionSummary(
+        sessionId: (j['session_id'] ?? '').toString(),
+        title: (j['title'] ?? 'Untitled').toString(),
+        cwd: (j['cwd'] ?? '').toString(),
+        updatedAt: (j['updated_at'] ?? '').toString(),
+      );
+}
+
 class SessionMeta {
   final String sessionId;
   final String workspace;
@@ -287,6 +306,42 @@ class CoreClient {
     final res = await http.get(Uri.parse('$baseUrl/api/session/meta'));
     if (res.statusCode != 200) return null;
     final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
+  }
+
+  Future<List<SessionSummary>> listSessions() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/sessions'));
+    if (res.statusCode != 200) return const [];
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['sessions'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(SessionSummary.fromJson)
+        .toList();
+  }
+
+  Future<SessionMeta> newSession({String? workspace}) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/session/new'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'workspace': workspace}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? 'Failed to create new session');
+    }
+    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
+  }
+
+  Future<SessionMeta> loadSession(String sessionId, {String? cwd}) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/session/load'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'session_id': sessionId, 'cwd': cwd}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? 'Failed to load session');
+    }
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
 

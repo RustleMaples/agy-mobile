@@ -51,7 +51,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/chroot/exec", post(post_chroot_exec))
         .route("/api/auth/start", post(post_auth_start))
         .route("/api/auth/submit", post(post_auth_submit))
+        .route("/api/sessions", get(get_sessions))
         .route("/api/session/start", post(post_session_start))
+        .route("/api/session/new", post(post_session_new))
+        .route("/api/session/load", post(post_session_load))
         .route("/api/session/meta", get(get_session_meta))
         .route("/api/session/model", post(post_session_model))
         .route("/api/session/mode", post(post_session_mode))
@@ -282,6 +285,80 @@ async fn post_session_start(
             *state.session.lock().await = Some(sess);
             (StatusCode::OK, Json(json!({ "meta": meta })))
         }
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("{e:#}")})),
+        ),
+    }
+}
+
+async fn get_sessions(State(state): State<AppState>) -> impl IntoResponse {
+    let sess = state.session.lock().await.clone();
+    let Some(sess) = sess else {
+        return (StatusCode::OK, Json(json!({ "sessions": [] })));
+    };
+    match sess.list_sessions().await {
+        Ok(list) => (StatusCode::OK, Json(json!({ "sessions": list }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("{e:#}") })),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct NewSessionReq {
+    workspace: Option<String>,
+}
+
+async fn post_session_new(
+    State(state): State<AppState>,
+    Json(req): Json<NewSessionReq>,
+) -> impl IntoResponse {
+    if let Some(ws) = req.workspace.filter(|s| !s.trim().is_empty()) {
+        *state.workspace.lock().await = ws;
+    }
+    let workspace = state.workspace.lock().await.clone();
+    let sess = state.session.lock().await.clone();
+    let Some(sess) = sess else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "No active ACP process. Start session first."})),
+        );
+    };
+    match sess.new_session(&workspace, &state.events).await {
+        Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({"error": format!("{e:#}")})),
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct LoadSessionReq {
+    session_id: String,
+    cwd: Option<String>,
+}
+
+async fn post_session_load(
+    State(state): State<AppState>,
+    Json(req): Json<LoadSessionReq>,
+) -> impl IntoResponse {
+    let fallback_ws = state.workspace.lock().await.clone();
+    let cwd = req
+        .cwd
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(fallback_ws);
+    let sess = state.session.lock().await.clone();
+    let Some(sess) = sess else {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"error": "No active ACP process. Start session first."})),
+        );
+    };
+    match sess.load_session(&req.session_id, &cwd, &state.events).await {
+        Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": format!("{e:#}")})),

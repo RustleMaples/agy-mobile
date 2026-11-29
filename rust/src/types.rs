@@ -36,6 +36,14 @@ pub struct PlanStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionSummary {
+    pub session_id: String,
+    pub title: String,
+    pub cwd: String,
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub session_id: String,
     pub workspace: String,
@@ -60,6 +68,9 @@ pub enum CoreEvent {
     },
     SessionStarted {
         meta: SessionMeta,
+    },
+    UserTextChunk {
+        text: String,
     },
     AgentTextChunk {
         text: String,

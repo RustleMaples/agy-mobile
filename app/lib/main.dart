@@ -98,11 +98,13 @@ class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
   EnvStatus _status = const EnvStatus();
   SessionMeta? _meta;
+  List<SessionSummary> _sessions = const [];
   List<PlanStep> _planSteps = const [];
   int? _ctxUsed;
   int? _ctxSize;
   String? _quotaText;
   bool _busy = false;
+  bool _showSlashBar = false;
   bool _skipPermissions = false;
   String? _loginUrl;
   final List<ChatMessage> _messages = [];
@@ -123,6 +125,62 @@ class _HomeShellState extends State<HomeShell> {
     final meta = await _core.getSessionMeta();
     if (mounted && meta != null) {
       setState(() => _meta = meta);
+      await _refreshSessions();
+    }
+  }
+
+  Future<void> _refreshSessions() async {
+    try {
+      final list = await _core.listSessions();
+      if (mounted) setState(() => _sessions = list);
+    } catch (_) {}
+  }
+
+  Future<void> _createNewConversation() async {
+    final ws = _wsCtrl.text.trim().isEmpty ? '/sdcard' : _wsCtrl.text.trim();
+    try {
+      final meta = _status.sessionActive
+          ? await _core.newSession(workspace: ws)
+          : await _core.startSession(workspace: ws, skipPermissions: _skipPermissions);
+      setState(() {
+        _meta = meta;
+        _messages.clear();
+        _planSteps = const [];
+        _ctxUsed = null;
+        _ctxSize = null;
+        _busy = false;
+      });
+      await _refreshStatus();
+      await _refreshSessions();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('新建对话失败: $e')));
+      }
+    }
+  }
+
+  Future<void> _switchToSession(SessionSummary s) async {
+    setState(() {
+      _messages.clear();
+      _planSteps = const [];
+      _ctxUsed = null;
+      _ctxSize = null;
+      _busy = false;
+    });
+    try {
+      if (!_status.sessionActive) {
+        await _core.startSession(
+          workspace: s.cwd.isEmpty ? '/sdcard' : s.cwd,
+          skipPermissions: _skipPermissions,
+        );
+      }
+      final meta = await _core.loadSession(s.sessionId, cwd: s.cwd.isEmpty ? '/sdcard' : s.cwd);
+      setState(() => _meta = meta);
+      await _refreshStatus();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('切换对话失败: $e')));
+      }
     }
   }
 
@@ -166,6 +224,16 @@ class _HomeShellState extends State<HomeShell> {
           setState(() => _meta = SessionMeta.fromJson(evt['meta']));
         }
         _refreshStatus();
+        _refreshSessions();
+        break;
+      case 'user_text_chunk':
+        setState(() {
+          if (_messages.isEmpty || !_messages.last.isUser) {
+            _messages.add(ChatMessage(isUser: true));
+          }
+          _messages.last.text += (evt['text'] ?? '').toString();
+        });
+        _scrollToBottom();
         break;
       case 'plan_update':
         final steps = (evt['steps'] as List? ?? [])
@@ -404,6 +472,7 @@ class _HomeShellState extends State<HomeShell> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      drawer: _buildSessionDrawer(),
       appBar: AppBar(
         title: const Text('AGY Mobile'),
         actions: [
@@ -416,9 +485,22 @@ class _HomeShellState extends State<HomeShell> {
               ),
             ),
           IconButton(
+            icon: const Icon(Icons.compress),
+            tooltip: '压缩上下文 (/compact)',
+            onPressed: () {
+              if (_status.sessionActive && !_busy) {
+                _inputCtrl.text = '/compact';
+                _send();
+              }
+            },
+          ),
+          IconButton(
             icon: const Icon(Icons.refresh),
             tooltip: '刷新状态',
-            onPressed: _refreshStatus,
+            onPressed: () {
+              _refreshStatus();
+              _refreshSessions();
+            },
           ),
         ],
       ),
@@ -430,6 +512,84 @@ class _HomeShellState extends State<HomeShell> {
           NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '对话'),
           NavigationDestination(icon: Icon(Icons.tune), label: '环境与设置'),
         ],
+      ),
+    );
+  }
+
+  Widget _buildSessionDrawer() {
+    final cs = Theme.of(context).colorScheme;
+    return Drawer(
+      child: SafeArea(
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text('对话列表', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.refresh),
+                    tooltip: '刷新对话',
+                    onPressed: _refreshSessions,
+                  ),
+                ],
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.add),
+                  label: const Text('新建对话'),
+                  onPressed: () {
+                    Navigator.pop(context);
+                    _createNewConversation();
+                  },
+                ),
+              ),
+            ),
+            const Divider(),
+            Expanded(
+              child: _sessions.isEmpty
+                  ? Center(
+                      child: Text(
+                        _status.sessionActive ? '暂无历史对话' : '请先启动会话以加载历史对话',
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                    )
+                  : ListView.builder(
+                      itemCount: _sessions.length,
+                      itemBuilder: (ctx, i) {
+                        final s = _sessions[i];
+                        final active = s.sessionId == _meta?.sessionId;
+                        return ListTile(
+                          selected: active,
+                          leading: Icon(active ? Icons.chat_bubble : Icons.chat_bubble_outline, size: 18),
+                          title: Text(
+                            s.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                          subtitle: Text(
+                            '${s.cwd} · ${s.updatedAt.length >= 16 ? s.updatedAt.substring(5, 16).replaceFirst('T', ' ') : s.updatedAt}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          onTap: () {
+                            Navigator.pop(context);
+                            _switchToSession(s);
+                          },
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -596,13 +756,41 @@ class _HomeShellState extends State<HomeShell> {
               ],
             ),
           ),
+        // Slash commands quick bar
+        if (_showSlashBar)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+            child: Row(
+              children: [
+                for (final cmd in const ['/compact', '/plan', '/grill-me', '/goal', '/boost', '/schedule'])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                      label: Text(cmd, style: const TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: () {
+                        _inputCtrl.text = '$cmd ';
+                        _inputCtrl.selection = TextSelection.collapsed(offset: _inputCtrl.text.length);
+                        setState(() => _showSlashBar = false);
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
         // Native Chinese IME input bar
         SafeArea(
           top: false,
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 8),
             child: Row(
               children: [
+                IconButton(
+                  icon: Icon(_showSlashBar ? Icons.close : Icons.bolt),
+                  tooltip: '斜杠命令',
+                  onPressed: () => setState(() => _showSlashBar = !_showSlashBar),
+                ),
                 Expanded(
                   child: TextField(
                     controller: _inputCtrl,
@@ -836,6 +1024,31 @@ class _HomeShellState extends State<HomeShell> {
                         await _core.startGoogleLogin();
                       },
                       child: const Text('5. 登录 Google'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                const Text('CLI 快捷工具', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      label: const Text('MCP 列表', style: TextStyle(fontSize: 12)),
+                      onPressed: () => _core.execInChroot('agy mcp list'),
+                    ),
+                    ActionChip(
+                      label: const Text('插件列表', style: TextStyle(fontSize: 12)),
+                      onPressed: () => _core.execInChroot('agy plugins list'),
+                    ),
+                    ActionChip(
+                      label: const Text('Agents', style: TextStyle(fontSize: 12)),
+                      onPressed: () => _core.execInChroot('agy agents'),
+                    ),
+                    ActionChip(
+                      label: const Text('历史对话占用', style: TextStyle(fontSize: 12)),
+                      onPressed: () => _core.execInChroot('agy conversations list'),
                     ),
                   ],
                 ),

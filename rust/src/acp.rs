@@ -1,5 +1,7 @@
 use crate::chroot::{chroot_shell_cmd, ensure_mounted};
-use crate::types::{CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, SessionMeta};
+use crate::types::{
+    CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, SessionMeta, SessionSummary,
+};
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -168,11 +170,12 @@ impl AcpSession {
     }
 
     pub async fn set_model(&self, model_id: &str) -> Result<SessionMeta> {
+        let sid = self.meta.lock().await.session_id.clone();
         let _ = self
             .request(
                 "session/set_model",
                 json!({
-                    "sessionId": self.session_id,
+                    "sessionId": sid,
                     "modelId": model_id
                 }),
             )
@@ -183,11 +186,12 @@ impl AcpSession {
     }
 
     pub async fn set_mode(&self, mode_id: &str) -> Result<SessionMeta> {
+        let sid = self.meta.lock().await.session_id.clone();
         let _ = self
             .request(
                 "session/set_mode",
                 json!({
-                    "sessionId": self.session_id,
+                    "sessionId": sid,
                     "modeId": mode_id
                 }),
             )
@@ -195,6 +199,103 @@ impl AcpSession {
         let mut m = self.meta.lock().await;
         m.current_mode = mode_id.to_string();
         Ok(m.clone())
+    }
+
+    pub async fn list_sessions(&self) -> Result<Vec<SessionSummary>> {
+        let res = self.request("session/list", json!({})).await?;
+        let sessions = res
+            .get("sessions")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .map(|s| SessionSummary {
+                        session_id: s
+                            .get("sessionId")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        title: s
+                            .get("title")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("Untitled")
+                            .to_string(),
+                        cwd: s
+                            .get("cwd")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        updated_at: s
+                            .get("updatedAt")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                    })
+                    .filter(|s| !s.session_id.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(sessions)
+    }
+
+    pub async fn new_session(
+        &self,
+        workspace: &str,
+        tx: &broadcast::Sender<CoreEvent>,
+    ) -> Result<SessionMeta> {
+        let sess_res = self
+            .request(
+                "session/new",
+                json!({
+                    "cwd": workspace,
+                    "mcpServers": []
+                }),
+            )
+            .await?;
+        let meta = parse_session_meta(&sess_res, workspace);
+        *self.meta.lock().await = meta.clone();
+        let _ = tx.send(CoreEvent::SessionStarted { meta: meta.clone() });
+        Ok(meta)
+    }
+
+    pub async fn load_session(
+        &self,
+        session_id: &str,
+        cwd: &str,
+        tx: &broadcast::Sender<CoreEvent>,
+    ) -> Result<SessionMeta> {
+        let res = self
+            .request(
+                "session/load",
+                json!({
+                    "sessionId": session_id,
+                    "cwd": cwd,
+                    "mcpServers": []
+                }),
+            )
+            .await?;
+        let mut meta = parse_session_meta(&res, cwd);
+        if meta.session_id == "default" || meta.session_id.is_empty() {
+            meta.session_id = session_id.to_string();
+        }
+        // Preserve model/mode lists if session/load omits them
+        {
+            let prev = self.meta.lock().await;
+            if meta.models.is_empty() {
+                meta.models = prev.models.clone();
+            }
+            if meta.current_model.is_empty() {
+                meta.current_model = prev.current_model.clone();
+            }
+            if meta.modes.is_empty() {
+                meta.modes = prev.modes.clone();
+            }
+            if meta.tier_name.is_empty() {
+                meta.tier_name = prev.tier_name.clone();
+            }
+        }
+        *self.meta.lock().await = meta.clone();
+        let _ = tx.send(CoreEvent::SessionStarted { meta: meta.clone() });
+        Ok(meta)
     }
 
     pub async fn get_meta(&self) -> SessionMeta {
@@ -240,11 +341,12 @@ impl AcpSession {
     }
 
     pub async fn prompt(&self, text: &str, tx: broadcast::Sender<CoreEvent>) -> Result<()> {
+        let sid = self.meta.lock().await.session_id.clone();
         let res = self
             .request(
                 "session/prompt",
                 json!({
-                    "sessionId": self.session_id,
+                    "sessionId": sid,
                     "prompt": [
                         { "type": "text", "text": text }
                     ]
@@ -273,7 +375,8 @@ impl AcpSession {
     }
 
     pub async fn cancel(&self) -> Result<()> {
-        self.notify("session/cancel", json!({ "sessionId": self.session_id }))
+        let sid = self.meta.lock().await.session_id.clone();
+        self.notify("session/cancel", json!({ "sessionId": sid }))
             .await
     }
 
@@ -364,6 +467,11 @@ fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
         .unwrap_or("");
 
     match kind {
+        "user_message_chunk" => {
+            if let Some(text) = extract_chunk_text(update) {
+                let _ = tx.send(CoreEvent::UserTextChunk { text });
+            }
+        }
         "agent_message_chunk" => {
             if let Some(text) = extract_chunk_text(update) {
                 let _ = tx.send(CoreEvent::AgentTextChunk { text });
