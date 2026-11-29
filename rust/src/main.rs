@@ -1,0 +1,30 @@
+mod acp;
+mod chroot;
+mod server;
+mod types;
+
+use std::net::SocketAddr;
+use tracing::info;
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            std::env::var("RUST_LOG").unwrap_or_else(|_| "agy_core=info".to_string()),
+        )
+        .init();
+
+    let port: u16 = std::env::var("AGY_CORE_PORT")
+        .ok()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(18421);
+
+    let state = server::AppState::new();
+    let app = server::build_router(state);
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    info!("agy-core listening on http://{addr}");
+
+    let listener = tokio::net::TcpListener::bind(addr).await?;
+    axum::serve(listener, app).await?;
+    Ok(())
+}

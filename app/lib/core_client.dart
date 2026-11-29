@@ -1,0 +1,226 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:http/http.dart' as http;
+import 'package:web_socket_channel/web_socket_channel.dart';
+
+class EnvStatus {
+  final bool rootAvailable;
+  final String rootId;
+  final String rootfsPath;
+  final bool rootfsInstalled;
+  final bool chrootMounted;
+  final bool agyInstalled;
+  final String agyVersion;
+  final bool sessionActive;
+  final String? sessionId;
+  final String workspace;
+
+  const EnvStatus({
+    this.rootAvailable = false,
+    this.rootId = '',
+    this.rootfsPath = '/data/local/agy-rootfs',
+    this.rootfsInstalled = false,
+    this.chrootMounted = false,
+    this.agyInstalled = false,
+    this.agyVersion = '',
+    this.sessionActive = false,
+    this.sessionId,
+    this.workspace = '/sdcard',
+  });
+
+  factory EnvStatus.fromJson(Map<String, dynamic> j) => EnvStatus(
+        rootAvailable: j['root_available'] == true,
+        rootId: (j['root_id'] ?? '').toString(),
+        rootfsPath: (j['rootfs_path'] ?? '/data/local/agy-rootfs').toString(),
+        rootfsInstalled: j['rootfs_installed'] == true,
+        chrootMounted: j['chroot_mounted'] == true,
+        agyInstalled: j['agy_installed'] == true,
+        agyVersion: (j['agy_version'] ?? '').toString(),
+        sessionActive: j['session_active'] == true,
+        sessionId: j['session_id']?.toString(),
+        workspace: (j['workspace'] ?? '/sdcard').toString(),
+      );
+}
+
+class PermissionOption {
+  final String optionId;
+  final String name;
+  final String kind;
+
+  const PermissionOption({
+    required this.optionId,
+    required this.name,
+    required this.kind,
+  });
+
+  factory PermissionOption.fromJson(Map<String, dynamic> j) => PermissionOption(
+        optionId: (j['option_id'] ?? '').toString(),
+        name: (j['name'] ?? 'Allow').toString(),
+        kind: (j['kind'] ?? 'allow_once').toString(),
+      );
+}
+
+class CoreClient {
+  static const _channel = MethodChannel('agy.mobile/core');
+  static const String baseUrl = 'http://127.0.0.1:18421';
+  static const String wsUrl = 'ws://127.0.0.1:18421/ws';
+
+  Process? _daemon;
+  WebSocketChannel? _ws;
+  final _eventCtrl = StreamController<Map<String, dynamic>>.broadcast();
+  Stream<Map<String, dynamic>> get events => _eventCtrl.stream;
+
+  bool _coreOnline = false;
+  bool get coreOnline => _coreOnline;
+
+  Future<void> startDaemon() async {
+    if (await _checkHealth()) {
+      _coreOnline = true;
+      _connectWs();
+      return;
+    }
+
+    if (Platform.isAndroid) {
+      try {
+        final nativeDir = await _channel.invokeMethod<String>('getNativeLibDir');
+        if (nativeDir != null && nativeDir.isNotEmpty) {
+          final binPath = '$nativeDir/libagy_core.so';
+          _daemon = await Process.start(
+            binPath,
+            const [],
+            environment: {'AGY_CORE_PORT': '18421'},
+          );
+          _daemon!.stderr.transform(utf8.decoder).listen((line) {
+            _eventCtrl.add({'type': 'setup_log', 'line': '[core] ${line.trim()}'});
+          });
+        }
+      } catch (e) {
+        _eventCtrl.add({'type': 'error', 'message': 'Failed to spawn libagy_core.so: $e'});
+      }
+    }
+
+    for (var i = 0; i < 20; i++) {
+      if (await _checkHealth()) {
+        _coreOnline = true;
+        _connectWs();
+        return;
+      }
+      await Future.delayed(const Duration(milliseconds: 250));
+    }
+    _eventCtrl.add({'type': 'error', 'message': 'agy-core daemon did not start on :18421'});
+  }
+
+  Future<bool> _checkHealth() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$baseUrl/api/health'))
+          .timeout(const Duration(milliseconds: 500));
+      return res.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  void _connectWs() {
+    _ws?.sink.close();
+    _ws = WebSocketChannel.connect(Uri.parse(wsUrl));
+    _ws!.stream.listen(
+      (raw) {
+        try {
+          final decoded = jsonDecode(raw.toString());
+          if (decoded is Map<String, dynamic>) {
+            _eventCtrl.add(decoded);
+          }
+        } catch (_) {}
+      },
+      onDone: () {
+        Future.delayed(const Duration(seconds: 2), () {
+          if (_coreOnline) _connectWs();
+        });
+      },
+      onError: (_) {},
+    );
+  }
+
+  Future<EnvStatus> getStatus() async {
+    final res = await http.get(Uri.parse('$baseUrl/api/status'));
+    if (res.statusCode != 200) {
+      throw Exception('Status HTTP ${res.statusCode}');
+    }
+    return EnvStatus.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
+  }
+
+  Future<void> bootstrapRootfs({String? tarballUrl}) async {
+    await http.post(
+      Uri.parse('$baseUrl/api/rootfs/bootstrap'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'tarball_url': tarballUrl}),
+    );
+  }
+
+  Future<void> mountChroot() async {
+    final res = await http.post(Uri.parse('$baseUrl/api/chroot/mount'));
+    if (res.statusCode != 200) {
+      throw Exception(res.body);
+    }
+  }
+
+  Future<void> execInChroot(String cmd) async {
+    await http.post(
+      Uri.parse('$baseUrl/api/chroot/exec'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'cmd': cmd}),
+    );
+  }
+
+  Future<Map<String, dynamic>> startSession({
+    required String workspace,
+    bool skipPermissions = false,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/session/start'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'workspace': workspace,
+        'skip_permissions': skipPermissions,
+      }),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? 'Failed to start session');
+    }
+    return body;
+  }
+
+  Future<void> sendPrompt(String text) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/session/prompt'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'text': text}),
+    );
+    if (res.statusCode != 202 && res.statusCode != 200) {
+      throw Exception(res.body);
+    }
+  }
+
+  Future<void> respondPermission(dynamic rpcId, String? optionId) async {
+    await http.post(
+      Uri.parse('$baseUrl/api/session/permission'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'rpc_id': rpcId, 'option_id': optionId}),
+    );
+  }
+
+  Future<void> cancelTurn() async {
+    await http.post(Uri.parse('$baseUrl/api/session/cancel'));
+  }
+
+  void dispose() {
+    _ws?.sink.close();
+    _daemon?.kill();
+    _eventCtrl.close();
+  }
+}

@@ -1,0 +1,370 @@
+use crate::chroot::{chroot_shell_cmd, ensure_mounted};
+use crate::types::{CoreEvent, PermissionOption};
+use anyhow::{anyhow, Context, Result};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::process::Stdio;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{broadcast, oneshot, Mutex};
+use tracing::{error, info, warn};
+
+pub struct AcpSession {
+    child: Mutex<Child>,
+    stdin: Mutex<ChildStdin>,
+    next_id: AtomicU64,
+    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
+    pub session_id: String,
+    pub workspace: String,
+}
+
+impl AcpSession {
+    pub async fn start(
+        rootfs: &str,
+        workspace: &str,
+        skip_permissions: bool,
+        tx: broadcast::Sender<CoreEvent>,
+    ) -> Result<Arc<Self>> {
+        ensure_mounted(rootfs).await?;
+
+        let mut agy_cmd = String::from("agy acp --stdio");
+        if skip_permissions {
+            agy_cmd.push_str(" --dangerously-skip-permissions");
+        }
+        let wrapped = chroot_shell_cmd(rootfs, &agy_cmd);
+
+        let mut child = Command::new("su")
+            .args(["-M", "-c", &wrapped])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .context("failed to spawn agy acp inside chroot")?;
+
+        let stdin = child.stdin.take().context("missing child stdin")?;
+        let stdout = child.stdout.take().context("missing child stdout")?;
+        let stderr = child.stderr.take().context("missing child stderr")?;
+
+        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>> =
+            Arc::new(Mutex::new(HashMap::new()));
+
+        // Forward stderr lines to SetupLog
+        let tx_err = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stderr).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let _ = tx_err.send(CoreEvent::SetupLog {
+                    line: format!("[agy-acp] {line}"),
+                });
+            }
+        });
+
+        // Parse NDJSON JSON-RPC 2.0 messages from stdout
+        let pending_reader = Arc::clone(&pending);
+        let tx_reader = tx.clone();
+        tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let msg: Value = match serde_json::from_str(trimmed) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        warn!("non-JSON line from agy acp: {trimmed} ({e})");
+                        continue;
+                    }
+                };
+
+                // Case 1: Response to our client->agent request (has `id`, no `method`)
+                if msg.get("method").is_none() && msg.get("id").is_some() {
+                    if let Some(id) = msg.get("id").and_then(|v| v.as_u64()) {
+                        let waiter = pending_reader.lock().await.remove(&id);
+                        if let Some(ch) = waiter {
+                            if let Some(err) = msg.get("error") {
+                                let _ = ch.send(Err(anyhow!("ACP RPC error: {err}")));
+                            } else {
+                                let _ = ch.send(Ok(msg.get("result").cloned().unwrap_or(Value::Null)));
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // Case 2: Notification or agent->client request
+                if let Some(method) = msg.get("method").and_then(|v| v.as_str()) {
+                    let params = msg.get("params").cloned().unwrap_or(Value::Null);
+                    match method {
+                        "session/update" => {
+                            handle_session_update(&params, &tx_reader);
+                        }
+                        "session/request_permission" => {
+                            let rpc_id = msg.get("id").cloned().unwrap_or(Value::Null);
+                            handle_permission_request(rpc_id, &params, &tx_reader);
+                        }
+                        other => {
+                            info!("unhandled ACP method: {other}");
+                        }
+                    }
+                }
+            }
+            let _ = tx_reader.send(CoreEvent::Error {
+                message: "agy acp process exited".to_string(),
+            });
+        });
+
+        let temp = Arc::new(Self {
+            child: Mutex::new(child),
+            stdin: Mutex::new(stdin),
+            next_id: AtomicU64::new(1),
+            pending,
+            session_id: String::new(),
+            workspace: workspace.to_string(),
+        });
+
+        // 1. ACP initialize handshake
+        let _init_res = temp
+            .request(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientInfo": {
+                        "name": "agy-mobile",
+                        "version": "0.1.0"
+                    },
+                    "clientCapabilities": {
+                        "fs": { "readTextFile": false, "writeTextFile": false }
+                    }
+                }),
+            )
+            .await
+            .context("ACP initialize failed")?;
+
+        // 2. Create ACP session
+        let sess_res = temp
+            .request(
+                "session/new",
+                json!({
+                    "cwd": workspace,
+                    "mcpServers": []
+                }),
+            )
+            .await
+            .context("ACP session/new failed")?;
+
+        let session_id = sess_res
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .unwrap_or("default")
+            .to_string();
+
+        // Build final Arc with populated session_id
+        let mut inner = Arc::try_unwrap(temp).map_err(|_| anyhow!("arc unwrap failed"))?;
+        inner.session_id = session_id.clone();
+        let session = Arc::new(inner);
+
+        let _ = tx.send(CoreEvent::SessionStarted {
+            session_id,
+            workspace: workspace.to_string(),
+        });
+
+        Ok(session)
+    }
+
+    pub async fn request(&self, method: &str, params: Value) -> Result<Value> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(id, tx);
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        });
+        self.write_json(&payload).await?;
+
+        rx.await.context("ACP response channel closed")?
+    }
+
+    pub async fn notify(&self, method: &str, params: Value) -> Result<()> {
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "method": method,
+            "params": params
+        });
+        self.write_json(&payload).await
+    }
+
+    pub async fn respond_permission(&self, rpc_id: Value, option_id: Option<String>) -> Result<()> {
+        let outcome = match option_id {
+            Some(opt) => json!({ "outcome": "selected", "optionId": opt }),
+            None => json!({ "outcome": "cancelled" }),
+        };
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": { "outcome": outcome }
+        });
+        self.write_json(&payload).await
+    }
+
+    pub async fn prompt(&self, text: &str, tx: broadcast::Sender<CoreEvent>) -> Result<()> {
+        let res = self
+            .request(
+                "session/prompt",
+                json!({
+                    "sessionId": self.session_id,
+                    "prompt": [
+                        { "type": "text", "text": text }
+                    ]
+                }),
+            )
+            .await;
+
+        match res {
+            Ok(v) => {
+                let stop_reason = v
+                    .get("stopReason")
+                    .and_then(|s| s.as_str())
+                    .unwrap_or("end_turn")
+                    .to_string();
+                let _ = tx.send(CoreEvent::TurnComplete { stop_reason });
+                Ok(())
+            }
+            Err(e) => {
+                error!("session/prompt failed: {e:#}");
+                let _ = tx.send(CoreEvent::Error {
+                    message: format!("Prompt failed: {e:#}"),
+                });
+                Err(e)
+            }
+        }
+    }
+
+    pub async fn cancel(&self) -> Result<()> {
+        self.notify(
+            "session/cancel",
+            json!({ "sessionId": self.session_id }),
+        )
+        .await
+    }
+
+    pub async fn stop(&self) {
+        let mut child = self.child.lock().await;
+        let _ = child.kill().await;
+    }
+
+    async fn write_json(&self, val: &Value) -> Result<()> {
+        let mut line = serde_json::to_string(val)?;
+        line.push('\n');
+        let mut stdin = self.stdin.lock().await;
+        stdin.write_all(line.as_bytes()).await?;
+        stdin.flush().await?;
+        Ok(())
+    }
+}
+
+fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
+    let update = params.get("update").unwrap_or(params);
+    let kind = update
+        .get("sessionUpdate")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    match kind {
+        "agent_message_chunk" => {
+            if let Some(text) = extract_chunk_text(update) {
+                let _ = tx.send(CoreEvent::AgentTextChunk { text });
+            }
+        }
+        "agent_thought_chunk" => {
+            if let Some(text) = extract_chunk_text(update) {
+                let _ = tx.send(CoreEvent::AgentThoughtChunk { text });
+            }
+        }
+        "tool_call" | "tool_call_update" => {
+            let id = update
+                .get("toolCallId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool")
+                .to_string();
+            let title = update
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Tool")
+                .to_string();
+            let status = update
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("in_progress")
+                .to_string();
+            let tool_kind = update.get("kind").and_then(|v| v.as_str()).map(String::from);
+            let raw_input = update.get("rawInput").cloned();
+            let raw_output = update.get("rawOutput").cloned();
+            let _ = tx.send(CoreEvent::ToolCall {
+                id,
+                title,
+                status,
+                kind: tool_kind,
+                raw_input,
+                raw_output,
+            });
+        }
+        _ => {}
+    }
+}
+
+fn extract_chunk_text(update: &Value) -> Option<String> {
+    if let Some(text) = update.pointer("/content/text").and_then(|v| v.as_str()) {
+        return Some(text.to_string());
+    }
+    if let Some(text) = update.get("text").and_then(|v| v.as_str()) {
+        return Some(text.to_string());
+    }
+    None
+}
+
+fn handle_permission_request(rpc_id: Value, params: &Value, tx: &broadcast::Sender<CoreEvent>) {
+    let title = params
+        .pointer("/toolCall/title")
+        .and_then(|v| v.as_str())
+        .unwrap_or("Tool permission requested")
+        .to_string();
+
+    let options = params
+        .get("options")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .map(|o| PermissionOption {
+                    option_id: o
+                        .get("optionId")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("")
+                        .to_string(),
+                    name: o
+                        .get("name")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Allow")
+                        .to_string(),
+                    kind: o
+                        .get("kind")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("allow_once")
+                        .to_string(),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+
+    let _ = tx.send(CoreEvent::PermissionRequest {
+        rpc_id,
+        title,
+        options,
+    });
+}

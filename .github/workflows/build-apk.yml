@@ -1,0 +1,79 @@
+name: Build AGY Mobile (ARM64 APK)
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust & Android ARM64 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      - name: Setup Android NDK & cargo-ndk
+        run: |
+          cargo install cargo-ndk --locked || cargo install cargo-ndk
+          echo "ANDROID_NDK_HOME=${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_ROOT}" >> "$GITHUB_ENV"
+
+      - name: Build Rust agy-core (aarch64-linux-android)
+        working-directory: rust
+        run: |
+          cargo ndk -t arm64-v8a --platform 29 build --release
+          ls -lh target/aarch64-linux-android/release/agy-core
+
+      - name: Setup Java 17 & Flutter
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Scaffold Android wrapper & embed libagy_core.so
+        working-directory: app
+        run: |
+          flutter create --platforms=android --org com.rustlemaples.agymobile --project-name agy_mobile .
+          cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          mkdir -p android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile
+          cp android_overlay/MainActivity.kt android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile/MainActivity.kt
+          mkdir -p android/app/src/main/jniLibs/arm64-v8a
+          cp ../rust/target/aarch64-linux-android/release/agy-core android/app/src/main/jniLibs/arm64-v8a/libagy_core.so
+          flutter pub get
+
+      - name: Build ARM64 Release APK
+        working-directory: app
+        run: |
+          flutter build apk --release --target-platform android-arm64
+          ls -lh build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: agy-mobile-arm64-apk
+          path: app/build/app/outputs/flutter-apk/app-release.apk
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v0.1.0-run${{ github.run_number }}-${GITHUB_SHA::7}"
+          gh release create "$TAG" app/build/app/outputs/flutter-apk/app-release.apk \
+            --title "AGY Mobile ($TAG)" \
+            --notes "Flutter + Rust native Android client for Google Antigravity (Root chroot + agy acp)."
