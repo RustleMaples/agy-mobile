@@ -74,18 +74,7 @@ jobs:
             sed -i '/android {/a \    packagingOptions { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle
           fi
           if [ -f android/build.gradle.kts ]; then
-            cat << 'EOF' >> android/build.gradle.kts
-
-subprojects {
-    plugins.withId("com.android.library") {
-        extensions.configure<com.android.build.gradle.LibraryExtension> {
-            if ((compileSdk ?: 0) < 36) {
-                compileSdk = 36
-            }
-        }
-    }
-}
-EOF
+            printf '\nsubprojects { plugins.withId("com.android.library") { extensions.configure<com.android.build.gradle.LibraryExtension> { if ((compileSdk ?: 0) < 36) { compileSdk = 36 } } } }\n' >> android/build.gradle.kts
           fi
           mkdir -p android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile
           cp android_overlay/MainActivity.kt android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile/MainActivity.kt
