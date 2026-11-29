@@ -97,6 +97,27 @@ class PlanStep {
       );
 }
 
+class AttachmentPayload {
+  final String name;
+  final String mimeType;
+  final String base64Data;
+  final bool isImage;
+
+  const AttachmentPayload({
+    required this.name,
+    required this.mimeType,
+    required this.base64Data,
+    required this.isImage,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'mime_type': mimeType,
+        'base64_data': base64Data,
+        'is_image': isImage,
+      };
+}
+
 class QuotaItem {
   final String group;
   final String limitName;
@@ -407,11 +428,17 @@ class CoreClient {
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
 
-  Future<void> sendPrompt(String text) async {
+  Future<void> sendPrompt(
+    String text, {
+    List<AttachmentPayload> attachments = const [],
+  }) async {
     final res = await http.post(
       Uri.parse('$baseUrl/api/session/prompt'),
       headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'text': text}),
+      body: jsonEncode({
+        'text': text,
+        'attachments': attachments.map((a) => a.toJson()).toList(),
+      }),
     );
     if (res.statusCode != 202 && res.statusCode != 200) {
       throw Exception(res.body);

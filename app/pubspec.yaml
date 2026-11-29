@@ -1,7 +1,7 @@
 name: agy_mobile
 description: Native Flutter + Rust Android client for Google Antigravity (Root chroot + ACP)
 publish_to: 'none'
-version: 0.1.0+1
+version: 0.6.0+6
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -12,6 +12,8 @@ dependencies:
   http: ^1.2.2
   web_socket_channel: ^3.0.1
   flutter_markdown: ^0.7.4
+  file_picker: ^8.1.2
+  shared_preferences: ^2.3.2
 
 dev_dependencies:
   flutter_test:
@@ -20,3 +22,9 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: JetBrainsMono
+      fonts:
+        - asset: assets/fonts/JetBrainsMono-Regular.ttf
+        - asset: assets/fonts/JetBrainsMono-Medium.ttf
+          weight: 500

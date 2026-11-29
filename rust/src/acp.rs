@@ -1,6 +1,7 @@
 use crate::chroot::{chroot_shell_cmd, ensure_mounted};
 use crate::types::{
-    CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, SessionMeta, SessionSummary,
+    AttachmentInput, CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, SessionMeta,
+    SessionSummary,
 };
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
@@ -340,16 +341,38 @@ impl AcpSession {
         self.write_json(&payload).await
     }
 
-    pub async fn prompt(&self, text: &str, tx: broadcast::Sender<CoreEvent>) -> Result<()> {
+    pub async fn prompt(
+        &self,
+        text: &str,
+        attachments: Vec<AttachmentInput>,
+        tx: broadcast::Sender<CoreEvent>,
+    ) -> Result<()> {
         let sid = self.meta.lock().await.session_id.clone();
+        let mut blocks: Vec<Value> = Vec::new();
+        for att in attachments {
+            if att.is_image {
+                blocks.push(json!({
+                    "type": "image",
+                    "data": att.base64_data,
+                    "mimeType": att.mime_type
+                }));
+            } else {
+                // Save non-image attachment into /tmp inside chroot or embed as text context
+                blocks.push(json!({
+                    "type": "text",
+                    "text": format!("[Attached file: {} ({})]\n{}", att.name, att.mime_type, att.base64_data)
+                }));
+            }
+        }
+        if !text.is_empty() {
+            blocks.push(json!({ "type": "text", "text": text }));
+        }
         let res = self
             .request(
                 "session/prompt",
                 json!({
                     "sessionId": sid,
-                    "prompt": [
-                        { "type": "text", "text": text }
-                    ]
+                    "prompt": blocks
                 }),
             )
             .await;

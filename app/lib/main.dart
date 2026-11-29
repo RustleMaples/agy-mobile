@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'core_client.dart';
 
 void main() {
@@ -20,6 +23,30 @@ class AgyMobileApp extends StatefulWidget {
 class _AgyMobileAppState extends State<AgyMobileApp> {
   ThemeMode _themeMode = ThemeMode.system;
 
+  @override
+  void initState() {
+    super.initState();
+    _loadTheme();
+  }
+
+  Future<void> _loadTheme() async {
+    final prefs = await SharedPreferences.getInstance();
+    final saved = prefs.getString('theme_mode');
+    if (!mounted || saved == null) return;
+    setState(() {
+      _themeMode = ThemeMode.values.firstWhere(
+        (m) => m.name == saved,
+        orElse: () => ThemeMode.system,
+      );
+    });
+  }
+
+  Future<void> _setTheme(ThemeMode mode) async {
+    setState(() => _themeMode = mode);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('theme_mode', mode.name);
+  }
+
   ThemeData _buildExpressiveTheme(Brightness brightness) {
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF4285F4),
@@ -29,6 +56,12 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      appBarTheme: AppBarTheme(
+        toolbarHeight: 46,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: scheme.surface,
+      ),
       cardTheme: CardThemeData(
         elevation: 0,
         color: scheme.surfaceContainerLow,
@@ -48,7 +81,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
       ),
       chipTheme: ChipThemeData(
         shape: const StadiumBorder(),
-        side: BorderSide(color: scheme.outlineVariant.withOpacity(0.5)),
+        side: BorderSide(color: scheme.outlineVariant.withOpacity(0.45)),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
@@ -71,7 +104,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
       darkTheme: _buildExpressiveTheme(Brightness.dark),
       home: HomeShell(
         themeMode: _themeMode,
-        onThemeChanged: (m) => setState(() => _themeMode = m),
+        onThemeChanged: _setTheme,
       ),
     );
   }
@@ -126,11 +159,7 @@ class _ShimmerTextState extends State<ShimmerText> with SingleTickerProviderStat
             return LinearGradient(
               begin: Alignment.centerLeft,
               end: Alignment.centerRight,
-              colors: [
-                widget.baseColor,
-                widget.highlightColor,
-                widget.baseColor,
-              ],
+              colors: [widget.baseColor, widget.highlightColor, widget.baseColor],
               stops: [
                 (slide - 0.35).clamp(0.0, 1.0),
                 slide.clamp(0.0, 1.0),
@@ -146,26 +175,65 @@ class _ShimmerTextState extends State<ShimmerText> with SingleTickerProviderStat
   }
 }
 
+class ModelFamily {
+  final String baseId;
+  final String displayName;
+  /// Ordered list of (effortKey, fullModelId), e.g. ('low', 'gemini-4-neon-low')
+  final List<(String, String)> variants;
+
+  const ModelFamily({
+    required this.baseId,
+    required this.displayName,
+    required this.variants,
+  });
+}
+
+class PendingAttachment {
+  final String name;
+  final String mimeType;
+  final bool isImage;
+  final Uint8List? previewBytes;
+  final String dataPayload; // base64 for images, utf8 text (or base64 note) for files
+
+  const PendingAttachment({
+    required this.name,
+    required this.mimeType,
+    required this.isImage,
+    required this.previewBytes,
+    required this.dataPayload,
+  });
+}
+
 class ChatMessage {
   final bool isUser;
   String text;
   String thought;
+  final List<String> attachmentNames;
   final List<ToolCallItem> tools;
 
   ChatMessage({
     required this.isUser,
     this.text = '',
     this.thought = '',
+    List<String>? attachmentNames,
     List<ToolCallItem>? tools,
-  }) : tools = tools ?? [];
+  })  : attachmentNames = attachmentNames ?? [],
+        tools = tools ?? [];
 }
 
 class ToolCallItem {
   final String id;
   String title;
   String status;
+  String? kind;
   String? detail;
-  ToolCallItem({required this.id, required this.title, required this.status, this.detail});
+  ToolCallItem({
+    required this.id,
+    required this.title,
+    required this.status,
+    this.kind,
+    this.detail,
+  });
 }
 
 class PendingPermission {
@@ -190,6 +258,15 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
+  static const _effortOrder = ['low', 'medium', 'high', 'xhigh', 'max'];
+  static const _effortLabels = {
+    'low': '低 (Low)',
+    'medium': '中 (Medium)',
+    'high': '高 (High)',
+    'xhigh': '极高 (XHigh)',
+    'max': '最大 (Max)',
+  };
+
   final _core = CoreClient();
   final _inputCtrl = TextEditingController();
   final _cmdCtrl = TextEditingController();
@@ -202,16 +279,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   SessionMeta? _meta;
   List<SessionSummary> _sessions = const [];
   List<QuotaItem> _quotas = const [];
+  final List<PendingAttachment> _attachments = [];
   bool _loadingQuota = false;
   bool _autoConnecting = false;
   bool _showRightPane = true;
   List<PlanStep> _planSteps = const [];
   int? _ctxUsed;
   int? _ctxSize;
-  String? _quotaText;
   bool _busy = false;
   bool _showSlashBar = false;
   bool _skipPermissions = false;
+  String? _savedMode;
+  String? _savedModel;
   String? _loginUrl;
   final List<ChatMessage> _messages = [];
   final List<String> _logs = [];
@@ -232,6 +311,43 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _loadPrefs() async {
+    final prefs = await SharedPreferences.getInstance();
+    final ws = prefs.getString('workspace');
+    if (ws != null && ws.isNotEmpty) _wsCtrl.text = ws;
+    _skipPermissions = prefs.getBool('skip_permissions') ?? false;
+    _savedMode = prefs.getString('saved_mode');
+    _savedModel = prefs.getString('saved_model');
+  }
+
+  Future<void> _savePref(String key, Object value) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (value is String) await prefs.setString(key, value);
+    if (value is bool) await prefs.setBool(key, value);
+  }
+
+  /// Re-apply user's persisted mode & model after session start/load/new so they never reset!
+  Future<void> _applySavedPreferences(SessionMeta meta) async {
+    var current = meta;
+    if (_savedMode != null &&
+        _savedMode!.isNotEmpty &&
+        _savedMode != current.currentMode &&
+        current.modes.any((m) => m.id == _savedMode)) {
+      try {
+        current = await _core.setMode(_savedMode!);
+      } catch (_) {}
+    }
+    if (_savedModel != null &&
+        _savedModel!.isNotEmpty &&
+        _savedModel != current.currentModel &&
+        current.models.any((m) => m.id == _savedModel)) {
+      try {
+        current = await _core.setModel(_savedModel!);
+      } catch (_) {}
+    }
+    if (mounted) setState(() => _meta = current);
+  }
+
   Future<void> _reconnectIfNeeded() async {
     await _refreshStatus();
     if (!_status.sessionActive &&
@@ -249,16 +365,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _initCore() async {
+    await _loadPrefs();
     _sub = _core.events.listen(_onCoreEvent);
     await _core.startDaemon();
     await _refreshStatus();
 
-    // 1. If agy-core already has a live ACP session (returning to app), attach immediately!
     final existingMeta = await _core.getSessionMeta();
     if (mounted && existingMeta != null) {
       setState(() => _meta = existingMeta);
+      await _applySavedPreferences(existingMeta);
       await _refreshSessions();
-      // If UI was recreated while daemon stayed alive, reload transcript of active session
       if (_messages.isEmpty && existingMeta.sessionId.isNotEmpty) {
         try {
           await _core.loadSession(
@@ -268,7 +384,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         } catch (_) {}
       }
     } else if (_status.rootAvailable && _status.rootfsInstalled && _status.agyInstalled) {
-      // 2. Otherwise auto-start ACP and auto-resume the most recent conversation!
       await _autoStartAndResume();
     }
 
@@ -286,17 +401,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (mounted) setState(() => _meta = meta);
       await _refreshStatus();
       await _refreshSessions();
-      // Automatically resume the latest saved conversation if one exists
+      SessionMeta activeMeta = meta;
       if (_sessions.isNotEmpty && _messages.isEmpty) {
         final latest = _sessions.first;
         if (latest.sessionId.isNotEmpty && latest.sessionId != meta.sessionId) {
-          final loaded = await _core.loadSession(
+          activeMeta = await _core.loadSession(
             latest.sessionId,
             cwd: latest.cwd.isEmpty ? '/workspace' : latest.cwd,
           );
-          if (mounted) setState(() => _meta = loaded);
         }
       }
+      await _applySavedPreferences(activeMeta);
     } catch (e) {
       _appendLog('[auto-connect] $e');
     } finally {
@@ -337,6 +452,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _ctxSize = null;
         _busy = false;
       });
+      await _applySavedPreferences(meta);
       await _refreshStatus();
       await _refreshSessions();
     } catch (e) {
@@ -365,7 +481,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         s.sessionId,
         cwd: s.cwd.isEmpty ? '/workspace' : s.cwd,
       );
-      setState(() => _meta = meta);
+      await _applySavedPreferences(meta);
       await _refreshStatus();
     } catch (e) {
       if (mounted) {
@@ -432,7 +548,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         setState(() {
           if (evt['used'] is num) _ctxUsed = (evt['used'] as num).toInt();
           if (evt['size'] is num) _ctxSize = (evt['size'] as num).toInt();
-          if (evt['quota_text'] != null) _quotaText = evt['quota_text'].toString();
         });
         break;
       case 'agent_text_chunk':
@@ -460,6 +575,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           final id = (evt['id'] ?? '').toString();
           final title = (evt['title'] ?? 'Tool').toString();
           final status = (evt['status'] ?? 'in_progress').toString();
+          final kind = evt['kind']?.toString();
           final rawIn = evt['raw_input'];
           final rawOut = evt['raw_output'];
           String? detail;
@@ -477,10 +593,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           if (idx >= 0) {
             _messages.last.tools[idx].title = title;
             _messages.last.tools[idx].status = status;
+            if (kind != null) _messages.last.tools[idx].kind = kind;
             if (detail != null) _messages.last.tools[idx].detail = detail;
           } else {
             _messages.last.tools.add(
-              ToolCallItem(id: id, title: title, status: status, detail: detail),
+              ToolCallItem(id: id, title: title, status: status, kind: kind, detail: detail),
             );
           }
         });
@@ -526,6 +643,39 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     });
   }
 
+  /// Group flat ACP model IDs (e.g. `gemini-4-neon-low/medium/high/xhigh`) into families + efforts.
+  List<ModelFamily> _groupModels(List<ModelInfo> models) {
+    final Map<String, List<(String, String)>> byBase = {};
+    final Map<String, String> baseNames = {};
+    final effortSuffix = RegExp(r'-(low|medium|high|xhigh|max)$');
+    final nameParen = RegExp(r'\s*\((Low|Medium|High|XHigh|Max)\)\s*$', caseSensitive: false);
+
+    for (final m in models) {
+      final match = effortSuffix.firstMatch(m.id);
+      final effort = match != null ? match.group(1)! : 'default';
+      final baseId = match != null ? m.id.substring(0, match.start) : m.id;
+      final cleanName = m.name.replaceFirst(nameParen, '').trim();
+      byBase.putIfAbsent(baseId, () => []).add((effort, m.id));
+      baseNames.putIfAbsent(baseId, () => cleanName.isEmpty ? baseId : cleanName);
+    }
+
+    final families = <ModelFamily>[];
+    for (final entry in byBase.entries) {
+      final variants = List<(String, String)>.from(entry.value);
+      variants.sort((a, b) {
+        final ia = _effortOrder.indexOf(a.$1);
+        final ib = _effortOrder.indexOf(b.$1);
+        return (ia == -1 ? 99 : ia).compareTo(ib == -1 ? 99 : ib);
+      });
+      families.add(ModelFamily(
+        baseId: entry.key,
+        displayName: baseNames[entry.key]!,
+        variants: variants,
+      ));
+    }
+    return families;
+  }
+
   Future<void> _showModelPicker() async {
     final models = _meta?.models ?? const [];
     if (models.isEmpty) {
@@ -534,30 +684,134 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       );
       return;
     }
-    final picked = await showModalBottomSheet<String>(
+    final families = _groupModels(models);
+    String activeModelId = _meta?.currentModel ?? models.first.id;
+
+    ModelFamily findFamily(String id) {
+      for (final f in families) {
+        if (f.variants.any((v) => v.$2 == id)) return f;
+      }
+      return families.first;
+    }
+
+    ModelFamily selectedFamily = findFamily(activeModelId);
+    int effortIndex = selectedFamily.variants.indexWhere((v) => v.$2 == activeModelId);
+    if (effortIndex < 0) effortIndex = 0;
+
+    final pickedId = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        children: [
-          const ListTile(
-            title: Text('选择模型', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          for (final m in models)
-            ListTile(
-              title: Text(m.name),
-              subtitle: Text(m.id, style: const TextStyle(fontSize: 11)),
-              trailing: m.id == _meta?.currentModel
-                  ? Icon(Icons.check_circle, color: Theme.of(ctx).colorScheme.primary)
-                  : null,
-              onTap: () => Navigator.pop(ctx, m.id),
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final cs = Theme.of(ctx).colorScheme;
+          final variants = selectedFamily.variants;
+          final currentEffortKey = variants[effortIndex].$1;
+          final currentEffortLabel = _effortLabels[currentEffortKey] ?? currentEffortKey;
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text('模型与思考强度', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, variants[effortIndex].$2),
+                        child: const Text('应用'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  // Effort Slider (when the selected model family supports multiple effort levels)
+                  if (variants.length > 1)
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.psychology_alt_outlined, size: 16),
+                              const SizedBox(width: 6),
+                              const Text('思考强度', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                              const Spacer(),
+                              Text(
+                                currentEffortLabel,
+                                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: cs.primary),
+                              ),
+                            ],
+                          ),
+                          Slider(
+                            value: effortIndex.toDouble(),
+                            min: 0,
+                            max: (variants.length - 1).toDouble(),
+                            divisions: variants.length - 1,
+                            label: currentEffortLabel,
+                            onChanged: (v) => setSheetState(() => effortIndex = v.round()),
+                          ),
+                        ],
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: families.length,
+                      itemBuilder: (_, i) {
+                        final f = families[i];
+                        final selected = f.baseId == selectedFamily.baseId;
+                        return ListTile(
+                          dense: true,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                          selected: selected,
+                          selectedTileColor: cs.secondaryContainer.withOpacity(0.6),
+                          title: Text(
+                            f.displayName,
+                            style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.normal),
+                          ),
+                          subtitle: Text(
+                            f.variants.length > 1
+                                ? '支持强度: ${f.variants.map((v) => v.$1).join(" / ")}'
+                                : f.baseId,
+                            style: const TextStyle(fontSize: 11),
+                          ),
+                          trailing: selected ? Icon(Icons.check_circle, color: cs.primary) : null,
+                          onTap: () {
+                            setSheetState(() {
+                              final prevEffort = selectedFamily.variants[effortIndex].$1;
+                              selectedFamily = f;
+                              final matchIdx = f.variants.indexWhere((v) => v.$1 == prevEffort);
+                              effortIndex = matchIdx >= 0 ? matchIdx : (f.variants.length ~/ 2);
+                            });
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
             ),
-        ],
+          );
+        },
       ),
     );
-    if (picked != null && picked != _meta?.currentModel) {
+
+    if (pickedId != null && pickedId != _meta?.currentModel) {
       try {
-        final updated = await _core.setModel(picked);
+        final updated = await _core.setModel(pickedId);
+        _savedModel = pickedId;
+        await _savePref('saved_model', pickedId);
         setState(() => _meta = updated);
       } catch (e) {
         if (mounted) {
@@ -573,27 +827,32 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final picked = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (ctx) => ListView(
-        shrinkWrap: true,
-        children: [
-          const ListTile(
-            title: Text('执行模式', style: TextStyle(fontWeight: FontWeight.bold)),
-          ),
-          for (final m in modes)
-            ListTile(
-              title: Text(m.name),
-              subtitle: Text(m.description, style: const TextStyle(fontSize: 12)),
-              trailing: m.id == _meta?.currentMode
-                  ? Icon(Icons.check_circle, color: Theme.of(ctx).colorScheme.primary)
-                  : null,
-              onTap: () => Navigator.pop(ctx, m.id),
+      builder: (ctx) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          padding: const EdgeInsets.only(bottom: 12),
+          children: [
+            const ListTile(
+              title: Text('执行模式（自动记住）', style: TextStyle(fontWeight: FontWeight.w700)),
             ),
-        ],
+            for (final m in modes)
+              ListTile(
+                title: Text(m.name),
+                subtitle: Text(m.description, style: const TextStyle(fontSize: 12)),
+                trailing: m.id == _meta?.currentMode
+                    ? Icon(Icons.check_circle, color: Theme.of(ctx).colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.pop(ctx, m.id),
+              ),
+          ],
+        ),
       ),
     );
     if (picked != null && picked != _meta?.currentMode) {
       try {
         final updated = await _core.setMode(picked);
+        _savedMode = picked;
+        await _savePref('saved_mode', picked);
         setState(() => _meta = updated);
       } catch (e) {
         if (mounted) {
@@ -603,22 +862,79 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _pickAttachments() async {
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        withData: true,
+      );
+      if (result == null) return;
+      for (final f in result.files) {
+        final bytes = f.bytes;
+        if (bytes == null) continue;
+        final ext = (f.extension ?? '').toLowerCase();
+        final isImg = const {'png', 'jpg', 'jpeg', 'webp', 'gif'}.contains(ext);
+        final mime = switch (ext) {
+          'png' => 'image/png',
+          'jpg' || 'jpeg' => 'image/jpeg',
+          'webp' => 'image/webp',
+          'gif' => 'image/gif',
+          'json' => 'application/json',
+          'md' => 'text/markdown',
+          _ => isImg ? 'image/png' : 'text/plain',
+        };
+        final payload = isImg
+            ? base64Encode(bytes)
+            : utf8.decode(bytes, allowMalformed: true);
+        setState(() {
+          _attachments.add(PendingAttachment(
+            name: f.name,
+            mimeType: mime,
+            isImage: isImg,
+            previewBytes: isImg ? bytes : null,
+            dataPayload: payload,
+          ));
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('选择附件失败: $e')));
+      }
+    }
+  }
+
   Future<void> _send() async {
     final text = _inputCtrl.text.trim();
-    if (text.isEmpty || _busy) return;
+    if ((text.isEmpty && _attachments.isEmpty) || _busy) return;
     if (!_status.sessionActive) {
       await _autoStartAndResume();
       if (!_status.sessionActive) return;
     }
+    final sentAttachments = List<PendingAttachment>.from(_attachments);
     _inputCtrl.clear();
     setState(() {
-      _messages.add(ChatMessage(isUser: true, text: text));
+      _attachments.clear();
+      _messages.add(ChatMessage(
+        isUser: true,
+        text: text,
+        attachmentNames: sentAttachments.map((a) => a.name).toList(),
+      ));
       _messages.add(ChatMessage(isUser: false));
       _busy = true;
     });
     _scrollToBottom();
     try {
-      await _core.sendPrompt(text);
+      await _core.sendPrompt(
+        text,
+        attachments: sentAttachments
+            .map((a) => AttachmentPayload(
+                  name: a.name,
+                  mimeType: a.mimeType,
+                  base64Data: a.dataPayload,
+                  isImage: a.isImage,
+                ))
+            .toList(),
+      );
     } catch (e) {
       setState(() => _busy = false);
       if (mounted) {
@@ -634,6 +950,43 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (m.id == cur) return m.name;
     }
     return cur;
+  }
+
+  String _currentSessionTitle() {
+    final sid = _meta?.sessionId;
+    if (sid != null) {
+      for (final s in _sessions) {
+        if (s.sessionId == sid && s.title.isNotEmpty) return s.title;
+      }
+    }
+    return _status.sessionActive ? '新对话' : 'AGY Mobile';
+  }
+
+  /// Build concise categorized summary for completed tool calls (e.g. "2 次读取 · 1 次修改 · 3 次命令")
+  String _summarizeTools(List<ToolCallItem> doneTools) {
+    int read = 0, edit = 0, exec = 0, search = 0, other = 0;
+    for (final t in doneTools) {
+      final k = (t.kind ?? '').toLowerCase();
+      final title = t.title.toLowerCase();
+      if (k == 'read' || title.contains('read') || title.contains('view') || title.contains('list')) {
+        read++;
+      } else if (k == 'edit' || k == 'delete' || k == 'move' || title.contains('edit') || title.contains('write')) {
+        edit++;
+      } else if (k == 'execute' || title.contains('run') || title.contains('command') || title.contains('bash')) {
+        exec++;
+      } else if (k == 'search' || k == 'fetch' || title.contains('search') || title.contains('grep')) {
+        search++;
+      } else {
+        other++;
+      }
+    }
+    final parts = <String>[];
+    if (read > 0) parts.add('$read 次读取');
+    if (edit > 0) parts.add('$edit 次修改');
+    if (exec > 0) parts.add('$exec 次命令');
+    if (search > 0) parts.add('$search 次搜索');
+    if (other > 0) parts.add('$other 次工具');
+    return parts.isEmpty ? '已完成 ${doneTools.length} 次调用' : '已完成 · ${parts.join(" · ")}';
   }
 
   String _formatResetTime(String iso) {
@@ -688,14 +1041,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             children: [
               Text(t.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
               const SizedBox(height: 4),
-              Text('状态: ${t.status}', style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant)),
+              Text(
+                '类型: ${t.kind ?? "tool"} · 状态: ${t.status}',
+                style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+              ),
               const Divider(),
               Expanded(
                 child: SingleChildScrollView(
                   controller: controller,
                   child: SelectableText(
                     t.detail ?? '(无输入/输出详情)',
-                    style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
+                    style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5),
                   ),
                 ),
               ),
@@ -732,8 +1088,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         titleSpacing: 12,
         title: Row(
           children: [
-            const Text('AGY Mobile', style: TextStyle(fontWeight: FontWeight.w700)),
-            const SizedBox(width: 8),
             Container(
               width: 8,
               height: 8,
@@ -744,20 +1098,29 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     : (_autoConnecting ? Colors.amber : Colors.orange),
               ),
             ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                _tab == 0 ? _currentSessionTitle() : '环境与设置',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+            ),
           ],
         ),
         actions: [
           if (_meta?.tierName.isNotEmpty == true)
             Padding(
               padding: const EdgeInsets.only(right: 4),
-              child: Chip(
-                label: Text(_meta!.tierName, style: const TextStyle(fontSize: 11)),
-                visualDensity: VisualDensity.compact,
+              child: Text(
+                _meta!.tierName,
+                style: TextStyle(fontSize: 11, color: cs.primary, fontWeight: FontWeight.w600),
               ),
             ),
           if (!canShowRight)
             IconButton(
-              icon: const Icon(Icons.pie_chart_outline),
+              icon: const Icon(Icons.pie_chart_outline, size: 20),
               tooltip: '配额与上下文',
               onPressed: () {
                 _refreshQuota();
@@ -766,12 +1129,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
           if (canShowRight)
             IconButton(
-              icon: Icon(_showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined),
+              icon: Icon(_showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined, size: 20),
               tooltip: _showRightPane ? '收起右侧信息栏' : '展开右侧信息栏',
               onPressed: () => setState(() => _showRightPane = !_showRightPane),
             ),
           IconButton(
-            icon: const Icon(Icons.compress),
+            icon: const Icon(Icons.compress, size: 20),
             tooltip: '压缩上下文 (/compact)',
             onPressed: () {
               if (_status.sessionActive && !_busy) {
@@ -781,7 +1144,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh, size: 20),
             tooltip: '刷新状态与配额',
             onPressed: () {
               _refreshStatus();
@@ -795,22 +1158,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ? Row(
               children: [
                 SizedBox(
-                  width: 260,
+                  width: 256,
                   child: Material(
                     color: cs.surfaceContainerLowest,
                     child: _buildSidebarContent(inDrawer: false),
                   ),
                 ),
-                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.4)),
+                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
                 Expanded(
                   child: _tab == 0
                       ? _buildChatTab(hideInlinePlan: canShowRight && _showRightPane)
                       : _buildEnvTab(),
                 ),
                 if (canShowRight && _showRightPane) ...[
-                  VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.4)),
+                  VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
                   SizedBox(
-                    width: 304,
+                    width: 296,
                     child: Material(
                       color: cs.surfaceContainerLowest,
                       child: _buildRightAuxPane(),
@@ -823,6 +1186,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(
+              height: 62,
               selectedIndex: _tab,
               onDestinationSelected: (i) => setState(() => _tab = i),
               destinations: const [
@@ -839,11 +1203,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+            padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
             child: Row(
               children: [
                 const Expanded(
-                  child: Text('对话列表', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                  child: Text('对话列表', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                 ),
                 IconButton(
                   icon: const Icon(Icons.refresh, size: 18),
@@ -868,7 +1232,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Expanded(
             child: _sessions.isEmpty
                 ? Center(
@@ -892,7 +1256,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           selectedTileColor: cs.secondaryContainer,
                           leading: Icon(
                             active ? Icons.chat_bubble : Icons.chat_bubble_outline,
-                            size: 16,
+                            size: 15,
                           ),
                           title: Text(
                             s.title,
@@ -958,10 +1322,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       padding: const EdgeInsets.all(12),
       children: [
         _buildQuotaCard(),
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         if (_ctxUsed != null && _ctxSize != null && _ctxSize! > 0) ...[
           _buildContextCard(),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
         ],
         Card(
           child: Padding(
@@ -1149,10 +1513,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
 
     return Column(
       children: [
-        // Step-by-step Plan card only on narrow screens where right pane is hidden
         if (_planSteps.isNotEmpty && !hideInlinePlan)
           Card(
-            margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
             child: ExpansionTile(
               initiallyExpanded: true,
               dense: true,
@@ -1187,7 +1550,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ],
             ),
           ),
-        // Clean full-height chat canvas
+        // Clean full-bleed chat canvas
         Expanded(
           child: _messages.isEmpty
               ? Center(
@@ -1205,7 +1568,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         )
                       else
                         Text(
-                          '原生中文输入 · Root chroot + agy acp\n直接输入消息开始对话',
+                          '原生中文输入 · Root chroot + agy acp\n直接输入消息或添加图片/附件开始对话',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: cs.onSurfaceVariant),
                         ),
@@ -1214,9 +1577,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 )
               : ListView.builder(
                   controller: _scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   itemCount: _messages.length,
-                  itemBuilder: (_, i) => _buildMessageCard(_messages[i], i == _messages.length - 1),
+                  itemBuilder: (_, i) => _buildMessageItem(_messages[i], i == _messages.length - 1),
                 ),
         ),
         // Inline permission approval bar
@@ -1296,12 +1659,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 )
               : const SizedBox.shrink(),
         ),
-        // Expressive floating bottom composer with Model & Mode pills underneath
+        // Expressive floating bottom composer with Attachment previews + Model/Mode pills
         SafeArea(
           top: false,
           child: Container(
             margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-            padding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             decoration: BoxDecoration(
               color: cs.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(28),
@@ -1309,11 +1672,52 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
+                if (_attachments.isNotEmpty)
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (var i = 0; i < _attachments.length; i++)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: InputChip(
+                                avatar: _attachments[i].previewBytes != null
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: Image.memory(
+                                          _attachments[i].previewBytes!,
+                                          width: 22,
+                                          height: 22,
+                                          fit: BoxFit.cover,
+                                        ),
+                                      )
+                                    : const Icon(Icons.insert_drive_file, size: 16),
+                                label: Text(
+                                  _attachments[i].name,
+                                  style: const TextStyle(fontSize: 11.5),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                onDeleted: () => setState(() => _attachments.removeAt(i)),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     IconButton(
-                      icon: Icon(_showSlashBar ? Icons.close : Icons.bolt),
+                      icon: const Icon(Icons.attach_file_rounded, size: 20),
+                      tooltip: '添加图片或文件',
+                      onPressed: _pickAttachments,
+                    ),
+                    IconButton(
+                      icon: Icon(_showSlashBar ? Icons.close : Icons.bolt, size: 20),
                       tooltip: '斜杠命令',
                       onPressed: () => setState(() => _showSlashBar = !_showSlashBar),
                     ),
@@ -1348,7 +1752,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   ],
                 ),
                 const SizedBox(height: 4),
-                // Bottom Model + Mode pills (CLI-style footer right below composer)
                 Row(
                   children: [
                     Expanded(
@@ -1362,7 +1765,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
                                 decoration: BoxDecoration(
-                                  color: cs.secondaryContainer.withOpacity(0.7),
+                                  color: cs.secondaryContainer.withOpacity(0.75),
                                   borderRadius: BorderRadius.circular(16),
                                 ),
                                 child: Row(
@@ -1415,7 +1818,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     if (_meta != null)
                       Text(
                         _meta!.workspace,
-                        style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          fontSize: 10.5,
+                          color: cs.onSurfaceVariant,
+                        ),
                       ),
                   ],
                 ),
@@ -1442,167 +1849,183 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  Widget _buildMessageCard(ChatMessage m, bool isLast) {
+  /// User messages use an expressive right-aligned pill; AI replies render cleanly without card background shading.
+  Widget _buildMessageItem(ChatMessage m, bool isLast) {
     final cs = Theme.of(context).colorScheme;
-    final align = m.isUser ? Alignment.centerRight : Alignment.centerLeft;
-    final bg = m.isUser ? cs.primaryContainer : cs.surfaceContainerLow;
-    final radius = m.isUser
-        ? const BorderRadius.only(
-            topLeft: Radius.circular(24),
-            topRight: Radius.circular(24),
-            bottomLeft: Radius.circular(24),
-            bottomRight: Radius.circular(6),
-          )
-        : const BorderRadius.only(
-            topLeft: Radius.circular(24),
-            topRight: Radius.circular(24),
-            bottomLeft: Radius.circular(6),
-            bottomRight: Radius.circular(24),
-          );
+    if (m.isUser) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+          margin: const EdgeInsets.symmetric(vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: cs.primaryContainer,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(22),
+              topRight: Radius.circular(22),
+              bottomLeft: Radius.circular(22),
+              bottomRight: Radius.circular(6),
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (m.attachmentNames.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final name in m.attachmentNames)
+                        Chip(
+                          avatar: const Icon(Icons.attach_file, size: 13),
+                          label: Text(name, style: const TextStyle(fontSize: 11)),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                    ],
+                  ),
+                ),
+              if (m.text.isNotEmpty) SelectableText(m.text),
+            ],
+          ),
+        ),
+      );
+    }
 
+    // Borderless AI reply directly on canvas for maximum information density
     final activeTools = m.tools.where((t) => t.status != 'completed' && t.status != 'failed').toList();
     final doneTools = m.tools.where((t) => t.status == 'completed' || t.status == 'failed').toList();
 
     final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
       code: TextStyle(
-        fontFamily: 'monospace',
+        fontFamily: 'JetBrainsMono',
         fontSize: 12.5,
-        backgroundColor: cs.surfaceContainerHighest,
+        backgroundColor: cs.surfaceContainerHighest.withOpacity(0.75),
         color: cs.onSurface,
       ),
       codeblockDecoration: BoxDecoration(
-        color: cs.surfaceContainerHighest,
+        color: cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
       ),
+      codeblockPadding: const EdgeInsets.all(12),
       blockquoteDecoration: BoxDecoration(
         border: Border(left: BorderSide(color: cs.primary, width: 3)),
-        color: cs.surfaceContainerHighest.withOpacity(0.4),
+        color: cs.surfaceContainerLow,
         borderRadius: BorderRadius.circular(8),
       ),
     );
 
-    return Align(
-      alignment: align,
-      child: Container(
-        constraints: BoxConstraints(
-          maxWidth: MediaQuery.of(context).size.width * (m.isUser ? 0.78 : 0.92),
-        ),
-        margin: const EdgeInsets.symmetric(vertical: 6),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        decoration: BoxDecoration(color: bg, borderRadius: radius),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Active shimmer indicator for in-progress tool calls (CLI-style!)
-            for (final t in activeTools)
-              InkWell(
-                borderRadius: BorderRadius.circular(14),
-                onTap: () => _showToolDetailSheet(t),
-                child: Container(
-                  margin: const EdgeInsets.only(bottom: 6),
-                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: cs.primaryContainer.withOpacity(0.55),
-                    borderRadius: BorderRadius.circular(14),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox(
-                        width: 13,
-                        height: 13,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
-                      ),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: ShimmerText(
-                          text: '正在执行: ${t.title}',
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                          baseColor: cs.primary,
-                          highlightColor: cs.onSurface,
-                        ),
-                      ),
-                    ],
-                  ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          for (final t in activeTools)
+            InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _showToolDetailSheet(t),
+              child: Container(
+                margin: const EdgeInsets.only(bottom: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer.withOpacity(0.45),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-              ),
-            // Compact collapsible summary for completed tool calls (instead of giant walls of cards!)
-            if (doneTools.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: ExpansionTile(
-                  tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                  childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                  dense: true,
-                  collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                  collapsedBackgroundColor: cs.surfaceContainerHighest.withOpacity(0.5),
-                  backgroundColor: cs.surfaceContainerHighest.withOpacity(0.5),
-                  leading: Icon(Icons.check_circle_outline, size: 15, color: cs.primary),
-                  title: Text(
-                    '已完成 ${doneTools.length} 次工具调用',
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
-                  ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 4,
-                      children: [
-                        for (final t in doneTools)
-                          ActionChip(
-                            avatar: Icon(
-                              t.status == 'failed' ? Icons.error_outline : Icons.check,
-                              size: 13,
-                              color: t.status == 'failed' ? Colors.red : Colors.green,
-                            ),
-                            label: Text(t.title, style: const TextStyle(fontSize: 11.5)),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => _showToolDetailSheet(t),
-                          ),
-                      ],
+                    SizedBox(
+                      width: 13,
+                      height: 13,
+                      child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+                    ),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: ShimmerText(
+                        text: '正在执行: ${t.title}',
+                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                        baseColor: cs.primary,
+                        highlightColor: cs.onSurface,
+                      ),
                     ),
                   ],
                 ),
               ),
-            // Collapsible thought block
-            if (m.thought.isNotEmpty)
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
+            ),
+          if (doneTools.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(horizontal: 10),
+                childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
                 dense: true,
-                shape: const Border(),
-                title: (isLast && _busy && m.text.isEmpty)
-                    ? ShimmerText(
-                        text: '正在思考…',
-                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                        baseColor: cs.primary,
-                        highlightColor: cs.onSurface,
-                      )
-                    : Text('思考过程', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+                collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                collapsedBackgroundColor: cs.surfaceContainerLow,
+                backgroundColor: cs.surfaceContainerLow,
+                leading: Icon(Icons.check_circle_outline, size: 15, color: cs.primary),
+                title: Text(
+                  _summarizeTools(doneTools),
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+                ),
                 children: [
-                  SelectableText(
-                    m.thought,
-                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final t in doneTools)
+                        ActionChip(
+                          avatar: Icon(
+                            t.status == 'failed' ? Icons.error_outline : Icons.check,
+                            size: 13,
+                            color: t.status == 'failed' ? Colors.red : Colors.green,
+                          ),
+                          label: Text(t.title, style: const TextStyle(fontSize: 11.5)),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _showToolDetailSheet(t),
+                        ),
+                    ],
                   ),
                 ],
               ),
-            // Message content
-            if (m.isUser)
-              SelectableText(m.text)
-            else if (m.text.isEmpty && isLast && _busy && activeTools.isEmpty && m.thought.isEmpty)
-              ShimmerText(
-                text: '正在响应…',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                baseColor: cs.primary,
-                highlightColor: cs.onSurface,
-              )
-            else if (m.text.isNotEmpty)
-              MarkdownBody(
-                data: m.text,
-                selectable: true,
-                styleSheet: mdStyle,
-              ),
-          ],
-        ),
+            ),
+          if (m.thought.isNotEmpty)
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              dense: true,
+              shape: const Border(),
+              title: (isLast && _busy && m.text.isEmpty)
+                  ? ShimmerText(
+                      text: '正在思考…',
+                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      baseColor: cs.primary,
+                      highlightColor: cs.onSurface,
+                    )
+                  : Text('思考过程', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
+              children: [
+                SelectableText(
+                  m.thought,
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ],
+            ),
+          if (m.text.isEmpty && isLast && _busy && activeTools.isEmpty && m.thought.isEmpty)
+            ShimmerText(
+              text: '正在响应…',
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+              baseColor: cs.primary,
+              highlightColor: cs.onSurface,
+            )
+          else if (m.text.isNotEmpty)
+            MarkdownBody(
+              data: m.text,
+              selectable: true,
+              styleSheet: mdStyle,
+            ),
+        ],
       ),
     );
   }
@@ -1780,6 +2203,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 const SizedBox(height: 12),
                 TextField(
                   controller: _wsCtrl,
+                  onChanged: (v) => _savePref('workspace', v.trim()),
                   decoration: const InputDecoration(
                     labelText: '默认工作目录 (chroot 内路径)',
                     isDense: true,
@@ -1789,7 +2213,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   contentPadding: EdgeInsets.zero,
                   title: const Text('自动批准工具权限 (--dangerously-skip-permissions)'),
                   value: _skipPermissions,
-                  onChanged: (v) => setState(() => _skipPermissions = v),
+                  onChanged: (v) {
+                    setState(() => _skipPermissions = v);
+                    _savePref('skip_permissions', v);
+                  },
                 ),
               ],
             ),
@@ -1837,7 +2264,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   child: SingleChildScrollView(
                     child: SelectableText(
                       _logs.isEmpty ? '(日志输出将显示在这里)' : _logs.join('\n'),
-                      style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+                      style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11),
                     ),
                   ),
                 ),

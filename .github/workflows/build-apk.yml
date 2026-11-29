@@ -63,6 +63,9 @@ jobs:
       - name: Scaffold Android wrapper & embed libagy_core.so
         working-directory: app
         run: |
+          mkdir -p assets/fonts
+          curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf" -o assets/fonts/JetBrainsMono-Regular.ttf
+          curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Medium.ttf" -o assets/fonts/JetBrainsMono-Medium.ttf
           flutter create --platforms=android --org com.rustlemaples.agymobile --project-name agy_mobile .
           cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           if [ -f android/app/build.gradle.kts ]; then

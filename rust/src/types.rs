@@ -36,6 +36,14 @@ pub struct PlanStep {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AttachmentInput {
+    pub name: String,
+    pub mime_type: String,
+    pub base64_data: String,
+    pub is_image: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct QuotaItem {
     pub group: String,
     pub limit_name: String,

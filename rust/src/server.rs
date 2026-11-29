@@ -3,7 +3,7 @@ use crate::chroot::{
     bootstrap_rootfs, chroot_shell_cmd, ensure_mounted, exec_in_chroot_stream, probe_status,
     run_su, DEFAULT_ROOTFS, DEFAULT_WORKSPACE,
 };
-use crate::types::{CoreEvent, QuotaItem};
+use crate::types::{AttachmentInput, CoreEvent, QuotaItem};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::State;
 use axum::http::StatusCode;
@@ -467,6 +467,8 @@ async fn post_session_mode(
 #[derive(Deserialize)]
 struct PromptReq {
     text: String,
+    #[serde(default)]
+    attachments: Vec<AttachmentInput>,
 }
 
 async fn post_session_prompt(
@@ -483,7 +485,7 @@ async fn post_session_prompt(
 
     let tx = state.events.clone();
     tokio::spawn(async move {
-        let _ = sess.prompt(&req.text, tx).await;
+        let _ = sess.prompt(&req.text, req.attachments, tx).await;
     });
 
     (StatusCode::ACCEPTED, Json(json!({"accepted": true})))
