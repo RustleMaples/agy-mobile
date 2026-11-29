@@ -51,6 +51,11 @@ jobs:
         run: |
           flutter create --platforms=android --org com.rustlemaples.agymobile --project-name agy_mobile .
           cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          if [ -f android/app/build.gradle.kts ]; then
+            sed -i '/android {/a \    packaging { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle.kts
+          elif [ -f android/app/build.gradle ]; then
+            sed -i '/android {/a \    packagingOptions { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle
+          fi
           mkdir -p android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile
           cp android_overlay/MainActivity.kt android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile/MainActivity.kt
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
