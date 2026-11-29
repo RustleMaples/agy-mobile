@@ -243,6 +243,42 @@ class PendingPermission {
   PendingPermission({required this.rpcId, required this.title, required this.options});
 }
 
+class ActiveScheduleTimer {
+  final String toolCallId;
+  String? taskId;
+  String prompt;
+  int? durationSeconds;
+  String? cronExpression;
+  final DateTime createdAt;
+  DateTime? fireAt;
+  bool triggered;
+
+  ActiveScheduleTimer({
+    required this.toolCallId,
+    this.taskId,
+    required this.prompt,
+    this.durationSeconds,
+    this.cronExpression,
+    required this.createdAt,
+    this.fireAt,
+    this.triggered = false,
+  });
+
+  bool get isCron => cronExpression != null && cronExpression!.isNotEmpty;
+
+  Duration get remaining {
+    if (fireAt == null) return Duration.zero;
+    final diff = fireAt!.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  double? get progress {
+    if (durationSeconds == null || durationSeconds! <= 0 || fireAt == null) return null;
+    final elapsed = DateTime.now().difference(createdAt).inMilliseconds;
+    return (elapsed / (durationSeconds! * 1000)).clamp(0.0, 1.0);
+  }
+}
+
 class HomeShell extends StatefulWidget {
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -294,6 +330,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   String? _loginUrl;
   final List<ChatMessage> _messages = [];
   final List<String> _logs = [];
+  final List<ActiveScheduleTimer> _activeTimers = [];
+  Timer? _timerTicker;
+  bool _isReplayingHistory = false;
   PendingPermission? _pendingPerm;
   StreamSubscription<Map<String, dynamic>>? _sub;
 
@@ -376,12 +415,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       await _applySavedPreferences(existingMeta);
       await _refreshSessions();
       if (_messages.isEmpty && existingMeta.sessionId.isNotEmpty) {
+        _isReplayingHistory = true;
         try {
           await _core.loadSession(
             existingMeta.sessionId,
             cwd: existingMeta.workspace.isEmpty ? '/workspace' : existingMeta.workspace,
           );
-        } catch (_) {}
+        } catch (_) {
+        } finally {
+          _isReplayingHistory = false;
+        }
       }
     } else if (_status.rootAvailable && _status.rootfsInstalled && _status.agyInstalled) {
       await _autoStartAndResume();
@@ -405,10 +448,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (_sessions.isNotEmpty && _messages.isEmpty) {
         final latest = _sessions.first;
         if (latest.sessionId.isNotEmpty && latest.sessionId != meta.sessionId) {
-          activeMeta = await _core.loadSession(
-            latest.sessionId,
-            cwd: latest.cwd.isEmpty ? '/workspace' : latest.cwd,
-          );
+          _isReplayingHistory = true;
+          try {
+            activeMeta = await _core.loadSession(
+              latest.sessionId,
+              cwd: latest.cwd.isEmpty ? '/workspace' : latest.cwd,
+            );
+          } finally {
+            _isReplayingHistory = false;
+          }
         }
       }
       await _applySavedPreferences(activeMeta);
@@ -417,6 +465,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     } finally {
       if (mounted) setState(() => _autoConnecting = false);
     }
+  }
+
+  Future<bool> _confirmInterruptIfNeeded(String actionLabel) async {
+    if (!_busy && _activeTimers.isEmpty) return true;
+    final reasons = <String>[];
+    if (_busy) reasons.add('AI 正在生成/执行任务');
+    if (_activeTimers.isNotEmpty) reasons.add('有 ${_activeTimers.length} 个定时任务正在运行');
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('当前对话正在运行'),
+        content: Text(
+          '当前对话${reasons.join("，且")}。\n$actionLabel 会中断当前会话及后台定时器，确定继续吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('留在当前对话'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('强制切换'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   Future<void> _refreshQuota() async {
@@ -439,6 +514,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _createNewConversation() async {
+    if (!await _confirmInterruptIfNeeded('新建对话')) return;
     final ws = _wsCtrl.text.trim().isEmpty ? '/workspace' : _wsCtrl.text.trim();
     try {
       final meta = _status.sessionActive
@@ -448,6 +524,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _meta = meta;
         _messages.clear();
         _planSteps = const [];
+        _activeTimers.clear();
+        _timerTicker?.cancel();
+        _timerTicker = null;
         _ctxUsed = null;
         _ctxSize = null;
         _busy = false;
@@ -463,13 +542,19 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   }
 
   Future<void> _switchToSession(SessionSummary s) async {
+    if (s.sessionId == _meta?.sessionId && _messages.isNotEmpty) return;
+    if (!await _confirmInterruptIfNeeded('切换对话')) return;
     setState(() {
       _messages.clear();
       _planSteps = const [];
+      _activeTimers.clear();
+      _timerTicker?.cancel();
+      _timerTicker = null;
       _ctxUsed = null;
       _ctxSize = null;
       _busy = false;
     });
+    _isReplayingHistory = true;
     try {
       if (!_status.sessionActive) {
         await _core.startSession(
@@ -487,6 +572,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('切换对话失败: $e')));
       }
+    } finally {
+      _isReplayingHistory = false;
     }
   }
 
@@ -556,6 +643,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             _messages.add(ChatMessage(isUser: false));
           }
           _messages.last.text += (evt['text'] ?? '').toString();
+          // Clear one-shot timers that already fired once the wakeup turn replies
+          _activeTimers.removeWhere(
+            (t) => !t.isCron && t.fireAt != null && DateTime.now().isAfter(t.fireAt!.subtract(const Duration(seconds: 2))),
+          );
+          if (_activeTimers.isEmpty) {
+            _timerTicker?.cancel();
+            _timerTicker = null;
+          }
         });
         _scrollToBottom();
         break;
@@ -599,6 +694,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             _messages.last.tools.add(
               ToolCallItem(id: id, title: title, status: status, kind: kind, detail: detail),
             );
+          }
+          if (!_isReplayingHistory) {
+            _handleScheduleToolEvent(id, title, rawIn, rawOut);
           }
         });
         _scrollToBottom();
@@ -962,13 +1060,143 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return _status.sessionActive ? '新对话' : 'AGY Mobile';
   }
 
+  /// Detect AGY `schedule` and `manage_task` calls to render live countdown timers.
+  void _handleScheduleToolEvent(String id, String title, dynamic rawIn, dynamic rawOut) {
+    final lowerTitle = title.toLowerCase();
+    final inMap = rawIn is Map ? rawIn : null;
+
+    // Handle manage_task kill
+    if ((lowerTitle.contains('manage_task') || (inMap != null && inMap['Action'] == 'kill')) &&
+        inMap != null &&
+        inMap['Action']?.toString() == 'kill') {
+      final tid = inMap['TaskId']?.toString();
+      if (tid != null && tid.isNotEmpty) {
+        _activeTimers.removeWhere((t) => t.taskId == tid || t.toolCallId == tid);
+        if (_activeTimers.isEmpty) {
+          _timerTicker?.cancel();
+          _timerTicker = null;
+        }
+      }
+      return;
+    }
+
+    final isSchedule = lowerTitle.contains('schedule') ||
+        (inMap != null &&
+            (inMap.containsKey('DurationSeconds') || inMap.containsKey('CronExpression')));
+    if (!isSchedule) return;
+
+    int? durSec;
+    String? cronExpr;
+    String promptText = title;
+    if (inMap != null) {
+      final d = inMap['DurationSeconds'];
+      if (d is num) durSec = d.toInt();
+      final c = inMap['CronExpression']?.toString();
+      if (c != null && c.isNotEmpty) cronExpr = c;
+      final p = inMap['Prompt']?.toString();
+      if (p != null && p.isNotEmpty) promptText = p;
+    }
+
+    String? parsedTaskId;
+    if (rawOut != null) {
+      final outStr = rawOut.toString();
+      final match = RegExp(r'task id:\s*([^\s\\n"]+)', caseSensitive: false).firstMatch(outStr);
+      if (match != null) parsedTaskId = match.group(1);
+    }
+
+    final existingIdx = _activeTimers.indexWhere((t) => t.toolCallId == id);
+    if (existingIdx >= 0) {
+      final t = _activeTimers[existingIdx];
+      if (parsedTaskId != null) t.taskId = parsedTaskId;
+      if (promptText.isNotEmpty && promptText != title) t.prompt = promptText;
+      if (durSec != null && t.durationSeconds == null) {
+        t.durationSeconds = durSec;
+        t.fireAt = t.createdAt.add(Duration(seconds: durSec));
+      }
+      if (cronExpr != null) t.cronExpression = cronExpr;
+    } else if (durSec != null || cronExpr != null) {
+      final now = DateTime.now();
+      _activeTimers.add(
+        ActiveScheduleTimer(
+          toolCallId: id,
+          taskId: parsedTaskId,
+          prompt: promptText,
+          durationSeconds: durSec,
+          cronExpression: cronExpr,
+          createdAt: now,
+          fireAt: durSec != null ? now.add(Duration(seconds: durSec)) : null,
+        ),
+      );
+      _ensureTimerTicker();
+    }
+  }
+
+  void _ensureTimerTicker() {
+    if (_timerTicker != null) return;
+    _timerTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _timerTicker?.cancel();
+        _timerTicker = null;
+        return;
+      }
+      if (_activeTimers.isEmpty) {
+        _timerTicker?.cancel();
+        _timerTicker = null;
+        return;
+      }
+      setState(() {
+        final now = DateTime.now();
+        for (final t in _activeTimers) {
+          if (!t.isCron && t.fireAt != null && !now.isBefore(t.fireAt!)) {
+            t.triggered = true;
+          }
+        }
+      });
+    });
+  }
+
+  String _formatCountdown(Duration d) {
+    final totalSec = d.inSeconds.clamp(0, 86400 * 30);
+    final h = totalSec ~/ 3600;
+    final m = (totalSec % 3600) ~/ 60;
+    final s = totalSec % 60;
+    if (h > 0) {
+      return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+    }
+    return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+
+  String _formatLocalTime(String iso) {
+    if (iso.isEmpty) return '';
+    try {
+      final dt = DateTime.parse(iso).toLocal();
+      final now = DateTime.now();
+      final hh = dt.hour.toString().padLeft(2, '0');
+      final mm = dt.minute.toString().padLeft(2, '0');
+      if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+        return '今天 $hh:$mm';
+      }
+      final yesterday = now.subtract(const Duration(days: 1));
+      if (dt.year == yesterday.year && dt.month == yesterday.month && dt.day == yesterday.day) {
+        return '昨天 $hh:$mm';
+      }
+      final mo = dt.month.toString().padLeft(2, '0');
+      final da = dt.day.toString().padLeft(2, '0');
+      return '$mo-$da $hh:$mm';
+    } catch (_) {
+      return iso.length >= 16 ? iso.substring(5, 16).replaceFirst('T', ' ') : iso;
+    }
+  }
+
   /// Build concise categorized summary for completed tool calls (e.g. "2 次读取 · 1 次修改 · 3 次命令")
   String _summarizeTools(List<ToolCallItem> doneTools) {
-    int read = 0, edit = 0, exec = 0, search = 0, other = 0;
+    int read = 0, edit = 0, exec = 0, search = 0, sched = 0, other = 0;
     for (final t in doneTools) {
       final k = (t.kind ?? '').toLowerCase();
       final title = t.title.toLowerCase();
-      if (k == 'read' || title.contains('read') || title.contains('view') || title.contains('list')) {
+      if (title.contains('schedule') || title.contains('timer') || title.contains('cron')) {
+        sched++;
+      } else if (k == 'read' || title.contains('read') || title.contains('view') || title.contains('list')) {
         read++;
       } else if (k == 'edit' || k == 'delete' || k == 'move' || title.contains('edit') || title.contains('write')) {
         edit++;
@@ -985,6 +1213,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (edit > 0) parts.add('$edit 次修改');
     if (exec > 0) parts.add('$exec 次命令');
     if (search > 0) parts.add('$search 次搜索');
+    if (sched > 0) parts.add('$sched 次定时');
     if (other > 0) parts.add('$other 次工具');
     return parts.isEmpty ? '已完成 ${doneTools.length} 次调用' : '已完成 · ${parts.join(" · ")}';
   }
@@ -993,10 +1222,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     if (iso.isEmpty) return '';
     try {
       final dt = DateTime.parse(iso).toLocal();
+      final now = DateTime.now();
       final m = dt.month.toString().padLeft(2, '0');
       final d = dt.day.toString().padLeft(2, '0');
       final h = dt.hour.toString().padLeft(2, '0');
       final min = dt.minute.toString().padLeft(2, '0');
+      final diff = dt.difference(now);
+      if (diff.inMinutes > 0 && diff.inHours < 48) {
+        final hrs = diff.inHours;
+        final mins = diff.inMinutes % 60;
+        final rel = hrs > 0 ? '$hrs小时$mins分后' : '$mins分钟后';
+        return '$m-$d $h:$min 重置 ($rel)';
+      }
       return '$m-$d $h:$min 重置';
     } catch (_) {
       return iso;
@@ -1013,7 +1250,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _buildQuotaCard(),
+              if (_activeTimers.isNotEmpty) ...[
+          _buildActiveTimersCard(),
+          const SizedBox(height: 10),
+        ],
+        _buildQuotaCard(),
               if (_ctxUsed != null && _ctxSize != null && _ctxSize! > 0) ...[
                 const SizedBox(height: 10),
                 _buildContextCard(),
@@ -1065,6 +1306,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _timerTicker?.cancel();
     _sub?.cancel();
     _core.dispose();
     _inputCtrl.dispose();
@@ -1268,11 +1510,28 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                           ),
                           subtitle: Text(
-                            '${s.cwd} · ${s.updatedAt.length >= 16 ? s.updatedAt.substring(5, 16).replaceFirst('T', ' ') : s.updatedAt}',
+                            '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 11),
                           ),
+                          trailing: active && (_busy || _activeTimers.isNotEmpty)
+                              ? Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: cs.primaryContainer,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    _busy ? '运行中' : '定时中',
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onPrimaryContainer,
+                                    ),
+                                  ),
+                                )
+                              : null,
                           onTap: () {
                             if (inDrawer) Navigator.pop(context);
                             setState(() => _tab = 0);
@@ -1321,6 +1580,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        if (_activeTimers.isNotEmpty) ...[
+          _buildActiveTimersCard(),
+          const SizedBox(height: 10),
+        ],
         _buildQuotaCard(),
         const SizedBox(height: 10),
         if (_ctxUsed != null && _ctxSize != null && _ctxSize! > 0) ...[
@@ -1378,6 +1641,161 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildActiveTimersCard() {
+    final cs = Theme.of(context).colorScheme;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.timer_outlined, size: 16, color: cs.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    '定时任务 (${_activeTimers.length})',
+                    style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            for (final t in _activeTimers) ...[
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      t.prompt,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: t.triggered ? cs.tertiaryContainer : cs.primaryContainer,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Text(
+                      t.isCron
+                          ? 'Cron: ${t.cronExpression}'
+                          : (t.triggered ? '已触发' : _formatCountdown(t.remaining)),
+                      style: TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: t.triggered ? cs.onTertiaryContainer : cs.onPrimaryContainer,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (t.progress != null && !t.triggered) ...[
+                const SizedBox(height: 5),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(6),
+                  child: LinearProgressIndicator(value: t.progress, minHeight: 4),
+                ),
+              ],
+              const SizedBox(height: 8),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildActiveTimersInlineBar() {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: cs.secondaryContainer.withOpacity(0.55),
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < _activeTimers.length; i++) ...[
+            if (i > 0) const SizedBox(height: 6),
+            Row(
+              children: [
+                Icon(
+                  _activeTimers[i].isCron ? Icons.repeat_rounded : Icons.timer_outlined,
+                  size: 16,
+                  color: cs.primary,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _activeTimers[i].triggered
+                      ? ShimmerText(
+                          text: '定时器已触发，等待唤醒: ${_activeTimers[i].prompt}',
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                          baseColor: cs.primary,
+                          highlightColor: cs.onSurface,
+                        )
+                      : Text(
+                          _activeTimers[i].prompt,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                        ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  _activeTimers[i].isCron
+                      ? _activeTimers[i].cronExpression!
+                      : (_activeTimers[i].triggered
+                          ? '00:00'
+                          : _formatCountdown(_activeTimers[i].remaining)),
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: cs.primary,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    setState(() {
+                      _activeTimers.removeAt(i);
+                      if (_activeTimers.isEmpty) {
+                        _timerTicker?.cancel();
+                        _timerTicker = null;
+                      }
+                    });
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: Icon(Icons.close, size: 15, color: cs.onSurfaceVariant),
+                  ),
+                ),
+              ],
+            ),
+            if (_activeTimers[i].progress != null && !_activeTimers[i].triggered) ...[
+              const SizedBox(height: 4),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: _activeTimers[i].progress,
+                  minHeight: 3,
+                ),
+              ),
+            ],
+          ],
+        ],
+      ),
     );
   }
 
@@ -1582,6 +2000,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   itemBuilder: (_, i) => _buildMessageItem(_messages[i], i == _messages.length - 1),
                 ),
         ),
+        // Inline active AGY timers bar
+        if (_activeTimers.isNotEmpty) _buildActiveTimersInlineBar(),
         // Inline permission approval bar
         if (_pendingPerm != null)
           Container(

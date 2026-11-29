@@ -96,14 +96,17 @@ pub async fn probe_status(
     }
 }
 
-/// Build a `chroot` shell command with clean Linux env.
+/// Build a `chroot` shell command with clean Linux env inheriting Android's system timezone.
 pub fn chroot_shell_cmd(rootfs: &str, inner_cmd: &str) -> String {
     let escaped = inner_cmd.replace('\'', "'\\''");
     format!(
-        "chroot \"{rootfs}\" /usr/bin/env -i \
+        "SYS_TZ=\"$(getprop persist.sys.timezone 2>/dev/null)\"; \
+         [ -z \"$SYS_TZ\" ] && SYS_TZ=UTC; \
+         chroot \"{rootfs}\" /usr/bin/env -i \
          HOME=/root \
          USER=root \
          LANG=C.UTF-8 \
+         TZ=\"$SYS_TZ\" \
          TERM=xterm-256color \
          PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
          /bin/sh -c '{escaped}'"
@@ -131,6 +134,15 @@ pub async fn ensure_mounted(rootfs: &str) -> Result<()> {
 
         # Ensure DNS works inside chroot (Android doesn't use /etc/resolv.conf)
         printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > "$ROOTFS/etc/resolv.conf"
+
+        # Sync Android system timezone into chroot
+        SYS_TZ="$(getprop persist.sys.timezone 2>/dev/null || true)"
+        if [ -n "$SYS_TZ" ]; then
+          printf "%s\n" "$SYS_TZ" > "$ROOTFS/etc/timezone"
+          if [ -f "$ROOTFS/usr/share/zoneinfo/$SYS_TZ" ]; then
+            ln -sf "/usr/share/zoneinfo/$SYS_TZ" "$ROOTFS/etc/localtime"
+          fi
+        fi
         "#
     );
     let (ok, out) = run_su(&script).await?;
