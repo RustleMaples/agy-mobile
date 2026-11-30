@@ -147,18 +147,18 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
-          shape: const MiuixSquircleBorder(cornerRadius: 16),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
-          shape: const MiuixSquircleBorder(cornerRadius: 16),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
         ),
       ),
       chipTheme: ChipThemeData(
-        shape: const MiuixSquircleBorder(cornerRadius: 14),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
         side: BorderSide(color: scheme.outlineVariant.withOpacity(0.35)),
       ),
       inputDecorationTheme: InputDecorationTheme(
