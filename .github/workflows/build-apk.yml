@@ -70,7 +70,7 @@ jobs:
           cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp -r android_overlay/res/* android/app/src/main/res/
           if [ -f android/app/build.gradle.kts ]; then
-            sed -i '/android {/a \    packaging { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle.kts
+            sed -i '/android {/a \    packaging { jniLibs { useLegacyPackaging = true } }\n    buildTypes { getByName("release") { isMinifyEnabled = true; isShrinkResources = true } }' android/app/build.gradle.kts
           elif [ -f android/app/build.gradle ]; then
             sed -i '/android {/a \    packagingOptions { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle
           fi
@@ -86,7 +86,7 @@ jobs:
       - name: Build ARM64 Release APK
         working-directory: app
         run: |
-          flutter build apk --release --target-platform android-arm64 --build-name=0.6.3 --build-number=${{ github.run_number }}
+          flutter build apk --release --target-platform android-arm64 --split-debug-info=build/symbols --obfuscate --build-name=0.7.0 --build-number=${{ github.run_number }}
           ls -lh build/app/outputs/flutter-apk/app-release.apk
 
       - name: Upload APK artifact
@@ -99,7 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v0.6.3-run${{ github.run_number }}-${GITHUB_SHA::7}"
+          TAG="v0.7.0-run${{ github.run_number }}-${GITHUB_SHA::7}"
           gh release create "$TAG" app/build/app/outputs/flutter-apk/app-release.apk \
             --title "AGY Mobile ($TAG)" \
             --notes "Flutter + Rust native Android client for Google Antigravity (Root chroot + agy acp)."

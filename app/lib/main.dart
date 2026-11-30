@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+import 'package:flutter_miuix/miuix.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core_client.dart';
 
@@ -97,15 +98,17 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'AGY Mobile',
-      debugShowCheckedModeBanner: false,
-      themeMode: _themeMode,
-      theme: _buildExpressiveTheme(Brightness.light),
-      darkTheme: _buildExpressiveTheme(Brightness.dark),
-      home: HomeShell(
+    return MiuixSystemTheme(
+      child: MaterialApp(
+        title: 'AGY Mobile',
+        debugShowCheckedModeBanner: false,
         themeMode: _themeMode,
-        onThemeChanged: _setTheme,
+        theme: _buildExpressiveTheme(Brightness.light),
+        darkTheme: _buildExpressiveTheme(Brightness.dark),
+        home: HomeShell(
+          themeMode: _themeMode,
+          onThemeChanged: _setTheme,
+        ),
       ),
     );
   }
@@ -892,7 +895,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ToolCallItem(id: id, title: title, status: status, kind: kind, detail: detail),
             );
           }
-          if (!_isReplayingHistory) {
+          if (_busy && !_isReplayingHistory) {
             _handleScheduleToolEvent(id, title, rawIn, rawOut);
           }
         });
@@ -1026,10 +1029,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   // Effort Slider (when the selected model family supports multiple effort levels)
                   if (variants.length > 1)
                     Container(
-                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                      decoration: BoxDecoration(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+                      decoration: ShapeDecoration(
                         color: cs.surfaceContainerHigh,
-                        borderRadius: BorderRadius.circular(20),
+                        shape: const MiuixSquircleBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(20)),
+                        ),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1046,13 +1051,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               ),
                             ],
                           ),
-                          Slider(
+                          const SizedBox(height: 6),
+                          MiuixSlider(
                             value: effortIndex.toDouble(),
                             min: 0,
                             max: (variants.length - 1).toDouble(),
-                            divisions: variants.length - 1,
-                            label: currentEffortLabel,
-                            onChanged: (v) => setSheetState(() => effortIndex = v.round()),
+                            onChanged: (v) {
+                              final next = v.round();
+                              if (next != effortIndex) {
+                                HapticFeedback.selectionClick();
+                                setSheetState(() => effortIndex = next);
+                              }
+                            },
                           ),
                         ],
                       ),
@@ -1546,14 +1556,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             const SizedBox(width: 8),
             Expanded(
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
-                transitionBuilder: (child, anim) => FadeTransition(
-                  opacity: anim,
-                  child: SlideTransition(
-                    position: Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero).animate(anim),
-                    child: child,
-                  ),
-                ),
+                duration: const Duration(milliseconds: 160),
+                layoutBuilder: (currentChild, _) => currentChild ?? const SizedBox.shrink(),
                 child: Align(
                   key: ValueKey('${_tab}_${_currentSessionTitle()}'),
                   alignment: Alignment.centerLeft,
@@ -1977,13 +1981,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
+      decoration: ShapeDecoration(
         color: cs.secondaryContainer.withOpacity(0.55),
-        borderRadius: BorderRadius.circular(18),
+        shape: const MiuixSquircleBorder(
+          borderRadius: BorderRadius.all(Radius.circular(18)),
+        ),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxHeight: 112),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
           for (var i = 0; i < _activeTimers.length; i++) ...[
             if (i > 0) const SizedBox(height: 6),
             Row(
@@ -2053,7 +2062,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ),
             ],
           ],
-        ],
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -2258,9 +2269,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       controller: _scrollCtrl,
                       padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                       itemCount: _messages.length,
-                      itemBuilder: (_, i) => _AnimatedMessageEntry(
-                        key: ValueKey('msg_${i}_${_messages[i].isUser}'),
-                        child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+                      itemBuilder: (_, i) => RepaintBoundary(
+                        child: _AnimatedMessageEntry(
+                          key: ValueKey('msg_${i}_${_messages[i].isUser}'),
+                          child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+                        ),
                       ),
                     ),
               Positioned(
@@ -2382,14 +2395,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             curve: Curves.easeOutCubic,
             margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-            decoration: BoxDecoration(
+            decoration: ShapeDecoration(
               color: cs.surfaceContainerHigh,
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(
-                color: _busy ? cs.primary.withOpacity(0.55) : Colors.transparent,
-                width: 1.4,
+              shape: MiuixSquircleBorder(
+                borderRadius: const BorderRadius.all(Radius.circular(28)),
+                side: BorderSide(
+                  color: _busy ? cs.primary.withOpacity(0.55) : Colors.transparent,
+                  width: 1.4,
+                ),
               ),
-              boxShadow: _busy
+              shadows: _busy
                   ? [
                       BoxShadow(
                         color: cs.primary.withOpacity(0.14),
