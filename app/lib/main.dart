@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -288,6 +289,60 @@ class _AnimatedMessageEntryState extends State<_AnimatedMessageEntry>
   }
 }
 
+class _SpringTap extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+
+  const _SpringTap({required this.child, this.onTap});
+
+  @override
+  State<_SpringTap> createState() => _SpringTapState();
+}
+
+class _SpringTapState extends State<_SpringTap> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  double _scale = 1.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController.unbounded(vsync: this)
+      ..addListener(() => setState(() => _scale = _ctrl.value));
+    _ctrl.value = 1.0;
+  }
+
+  void _animateTo(double target) {
+    final sim = SpringSimulation(
+      const SpringDescription(mass: 1.0, stiffness: 520, damping: 24),
+      _scale,
+      target,
+      0.0,
+    );
+    _ctrl.animateWith(sim);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: (_) => _animateTo(0.95),
+      onTapUp: (_) {
+        _animateTo(1.0);
+        HapticFeedback.selectionClick();
+        widget.onTap?.call();
+      },
+      onTapCancel: () => _animateTo(1.0),
+      child: Transform.scale(scale: _scale, child: widget.child),
+    );
+  }
+}
+
 class ModelFamily {
   final String baseId;
   final String displayName;
@@ -440,6 +495,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   int? _ctxSize;
   bool _busy = false;
   bool _showSlashBar = false;
+  bool _showScrollDown = false;
   bool _skipPermissions = false;
   String? _savedMode;
   String? _savedModel;
@@ -456,7 +512,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _scrollCtrl.addListener(_onChatScroll);
     _initCore();
+  }
+
+  void _onChatScroll() {
+    if (!_scrollCtrl.hasClients) return;
+    final distFromBottom = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset;
+    final show = distFromBottom > 180;
+    if (show != _showScrollDown && mounted) {
+      setState(() => _showScrollDown = show);
+    }
   }
 
   @override
@@ -1479,11 +1545,25 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
             const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                _tab == 0 ? _currentSessionTitle() : '环境与设置',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(begin: const Offset(0, 0.15), end: Offset.zero).animate(anim),
+                    child: child,
+                  ),
+                ),
+                child: Align(
+                  key: ValueKey('${_tab}_${_currentSessionTitle()}'),
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _tab == 0 ? _currentSessionTitle() : '环境与设置',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                  ),
+                ),
               ),
             ),
           ],
@@ -1559,23 +1639,51 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ),
                 VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
                 Expanded(
-                  child: _tab == 0
-                      ? _buildChatTab(hideInlinePlan: canShowRight && _showRightPane)
-                      : _buildEnvTab(),
-                ),
-                if (canShowRight && _showRightPane) ...[
-                  VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
-                  SizedBox(
-                    width: 296,
-                    child: Material(
-                      color: cs.surfaceContainerLowest,
-                      child: _buildRightAuxPane(),
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey('wide_tab_$_tab'),
+                      child: _tab == 0
+                          ? _buildChatTab(hideInlinePlan: canShowRight && _showRightPane)
+                          : _buildEnvTab(),
                     ),
                   ),
-                ],
+                ),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  width: (canShowRight && _showRightPane) ? 297 : 0,
+                  clipBehavior: Clip.hardEdge,
+                  decoration: const BoxDecoration(),
+                  child: OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minWidth: 297,
+                    maxWidth: 297,
+                    child: Row(
+                      children: [
+                        VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
+                        SizedBox(
+                          width: 296,
+                          child: Material(
+                            color: cs.surfaceContainerLowest,
+                            child: _buildRightAuxPane(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             )
-          : (_tab == 0 ? _buildChatTab(hideInlinePlan: false) : _buildEnvTab()),
+          : AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutCubic,
+              child: KeyedSubtree(
+                key: ValueKey('narrow_tab_$_tab'),
+                child: _tab == 0 ? _buildChatTab(hideInlinePlan: false) : _buildEnvTab(),
+              ),
+            ),
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(
@@ -2119,40 +2227,64 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ],
             ),
           ),
-        // Clean full-bleed chat canvas
+        // Clean full-bleed chat canvas + floating scroll-to-bottom pill
         Expanded(
-          child: _messages.isEmpty
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.auto_awesome, size: 36, color: cs.primary.withOpacity(0.7)),
-                      const SizedBox(height: 10),
-                      if (_autoConnecting)
-                        ShimmerText(
-                          text: '正在自动接回最近的会话…',
-                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                          baseColor: cs.primary,
-                          highlightColor: cs.onSurface,
-                        )
-                      else
-                        Text(
-                          '原生中文输入 · Root chroot + agy acp\n直接输入消息或添加图片/附件开始对话',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: cs.onSurfaceVariant),
-                        ),
-                    ],
-                  ),
-                )
-              : ListView.builder(
-                  controller: _scrollCtrl,
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  itemCount: _messages.length,
-                  itemBuilder: (_, i) => _AnimatedMessageEntry(
-                    key: ValueKey('msg_${i}_${_messages[i].isUser}'),
-                    child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+          child: Stack(
+            children: [
+              _messages.isEmpty
+                  ? Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.auto_awesome, size: 36, color: cs.primary.withOpacity(0.7)),
+                          const SizedBox(height: 10),
+                          if (_autoConnecting)
+                            ShimmerText(
+                              text: '正在自动接回最近的会话…',
+                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                              baseColor: cs.primary,
+                              highlightColor: cs.onSurface,
+                            )
+                          else
+                            Text(
+                              '原生中文输入 · Root chroot + agy acp\n直接输入消息或添加图片/附件开始对话',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: cs.onSurfaceVariant),
+                            ),
+                        ],
+                      ),
+                    )
+                  : ListView.builder(
+                      controller: _scrollCtrl,
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      itemCount: _messages.length,
+                      itemBuilder: (_, i) => _AnimatedMessageEntry(
+                        key: ValueKey('msg_${i}_${_messages[i].isUser}'),
+                        child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+                      ),
+                    ),
+              Positioned(
+                right: 16,
+                bottom: 12,
+                child: AnimatedScale(
+                  scale: _showScrollDown ? 1.0 : 0.0,
+                  duration: const Duration(milliseconds: 220),
+                  curve: Curves.easeOutBack,
+                  child: AnimatedOpacity(
+                    opacity: _showScrollDown ? 1.0 : 0.0,
+                    duration: const Duration(milliseconds: 180),
+                    child: FloatingActionButton.small(
+                      heroTag: 'scroll_bottom',
+                      elevation: 2,
+                      onPressed: _scrollToBottom,
+                      tooltip: '回到底部',
+                      child: const Icon(Icons.keyboard_arrow_down_rounded),
+                    ),
                   ),
                 ),
+              ),
+            ],
+          ),
         ),
         // Inline active AGY timers bar
         AnimatedSize(
@@ -2245,12 +2377,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         // Expressive floating bottom composer with Attachment previews + Model/Mode pills
         SafeArea(
           top: false,
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
             margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             decoration: BoxDecoration(
               color: cs.surfaceContainerHigh,
               borderRadius: BorderRadius.circular(28),
+              border: Border.all(
+                color: _busy ? cs.primary.withOpacity(0.55) : Colors.transparent,
+                width: 1.4,
+              ),
+              boxShadow: _busy
+                  ? [
+                      BoxShadow(
+                        color: cs.primary.withOpacity(0.14),
+                        blurRadius: 14,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -2357,8 +2504,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            InkWell(
-                              borderRadius: BorderRadius.circular(16),
+                            _SpringTap(
                               onTap: _showModelPicker,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -2386,8 +2532,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(width: 6),
                             if (_meta != null)
-                              InkWell(
-                                borderRadius: BorderRadius.circular(16),
+                              _SpringTap(
                                 onTap: _showModePicker,
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
