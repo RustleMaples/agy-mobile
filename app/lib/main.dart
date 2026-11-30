@@ -2153,21 +2153,23 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                 color: active ? mc.primary : mc.onSurfaceVariantSummary,
                               ),
                               endActions: active && (_busy || _activeTimers.isNotEmpty)
-                                  ? Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                      decoration: ShapeDecoration(
-                                        color: mc.primary.withOpacity(0.16),
-                                        shape: const MiuixSquircleBorder(cornerRadius: 8),
-                                      ),
-                                      child: Text(
-                                        _busy ? '运行中' : '定时中',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                          color: mc.primary,
+                                  ? [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        decoration: ShapeDecoration(
+                                          color: mc.primary.withOpacity(0.16),
+                                          shape: const MiuixSquircleBorder(cornerRadius: 8),
+                                        ),
+                                        child: Text(
+                                          _busy ? '运行中' : '定时中',
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: mc.primary,
+                                          ),
                                         ),
                                       ),
-                                    )
+                                    ]
                                   : null,
                             ),
                           ),
@@ -3511,13 +3513,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     insideMargin: const EdgeInsets.symmetric(vertical: 10),
                     title: '自动批准工具权限',
                     summary: '--dangerously-skip-permissions',
-                    endActions: MiuixSwitch(
-                      value: _skipPermissions,
-                      onChanged: (v) {
-                        setState(() => _skipPermissions = v);
-                        _savePref('skip_permissions', v);
-                      },
-                    ),
+                    endActions: [
+                      MiuixSwitch(
+                        value: _skipPermissions,
+                        onChanged: (v) {
+                          setState(() => _skipPermissions = v);
+                          _savePref('skip_permissions', v);
+                        },
+                      ),
+                    ],
                   )
                 else
                   SwitchListTile(
