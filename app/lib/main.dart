@@ -67,7 +67,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
       cardTheme: CardThemeData(
         elevation: 0,
         color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        shape: const MiuixSquircleBorder(cornerRadius: 22),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -1032,9 +1032,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
                       decoration: ShapeDecoration(
                         color: cs.surfaceContainerHigh,
-                        shape: const MiuixSquircleBorder(
-                          borderRadius: BorderRadius.all(Radius.circular(20)),
-                        ),
+                        shape: const MiuixSquircleBorder(cornerRadius: 20),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1056,7 +1054,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             value: effortIndex.toDouble(),
                             min: 0,
                             max: (variants.length - 1).toDouble(),
-                            onChanged: (v) {
+                            steps: variants.length > 2 ? variants.length - 2 : 0,
+                            showKeyPoints: true,
+                            onValueChanged: (v) {
                               final next = v.round();
                               if (next != effortIndex) {
                                 HapticFeedback.selectionClick();
@@ -1754,52 +1754,59 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       final active = s.sessionId == _meta?.sessionId;
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
-                        child: ListTile(
-                          dense: true,
-                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                          selected: active,
-                          selectedTileColor: cs.secondaryContainer,
-                          leading: Icon(
-                            active ? Icons.chat_bubble : Icons.chat_bubble_outline,
-                            size: 15,
-                          ),
-                          title: Text(
-                            s.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 13,
-                              fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-                            ),
-                          ),
-                          subtitle: Text(
-                            '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11),
-                          ),
-                          trailing: active && (_busy || _activeTimers.isNotEmpty)
-                              ? Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: cs.primaryContainer,
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Text(
-                                    _busy ? '运行中' : '定时中',
-                                    style: TextStyle(
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w600,
-                                      color: cs.onPrimaryContainer,
-                                    ),
-                                  ),
-                                )
-                              : null,
+                        child: _SpringTap(
                           onTap: () {
                             if (inDrawer) Navigator.pop(context);
                             setState(() => _tab = 0);
                             _switchToSession(s);
                           },
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 220),
+                            curve: Curves.easeOutCubic,
+                            decoration: ShapeDecoration(
+                              color: active ? cs.secondaryContainer : Colors.transparent,
+                              shape: const MiuixSquircleBorder(cornerRadius: 16),
+                            ),
+                            child: ListTile(
+                              dense: true,
+                              leading: Icon(
+                                active ? Icons.chat_bubble : Icons.chat_bubble_outline,
+                                size: 15,
+                              ),
+                              title: Text(
+                                s.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: active ? FontWeight.w600 : FontWeight.normal,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                              trailing: active && (_busy || _activeTimers.isNotEmpty)
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: cs.primaryContainer,
+                                        borderRadius: BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        _busy ? '运行中' : '定时中',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: cs.onPrimaryContainer,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                          ),
                         ),
                       );
                     },
@@ -1811,23 +1818,38 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               padding: const EdgeInsets.all(8),
               child: Column(
                 children: [
-                  ListTile(
-                    dense: true,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    selected: _tab == 0,
-                    selectedTileColor: cs.primaryContainer.withOpacity(0.6),
-                    leading: const Icon(Icons.chat_bubble_outline, size: 18),
-                    title: const Text('对话界面'),
+                  _SpringTap(
                     onTap: () => setState(() => _tab = 0),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      decoration: ShapeDecoration(
+                        color: _tab == 0 ? cs.primaryContainer.withOpacity(0.65) : Colors.transparent,
+                        shape: const MiuixSquircleBorder(cornerRadius: 16),
+                      ),
+                      child: const ListTile(
+                        dense: true,
+                        leading: Icon(Icons.chat_bubble_outline, size: 18),
+                        title: Text('对话界面'),
+                      ),
+                    ),
                   ),
-                  ListTile(
-                    dense: true,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    selected: _tab == 1,
-                    selectedTileColor: cs.primaryContainer.withOpacity(0.6),
-                    leading: const Icon(Icons.tune, size: 18),
-                    title: const Text('环境与设置'),
+                  const SizedBox(height: 2),
+                  _SpringTap(
                     onTap: () => setState(() => _tab = 1),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      decoration: ShapeDecoration(
+                        color: _tab == 1 ? cs.primaryContainer.withOpacity(0.65) : Colors.transparent,
+                        shape: const MiuixSquircleBorder(cornerRadius: 16),
+                      ),
+                      child: const ListTile(
+                        dense: true,
+                        leading: Icon(Icons.tune, size: 18),
+                        title: Text('环境与设置'),
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -1983,9 +2005,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: ShapeDecoration(
         color: cs.secondaryContainer.withOpacity(0.55),
-        shape: const MiuixSquircleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(18)),
-        ),
+        shape: const MiuixSquircleBorder(cornerRadius: 18),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 112),
@@ -2088,7 +2108,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             const SizedBox(height: 8),
             ClipRRect(
               borderRadius: BorderRadius.circular(8),
-              child: LinearProgressIndicator(value: ctxRatio, minHeight: 7),
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: ctxRatio),
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutCubic,
+                builder: (_, v, __) => LinearProgressIndicator(value: v, minHeight: 7),
+              ),
             ),
             const SizedBox(height: 6),
             Text(
@@ -2170,12 +2195,17 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         const SizedBox(height: 4),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(6),
-                          child: LinearProgressIndicator(
-                            value: q.percent,
-                            minHeight: 6,
-                            color: q.percent! > 0.4
-                                ? Colors.green
-                                : (q.percent! > 0.15 ? Colors.orange : Colors.red),
+                          child: TweenAnimationBuilder<double>(
+                            tween: Tween(begin: 0, end: q.percent!),
+                            duration: const Duration(milliseconds: 420),
+                            curve: Curves.easeOutCubic,
+                            builder: (_, v, __) => LinearProgressIndicator(
+                              value: v,
+                              minHeight: 6,
+                              color: q.percent! > 0.4
+                                  ? Colors.green
+                                  : (q.percent! > 0.15 ? Colors.orange : Colors.red),
+                            ),
                           ),
                         ),
                       ],
@@ -2398,7 +2428,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             decoration: ShapeDecoration(
               color: cs.surfaceContainerHigh,
               shape: MiuixSquircleBorder(
-                borderRadius: const BorderRadius.all(Radius.circular(28)),
+                cornerRadius: 28,
                 side: BorderSide(
                   color: _busy ? cs.primary.withOpacity(0.55) : Colors.transparent,
                   width: 1.4,
