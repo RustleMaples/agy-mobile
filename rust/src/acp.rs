@@ -491,6 +491,22 @@ fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
 
     match kind {
         "user_message_chunk" => {
+            if let Some(content) = update.get("content") {
+                if content.get("type").and_then(|v| v.as_str()) == Some("image") {
+                    if let Some(data) = content.get("data").and_then(|v| v.as_str()) {
+                        let mime_type = content
+                            .get("mimeType")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("image/png")
+                            .to_string();
+                        let _ = tx.send(CoreEvent::UserImageChunk {
+                            data: data.to_string(),
+                            mime_type,
+                        });
+                        return;
+                    }
+                }
+            }
             if let Some(text) = extract_chunk_text(update) {
                 let _ = tx.send(CoreEvent::UserTextChunk { text });
             }

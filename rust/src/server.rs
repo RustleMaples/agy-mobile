@@ -5,7 +5,7 @@ use crate::chroot::{
 };
 use crate::types::{AttachmentInput, CoreEvent, QuotaItem};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::State;
+use axum::extract::{DefaultBodyLimit, State};
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
@@ -63,6 +63,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/session/permission", post(post_session_permission))
         .route("/api/session/cancel", post(post_session_cancel))
         .route("/ws", get(ws_handler))
+        .layer(DefaultBodyLimit::max(64 * 1024 * 1024))
         .layer(CorsLayer::permissive())
         .with_state(state)
 }

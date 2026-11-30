@@ -175,6 +175,119 @@ class _ShimmerTextState extends State<ShimmerText> with SingleTickerProviderStat
   }
 }
 
+class _PulseDot extends StatefulWidget {
+  final Color color;
+  final bool pulse;
+
+  const _PulseDot({required this.color, required this.pulse});
+
+  @override
+  State<_PulseDot> createState() => _PulseDotState();
+}
+
+class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1100),
+    );
+    if (widget.pulse) _ctrl.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(covariant _PulseDot oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pulse && !_ctrl.isAnimating) {
+      _ctrl.repeat(reverse: true);
+    } else if (!widget.pulse && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _ctrl,
+      builder: (_, __) {
+        final scale = widget.pulse ? 0.85 + 0.35 * _ctrl.value : 1.0;
+        return Transform.scale(
+          scale: scale,
+          child: Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: widget.color,
+              boxShadow: widget.pulse
+                  ? [
+                      BoxShadow(
+                        color: widget.color.withOpacity(0.45 * _ctrl.value),
+                        blurRadius: 6,
+                        spreadRadius: 1,
+                      ),
+                    ]
+                  : null,
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _AnimatedMessageEntry extends StatefulWidget {
+  final Widget child;
+  const _AnimatedMessageEntry({super.key, required this.child});
+
+  @override
+  State<_AnimatedMessageEntry> createState() => _AnimatedMessageEntryState();
+}
+
+class _AnimatedMessageEntryState extends State<_AnimatedMessageEntry>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  late final Animation<double> _fade;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 240),
+    );
+    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
+    _fade = curve;
+    _slide = Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(curve);
+    _ctrl.forward();
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return FadeTransition(
+      opacity: _fade,
+      child: SlideTransition(position: _slide, child: widget.child),
+    );
+  }
+}
+
 class ModelFamily {
   final String baseId;
   final String displayName;
@@ -209,6 +322,7 @@ class ChatMessage {
   String text;
   String thought;
   final List<String> attachmentNames;
+  final List<Uint8List> images;
   final List<ToolCallItem> tools;
 
   ChatMessage({
@@ -216,8 +330,10 @@ class ChatMessage {
     this.text = '',
     this.thought = '',
     List<String>? attachmentNames,
+    List<Uint8List>? images,
     List<ToolCallItem>? tools,
   })  : attachmentNames = attachmentNames ?? [],
+        images = images ?? [],
         tools = tools ?? [];
 }
 
@@ -624,6 +740,21 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         });
         _scrollToBottom();
         break;
+      case 'user_image_chunk':
+        final b64 = (evt['data'] ?? '').toString();
+        if (b64.isNotEmpty) {
+          try {
+            final bytes = base64Decode(b64);
+            setState(() {
+              if (_messages.isEmpty || !_messages.last.isUser) {
+                _messages.add(ChatMessage(isUser: true));
+              }
+              _messages.last.images.add(bytes);
+            });
+            _scrollToBottom();
+          } catch (_) {}
+        }
+        break;
       case 'plan_update':
         final steps = (evt['steps'] as List? ?? [])
             .whereType<Map<String, dynamic>>()
@@ -1015,7 +1146,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       _messages.add(ChatMessage(
         isUser: true,
         text: text,
-        attachmentNames: sentAttachments.map((a) => a.name).toList(),
+        attachmentNames: sentAttachments.where((a) => !a.isImage).map((a) => a.name).toList(),
+        images: sentAttachments
+            .where((a) => a.isImage && a.previewBytes != null)
+            .map((a) => a.previewBytes!)
+            .toList(),
       ));
       _messages.add(ChatMessage(isUser: false));
       _busy = true;
@@ -1327,18 +1462,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return Scaffold(
       drawer: isWide ? null : Drawer(child: _buildSidebarContent(inDrawer: true)),
       appBar: AppBar(
-        titleSpacing: 12,
+        toolbarHeight: 46,
+        titleSpacing: isWide ? 16 : 6,
+        scrolledUnderElevation: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, thickness: 0.6, color: cs.outlineVariant.withOpacity(0.35)),
+        ),
         title: Row(
           children: [
-            Container(
-              width: 8,
-              height: 8,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: _status.sessionActive
-                    ? Colors.green
-                    : (_autoConnecting ? Colors.amber : Colors.orange),
-              ),
+            _PulseDot(
+              color: _status.sessionActive
+                  ? Colors.green
+                  : (_autoConnecting ? Colors.amber : Colors.orange),
+              pulse: _busy || _autoConnecting,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -1346,23 +1483,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 _tab == 0 ? _currentSessionTitle() : '环境与设置',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
               ),
             ),
           ],
         ),
         actions: [
           if (_meta?.tierName.isNotEmpty == true)
-            Padding(
-              padding: const EdgeInsets.only(right: 4),
+            Container(
+              margin: const EdgeInsets.only(right: 4),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: cs.primaryContainer.withOpacity(0.65),
+                borderRadius: BorderRadius.circular(12),
+              ),
               child: Text(
                 _meta!.tierName,
-                style: TextStyle(fontSize: 11, color: cs.primary, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  fontSize: 10.5,
+                  color: cs.onPrimaryContainer,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           if (!canShowRight)
             IconButton(
-              icon: const Icon(Icons.pie_chart_outline, size: 20),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.pie_chart_outline, size: 19),
               tooltip: '配额与上下文',
               onPressed: () {
                 _refreshQuota();
@@ -1371,12 +1518,14 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
           if (canShowRight)
             IconButton(
-              icon: Icon(_showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined, size: 20),
+              visualDensity: VisualDensity.compact,
+              icon: Icon(_showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined, size: 19),
               tooltip: _showRightPane ? '收起右侧信息栏' : '展开右侧信息栏',
               onPressed: () => setState(() => _showRightPane = !_showRightPane),
             ),
           IconButton(
-            icon: const Icon(Icons.compress, size: 20),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.compress, size: 19),
             tooltip: '压缩上下文 (/compact)',
             onPressed: () {
               if (_status.sessionActive && !_busy) {
@@ -1386,7 +1535,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.refresh, size: 20),
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.refresh, size: 19),
             tooltip: '刷新状态与配额',
             onPressed: () {
               _refreshStatus();
@@ -1394,6 +1544,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               _refreshQuota();
             },
           ),
+          const SizedBox(width: 4),
         ],
       ),
       body: isWide
@@ -1997,14 +2148,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   controller: _scrollCtrl,
                   padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
                   itemCount: _messages.length,
-                  itemBuilder: (_, i) => _buildMessageItem(_messages[i], i == _messages.length - 1),
+                  itemBuilder: (_, i) => _AnimatedMessageEntry(
+                    key: ValueKey('msg_${i}_${_messages[i].isUser}'),
+                    child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+                  ),
                 ),
         ),
         // Inline active AGY timers bar
-        if (_activeTimers.isNotEmpty) _buildActiveTimersInlineBar(),
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: _activeTimers.isNotEmpty ? _buildActiveTimersInlineBar() : const SizedBox.shrink(),
+        ),
         // Inline permission approval bar
-        if (_pendingPerm != null)
-          Container(
+        AnimatedSize(
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+          child: _pendingPerm != null
+              ? Container(
             width: double.infinity,
             margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
             padding: const EdgeInsets.all(14),
@@ -2042,7 +2203,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ),
               ],
             ),
-          ),
+          )
+              : const SizedBox.shrink(),
+        ),
         // Slash commands quick bar
         AnimatedSize(
           duration: const Duration(milliseconds: 180),
@@ -2092,42 +2255,47 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (_attachments.isNotEmpty)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.only(bottom: 6),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (var i = 0; i < _attachments.length; i++)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: InputChip(
-                                avatar: _attachments[i].previewBytes != null
-                                    ? ClipRRect(
-                                        borderRadius: BorderRadius.circular(4),
-                                        child: Image.memory(
-                                          _attachments[i].previewBytes!,
-                                          width: 22,
-                                          height: 22,
-                                          fit: BoxFit.cover,
-                                        ),
-                                      )
-                                    : const Icon(Icons.insert_drive_file, size: 16),
-                                label: Text(
-                                  _attachments[i].name,
-                                  style: const TextStyle(fontSize: 11.5),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                onDeleted: () => setState(() => _attachments.removeAt(i)),
-                                visualDensity: VisualDensity.compact,
-                              ),
+                AnimatedSize(
+                  duration: const Duration(milliseconds: 200),
+                  curve: Curves.easeOutCubic,
+                  child: _attachments.isNotEmpty
+                      ? Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                for (var i = 0; i < _attachments.length; i++)
+                                  Padding(
+                                    padding: const EdgeInsets.only(right: 6),
+                                    child: InputChip(
+                                      avatar: _attachments[i].previewBytes != null
+                                          ? ClipRRect(
+                                              borderRadius: BorderRadius.circular(4),
+                                              child: Image.memory(
+                                                _attachments[i].previewBytes!,
+                                                width: 22,
+                                                height: 22,
+                                                fit: BoxFit.cover,
+                                              ),
+                                            )
+                                          : const Icon(Icons.insert_drive_file, size: 16),
+                                      label: Text(
+                                        _attachments[i].name,
+                                        style: const TextStyle(fontSize: 11.5),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onDeleted: () => setState(() => _attachments.removeAt(i)),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                  ),
+                              ],
                             ),
-                        ],
-                      ),
-                    ),
-                  ),
+                          ),
+                        )
+                      : const SizedBox.shrink(),
+                ),
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
@@ -2157,18 +2325,28 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    if (_busy)
-                      IconButton.filledTonal(
-                        onPressed: () => _core.cancelTurn(),
-                        icon: const Icon(Icons.stop_rounded),
-                        tooltip: '停止',
-                      )
-                    else
-                      IconButton.filled(
-                        onPressed: _send,
-                        icon: const Icon(Icons.arrow_upward_rounded),
-                        tooltip: '发送',
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      switchInCurve: Curves.easeOutBack,
+                      switchOutCurve: Curves.easeIn,
+                      transitionBuilder: (child, anim) => ScaleTransition(
+                        scale: anim,
+                        child: FadeTransition(opacity: anim, child: child),
                       ),
+                      child: _busy
+                          ? IconButton.filledTonal(
+                              key: const ValueKey('stop_btn'),
+                              onPressed: () => _core.cancelTurn(),
+                              icon: const Icon(Icons.stop_rounded),
+                              tooltip: '停止',
+                            )
+                          : IconButton.filled(
+                              key: const ValueKey('send_btn'),
+                              onPressed: _send,
+                              icon: const Icon(Icons.arrow_upward_rounded),
+                              tooltip: '发送',
+                            ),
+                    ),
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -2269,6 +2447,36 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
+  void _showImageLightbox(Uint8List bytes) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.transparent,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          alignment: Alignment.topRight,
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: InteractiveViewer(
+                minScale: 0.5,
+                maxScale: 4.0,
+                child: Image.memory(bytes, fit: BoxFit.contain),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(8),
+              child: IconButton.filledTonal(
+                icon: const Icon(Icons.close),
+                onPressed: () => Navigator.pop(ctx),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   /// User messages use an expressive right-aligned pill; AI replies render cleanly without card background shading.
   Widget _buildMessageItem(ChatMessage m, bool isLast) {
     final cs = Theme.of(context).colorScheme;
@@ -2291,6 +2499,29 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              if (m.images.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final img in m.images)
+                        GestureDetector(
+                          onTap: () => _showImageLightbox(img),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(12),
+                            child: Image.memory(
+                              img,
+                              width: 110,
+                              height: 110,
+                              fit: BoxFit.cover,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
               if (m.attachmentNames.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),

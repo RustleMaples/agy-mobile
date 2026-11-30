@@ -89,6 +89,10 @@ pub enum CoreEvent {
     UserTextChunk {
         text: String,
     },
+    UserImageChunk {
+        data: String,
+        mime_type: String,
+    },
     AgentTextChunk {
         text: String,
     },

@@ -1,4 +1,4 @@
-package com.rustlemaples.agymobile.agy_mobile
+package io.agymobile.agy_mobile
 
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine

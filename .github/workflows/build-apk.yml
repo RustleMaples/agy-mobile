@@ -66,8 +66,9 @@ jobs:
           mkdir -p assets/fonts
           curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf" -o assets/fonts/JetBrainsMono-Regular.ttf
           curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Medium.ttf" -o assets/fonts/JetBrainsMono-Medium.ttf
-          flutter create --platforms=android --org com.rustlemaples.agymobile --project-name agy_mobile .
+          flutter create --platforms=android --org io.agymobile --project-name agy_mobile .
           cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp -r android_overlay/res/* android/app/src/main/res/
           if [ -f android/app/build.gradle.kts ]; then
             sed -i '/android {/a \    packaging { jniLibs { useLegacyPackaging = true } }' android/app/build.gradle.kts
           elif [ -f android/app/build.gradle ]; then
@@ -76,8 +77,8 @@ jobs:
           if [ -f android/build.gradle.kts ]; then
             printf '\nsubprojects { plugins.withId("com.android.library") { extensions.configure<com.android.build.gradle.LibraryExtension> { if ((compileSdk ?: 0) < 36) { compileSdk = 36 } } } }\n' >> android/build.gradle.kts
           fi
-          mkdir -p android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile
-          cp android_overlay/MainActivity.kt android/app/src/main/kotlin/com/rustlemaples/agymobile/agy_mobile/MainActivity.kt
+          mkdir -p android/app/src/main/kotlin/io/agymobile/agy_mobile
+          cp android_overlay/MainActivity.kt android/app/src/main/kotlin/io/agymobile/agy_mobile/MainActivity.kt
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp ../rust/target/aarch64-linux-android/release/agy-core android/app/src/main/jniLibs/arm64-v8a/libagy_core.so
           flutter pub get
@@ -85,7 +86,7 @@ jobs:
       - name: Build ARM64 Release APK
         working-directory: app
         run: |
-          flutter build apk --release --target-platform android-arm64
+          flutter build apk --release --target-platform android-arm64 --build-name=0.6.2 --build-number=${{ github.run_number }}
           ls -lh build/app/outputs/flutter-apk/app-release.apk
 
       - name: Upload APK artifact
@@ -98,7 +99,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v0.1.0-run${{ github.run_number }}-${GITHUB_SHA::7}"
+          TAG="v0.6.2-run${{ github.run_number }}-${GITHUB_SHA::7}"
           gh release create "$TAG" app/build/app/outputs/flutter-apk/app-release.apk \
             --title "AGY Mobile ($TAG)" \
             --notes "Flutter + Rust native Android client for Google Antigravity (Root chroot + agy acp)."
