@@ -178,7 +178,11 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
         _uiStyle == UiStyle.miuix ? _buildMiuixTheme(Brightness.light) : _buildExpressiveTheme(Brightness.light);
     final darkTheme =
         _uiStyle == UiStyle.miuix ? _buildMiuixTheme(Brightness.dark) : _buildExpressiveTheme(Brightness.dark);
-    return MiuixSystemTheme(
+    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
+    final isDark = _themeMode == ThemeMode.dark ||
+        (_themeMode == ThemeMode.system && platformBrightness == Brightness.dark);
+    return MiuixTheme(
+      data: isDark ? MiuixThemeData.dark() : MiuixThemeData.light(),
       child: MaterialApp(
         title: 'AGY Mobile',
         debugShowCheckedModeBanner: false,
@@ -561,6 +565,125 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       return MiuixSquircleBorder(cornerRadius: radius, side: side);
     }
     return RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: side);
+  }
+
+  Widget _uiCard({
+    required Widget child,
+    EdgeInsetsGeometry padding = const EdgeInsets.all(14),
+    VoidCallback? onTap,
+    double miuixRadius = 16,
+  }) {
+    if (_isMiuix) {
+      return MiuixCard(
+        cornerRadius: miuixRadius,
+        insideMargin: padding,
+        onPressed: onTap,
+        feedbackType: onTap != null ? MiuixPressFeedbackType.sink : MiuixPressFeedbackType.none,
+        child: child,
+      );
+    }
+    if (onTap != null) {
+      return Card(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(24),
+          onTap: onTap,
+          child: Padding(padding: padding, child: child),
+        ),
+      );
+    }
+    return Card(child: Padding(padding: padding, child: child));
+  }
+
+  Widget _uiPrimaryButton({
+    required Widget child,
+    required VoidCallback? onPressed,
+    double? minWidth,
+  }) {
+    if (_isMiuix) {
+      return MiuixButton(
+        onPressed: onPressed,
+        enabled: onPressed != null,
+        minWidth: minWidth ?? MiuixButtonDefaults.minWidth,
+        colors: MiuixButtonDefaults.buttonColorsPrimary(context),
+        child: child,
+      );
+    }
+    return FilledButton(onPressed: onPressed, child: child);
+  }
+
+  Widget _uiSecondaryButton({
+    required Widget child,
+    required VoidCallback? onPressed,
+  }) {
+    if (_isMiuix) {
+      return MiuixButton(
+        onPressed: onPressed,
+        enabled: onPressed != null,
+        colors: MiuixButtonDefaults.buttonColors(context),
+        child: child,
+      );
+    }
+    return OutlinedButton(onPressed: onPressed, child: child);
+  }
+
+  Widget _uiIconButton({
+    required IconData icon,
+    required VoidCallback? onPressed,
+    String? tooltip,
+    double size = 19,
+    Color? bgColor,
+    Color? iconColor,
+  }) {
+    if (_isMiuix) {
+      return MiuixIconButton(
+        onPressed: onPressed,
+        enabled: onPressed != null,
+        backgroundColor: bgColor,
+        minWidth: 36,
+        minHeight: 36,
+        child: Icon(icon, size: size, color: iconColor),
+      );
+    }
+    return IconButton(
+      visualDensity: VisualDensity.compact,
+      icon: Icon(icon, size: size, color: iconColor),
+      tooltip: tooltip,
+      onPressed: onPressed,
+    );
+  }
+
+  Widget _uiProgressBar({
+    required double value,
+    Color? color,
+    double height = 6,
+  }) {
+    if (_isMiuix) {
+      final mc = MiuixTheme.of(context).colors;
+      return MiuixLinearProgressIndicator(
+        progress: value,
+        height: height,
+        colors: color != null
+            ? MiuixProgressIndicatorColors(
+                foregroundColor: color,
+                disabledForegroundColor: color.withOpacity(0.4),
+                backgroundColor: mc.tertiaryContainer,
+              )
+            : null,
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: value),
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+        builder: (_, v, __) => LinearProgressIndicator(
+          value: v,
+          minHeight: height,
+          color: color,
+        ),
+      ),
+    );
   }
   static const _effortOrder = ['low', 'medium', 'high', 'xhigh', 'max'];
   static const _effortLabels = {
@@ -1648,6 +1771,183 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final canShowRight = width >= 1000;
     final cs = Theme.of(context).colorScheme;
 
+    final bodyContent = isWide
+          ? Row(
+              children: [
+                SizedBox(
+                  width: 256,
+                  child: Material(
+                    color: _isMiuix ? MiuixTheme.of(context).colors.background : cs.surfaceContainerLowest,
+                    child: _buildSidebarContent(inDrawer: false),
+                  ),
+                ),
+                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
+                Expanded(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 240),
+                    switchInCurve: Curves.easeOutCubic,
+                    child: KeyedSubtree(
+                      key: ValueKey('wide_tab_$_tab'),
+                      child: _tab == 0
+                          ? _buildChatTab(hideInlinePlan: canShowRight && _showRightPane)
+                          : _buildEnvTab(),
+                    ),
+                  ),
+                ),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 260),
+                  curve: Curves.easeOutCubic,
+                  width: (canShowRight && _showRightPane) ? 297 : 0,
+                  clipBehavior: Clip.hardEdge,
+                  decoration: const BoxDecoration(),
+                  child: OverflowBox(
+                    alignment: Alignment.centerLeft,
+                    minWidth: 297,
+                    maxWidth: 297,
+                    child: Row(
+                      children: [
+                        VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
+                        SizedBox(
+                          width: 296,
+                          child: Material(
+                            color: _isMiuix ? MiuixTheme.of(context).colors.background : cs.surfaceContainerLowest,
+                            child: _buildRightAuxPane(),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : AnimatedSwitcher(
+              duration: const Duration(milliseconds: 240),
+              switchInCurve: Curves.easeOutCubic,
+              child: KeyedSubtree(
+                key: ValueKey('narrow_tab_$_tab'),
+                child: _tab == 0 ? _buildChatTab(hideInlinePlan: false) : _buildEnvTab(),
+              ),
+            );
+
+    if (_isMiuix) {
+      final mc = MiuixTheme.of(context).colors;
+      return Scaffold(
+        backgroundColor: mc.background,
+        drawer: isWide ? null : Drawer(backgroundColor: mc.background, child: _buildSidebarContent(inDrawer: true)),
+        body: Column(
+          children: [
+            Builder(
+              builder: (barCtx) => MiuixSmallTopAppBar(
+                title: _tab == 0 ? _currentSessionTitle() : '环境与设置',
+                subtitle: _meta?.tierName ?? '',
+                navigationIcon: isWide
+                    ? Padding(
+                        padding: const EdgeInsets.only(left: 12, right: 6),
+                        child: _PulseDot(
+                          color: _status.sessionActive
+                              ? Colors.green
+                              : (_autoConnecting ? Colors.amber : Colors.orange),
+                          pulse: _busy || _autoConnecting,
+                        ),
+                      )
+                    : MiuixIconButton(
+                        onPressed: () => Scaffold.of(barCtx).openDrawer(),
+                        child: const Icon(Icons.menu_rounded, size: 20),
+                      ),
+                actions: [
+                  if (!canShowRight)
+                    MiuixIconButton(
+                      onPressed: () {
+                        _refreshQuota();
+                        _showQuotaSheet();
+                      },
+                      child: const Icon(Icons.pie_chart_outline, size: 19),
+                    ),
+                  if (canShowRight)
+                    MiuixIconButton(
+                      onPressed: () => setState(() => _showRightPane = !_showRightPane),
+                      child: Icon(
+                        _showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined,
+                        size: 19,
+                      ),
+                    ),
+                  MiuixIconButton(
+                    onPressed: () {
+                      if (_status.sessionActive && !_busy) {
+                        _inputCtrl.text = '/compact';
+                        _send();
+                      }
+                    },
+                    child: const Icon(Icons.compress, size: 19),
+                  ),
+                  MiuixIconButton(
+                    onPressed: () {
+                      _refreshStatus();
+                      _refreshSessions();
+                      _refreshQuota();
+                    },
+                    child: const Icon(Icons.refresh, size: 19),
+                  ),
+                ],
+              ),
+            ),
+            const MiuixHorizontalDivider(),
+            Expanded(child: bodyContent),
+          ],
+        ),
+        bottomNavigationBar: isWide
+            ? null
+            : MiuixNavigationBar(
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _tab = 0),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_outline,
+                          size: 20,
+                          color: _tab == 0 ? mc.primary : mc.onSurfaceVariantSummary,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '对话',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: _tab == 0 ? FontWeight.w600 : FontWeight.normal,
+                            color: _tab == 0 ? mc.primary : mc.onSurfaceVariantSummary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () => setState(() => _tab = 1),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.tune,
+                          size: 20,
+                          color: _tab == 1 ? mc.primary : mc.onSurfaceVariantSummary,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '环境与设置',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: _tab == 1 ? FontWeight.w600 : FontWeight.normal,
+                            color: _tab == 1 ? mc.primary : mc.onSurfaceVariantSummary,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+      );
+    }
+
     return Scaffold(
       drawer: isWide ? null : Drawer(child: _buildSidebarContent(inDrawer: true)),
       appBar: AppBar(
@@ -1744,63 +2044,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           const SizedBox(width: 4),
         ],
       ),
-      body: isWide
-          ? Row(
-              children: [
-                SizedBox(
-                  width: 256,
-                  child: Material(
-                    color: cs.surfaceContainerLowest,
-                    child: _buildSidebarContent(inDrawer: false),
-                  ),
-                ),
-                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
-                Expanded(
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 240),
-                    switchInCurve: Curves.easeOutCubic,
-                    child: KeyedSubtree(
-                      key: ValueKey('wide_tab_$_tab'),
-                      child: _tab == 0
-                          ? _buildChatTab(hideInlinePlan: canShowRight && _showRightPane)
-                          : _buildEnvTab(),
-                    ),
-                  ),
-                ),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
-                  curve: Curves.easeOutCubic,
-                  width: (canShowRight && _showRightPane) ? 297 : 0,
-                  clipBehavior: Clip.hardEdge,
-                  decoration: const BoxDecoration(),
-                  child: OverflowBox(
-                    alignment: Alignment.centerLeft,
-                    minWidth: 297,
-                    maxWidth: 297,
-                    child: Row(
-                      children: [
-                        VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
-                        SizedBox(
-                          width: 296,
-                          child: Material(
-                            color: cs.surfaceContainerLowest,
-                            child: _buildRightAuxPane(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            )
-          : AnimatedSwitcher(
-              duration: const Duration(milliseconds: 240),
-              switchInCurve: Curves.easeOutCubic,
-              child: KeyedSubtree(
-                key: ValueKey('narrow_tab_$_tab'),
-                child: _tab == 0 ? _buildChatTab(hideInlinePlan: false) : _buildEnvTab(),
-              ),
-            ),
+      body: bodyContent,
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(
@@ -1824,11 +2068,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
             child: Row(
               children: [
-                const Expanded(
-                  child: Text('对话列表', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                ),
-                IconButton(
-                  icon: const Icon(Icons.refresh, size: 18),
+                if (_isMiuix)
+                  const Expanded(
+                    child: MiuixSmallTitle(
+                      '对话列表',
+                      insideMargin: EdgeInsets.zero,
+                    ),
+                  )
+                else
+                  const Expanded(
+                    child: Text('对话列表', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                  ),
+                _uiIconButton(
+                  icon: Icons.refresh,
+                  size: 18,
                   tooltip: '刷新对话',
                   onPressed: _refreshSessions,
                 ),
@@ -1839,14 +2092,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             padding: const EdgeInsets.symmetric(horizontal: 12),
             child: SizedBox(
               width: double.infinity,
-              child: FilledButton.icon(
-                icon: const Icon(Icons.add, size: 18),
-                label: const Text('新建对话'),
+              child: _uiPrimaryButton(
                 onPressed: () {
                   if (inDrawer) Navigator.pop(context);
                   setState(() => _tab = 0);
                   _createNewConversation();
                 },
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.add, size: 18),
+                    SizedBox(width: 6),
+                    Text('新建对话', style: TextStyle(fontWeight: FontWeight.w600)),
+                  ],
+                ),
               ),
             ),
           ),
@@ -1865,6 +2124,55 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     itemBuilder: (ctx, i) {
                       final s = _sessions[i];
                       final active = s.sessionId == _meta?.sessionId;
+                      if (_isMiuix) {
+                        final mc = MiuixTheme.of(context).colors;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 3),
+                          child: MiuixCard(
+                            cornerRadius: 14,
+                            feedbackType: MiuixPressFeedbackType.sink,
+                            colors: active
+                                ? MiuixCardColors(
+                                    color: mc.primary.withOpacity(0.14),
+                                    contentColor: mc.primary,
+                                  )
+                                : null,
+                            onPressed: () {
+                              if (inDrawer) Navigator.pop(context);
+                              setState(() => _tab = 0);
+                              _switchToSession(s);
+                            },
+                            child: MiuixBasicComponent(
+                              insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                              title: s.title,
+                              summary: '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
+                              holdDownState: active,
+                              startAction: Icon(
+                                active ? Icons.chat_bubble : Icons.chat_bubble_outline,
+                                size: 15,
+                                color: active ? mc.primary : mc.onSurfaceVariantSummary,
+                              ),
+                              endActions: active && (_busy || _activeTimers.isNotEmpty)
+                                  ? Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                      decoration: ShapeDecoration(
+                                        color: mc.primary.withOpacity(0.16),
+                                        shape: const MiuixSquircleBorder(cornerRadius: 8),
+                                      ),
+                                      child: Text(
+                                        _busy ? '运行中' : '定时中',
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                          color: mc.primary,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                          ),
+                        );
+                      }
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2),
                         child: _SpringTap(
@@ -2205,136 +2513,114 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Widget _buildContextCard() {
     final cs = Theme.of(context).colorScheme;
     final ctxRatio = (_ctxUsed! / _ctxSize!).clamp(0.0, 1.0);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Row(
-              children: [
-                Icon(Icons.memory, size: 16),
-                SizedBox(width: 6),
-                Text('上下文窗口', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-              ],
-            ),
-            const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: ctxRatio),
-                duration: const Duration(milliseconds: 420),
-                curve: Curves.easeOutCubic,
-                builder: (_, v, __) => LinearProgressIndicator(value: v, minHeight: 7),
-              ),
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '${(_ctxUsed! / 1000).toStringAsFixed(1)}k / ${(_ctxSize! / 1000).toStringAsFixed(0)}k (${(ctxRatio * 100).toStringAsFixed(0)}%)',
-              style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-            ),
-          ],
-        ),
+    return _uiCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Row(
+            children: [
+              Icon(Icons.memory, size: 16),
+              SizedBox(width: 6),
+              Text('上下文窗口', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+            ],
+          ),
+          const SizedBox(height: 8),
+          _uiProgressBar(value: ctxRatio, height: 7),
+          const SizedBox(height: 6),
+          Text(
+            '${(_ctxUsed! / 1000).toStringAsFixed(1)}k / ${(_ctxSize! / 1000).toStringAsFixed(0)}k (${(ctxRatio * 100).toStringAsFixed(0)}%)',
+            style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+          ),
+        ],
       ),
     );
   }
 
   Widget _buildQuotaCard() {
     final cs = Theme.of(context).colorScheme;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                const Icon(Icons.pie_chart_outline, size: 16),
-                const SizedBox(width: 6),
-                const Expanded(
-                  child: Text('配额与限额 (Quota)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                ),
-                if (_loadingQuota)
-                  const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
-                else
-                  InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: _refreshQuota,
-                    child: const Padding(
-                      padding: EdgeInsets.all(2),
-                      child: Icon(Icons.refresh, size: 16),
-                    ),
+    return _uiCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.pie_chart_outline, size: 16),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text('配额与限额 (Quota)', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+              ),
+              if (_loadingQuota)
+                const SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2))
+              else
+                InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: _refreshQuota,
+                  child: const Padding(
+                    padding: EdgeInsets.all(2),
+                    child: Icon(Icons.refresh, size: 16),
                   ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            if (_quotas.isEmpty)
-              Text(
-                _loadingQuota ? '正在获取配额…' : '暂无配额数据（点击右上角刷新）',
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-              )
-            else
-              for (final q in _quotas)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              '${q.group} · ${q.limitName.replaceAll(' Limit Remaining', '')}',
-                              style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
-                              overflow: TextOverflow.ellipsis,
-                            ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_quotas.isEmpty)
+            Text(
+              _loadingQuota ? '正在获取配额…' : '暂无配额数据（点击右上角刷新）',
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            )
+          else
+            for (final q in _quotas)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            '${q.group} · ${q.limitName.replaceAll(' Limit Remaining', '')}',
+                            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+                            overflow: TextOverflow.ellipsis,
                           ),
-                          const SizedBox(width: 6),
-                          Text(
-                            q.remaining,
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.bold,
-                              color: q.percent == null
-                                  ? cs.onSurfaceVariant
-                                  : (q.percent! > 0.4
-                                      ? Colors.green
-                                      : (q.percent! > 0.15 ? Colors.orange : Colors.red)),
-                            ),
-                          ),
-                        ],
-                      ),
-                      if (q.percent != null) ...[
-                        const SizedBox(height: 4),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(6),
-                          child: TweenAnimationBuilder<double>(
-                            tween: Tween(begin: 0, end: q.percent!),
-                            duration: const Duration(milliseconds: 420),
-                            curve: Curves.easeOutCubic,
-                            builder: (_, v, __) => LinearProgressIndicator(
-                              value: v,
-                              minHeight: 6,
-                              color: q.percent! > 0.4
-                                  ? Colors.green
-                                  : (q.percent! > 0.15 ? Colors.orange : Colors.red),
-                            ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          q.remaining,
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.bold,
+                            color: q.percent == null
+                                ? cs.onSurfaceVariant
+                                : (q.percent! > 0.4
+                                    ? Colors.green
+                                    : (q.percent! > 0.15 ? Colors.orange : Colors.red)),
                           ),
                         ),
                       ],
-                      if (q.resetAt.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            _formatResetTime(q.resetAt),
-                            style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
-                          ),
-                        ),
+                    ),
+                    if (q.percent != null) ...[
+                      const SizedBox(height: 4),
+                      _uiProgressBar(
+                        value: q.percent!,
+                        height: 6,
+                        color: q.percent! > 0.4
+                            ? Colors.green
+                            : (q.percent! > 0.15 ? Colors.orange : Colors.red),
+                      ),
                     ],
-                  ),
+                    if (q.resetAt.isNotEmpty)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Text(
+                          _formatResetTime(q.resetAt),
+                          style: TextStyle(fontSize: 10.5, color: cs.onSurfaceVariant),
+                        ),
+                      ),
+                  ],
                 ),
-          ],
-        ),
+              ),
+        ],
       ),
     );
   }
@@ -2989,21 +3275,30 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('界面设计语言（双风格独立切换）', style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 4),
-                Text(
-                  _isMiuix
-                      ? '当前: HyperOS Miuix（澎湃蓝 + 超椭圆圆角 + Miuix 滑块/开关）'
-                      : '当前: Material 3 Expressive（Google 表现力动态配色）',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 10),
+        if (_isMiuix) const MiuixSmallTitle('外观与设计语言', insideMargin: EdgeInsets.fromLTRB(8, 2, 8, 6)),
+        _uiCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('界面设计语言（双组件库独立切换）', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(
+                _isMiuix
+                    ? '当前: 纯 HyperOS Miuix 组件库 (MiuixTopAppBar / MiuixCard / MiuixTabRow / MiuixSwitch / MiuixSlider / MiuixButton)'
+                    : '当前: 纯 Material 3 Expressive 组件库',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 10),
+              if (_isMiuix)
+                MiuixTabRow(
+                  tabs: const ['Material 3 Expressive', 'HyperOS Miuix'],
+                  selectedTabIndex: _isMiuix ? 1 : 0,
+                  onTabSelected: (idx) {
+                    HapticFeedback.selectionClick();
+                    widget.onUiStyleChanged(idx == 1 ? UiStyle.miuix : UiStyle.m3e);
+                  },
+                )
+              else
                 SegmentedButton<UiStyle>(
                   segments: const [
                     ButtonSegment(
@@ -3023,22 +3318,33 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     widget.onUiStyleChanged(s.first);
                   },
                 ),
-              ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  _isMiuix ? '显示主题 (HyperOS Miuix)' : '显示主题 (Material 3 Expressive)',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 10),
+        _uiCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _isMiuix ? '显示主题 (HyperOS Miuix)' : '显示主题 (Material 3 Expressive)',
+                style: const TextStyle(fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              if (_isMiuix)
+                MiuixTabRow(
+                  tabs: const ['跟随系统', '浅色', '深色'],
+                  selectedTabIndex: switch (widget.themeMode) {
+                    ThemeMode.system => 0,
+                    ThemeMode.light => 1,
+                    ThemeMode.dark => 2,
+                  },
+                  onTabSelected: (idx) {
+                    HapticFeedback.selectionClick();
+                    widget.onThemeChanged([ThemeMode.system, ThemeMode.light, ThemeMode.dark][idx]);
+                  },
+                )
+              else
                 SegmentedButton<ThemeMode>(
                   segments: const [
                     ButtonSegment(value: ThemeMode.system, label: Text('跟随系统'), icon: Icon(Icons.brightness_auto, size: 16)),
@@ -3048,73 +3354,68 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   selected: {widget.themeMode},
                   onSelectionChanged: (s) => widget.onThemeChanged(s.first),
                 ),
-              ],
-            ),
+            ],
           ),
         ),
         const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('环境状态（Root 原生 chroot）', style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                _statusRow('Rust Core (:18421)', _core.coreOnline),
-                _statusRow('Android Root (su -M)', _status.rootAvailable, detail: _status.rootId),
-                _statusRow('ARM64 Rootfs', _status.rootfsInstalled, detail: _status.rootfsPath),
-                _statusRow('Chroot 挂载 (/dev & /sdcard)', _status.chrootMounted),
-                _statusRow('agy CLI', _status.agyInstalled, detail: _status.agyVersion),
-              ],
-            ),
+        if (_isMiuix) const MiuixSmallTitle('运行环境', insideMargin: EdgeInsets.fromLTRB(8, 2, 8, 6)),
+        _uiCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('环境状态（Root 原生 chroot）', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              _statusRow('Rust Core (:18421)', _core.coreOnline),
+              _statusRow('Android Root (su -M)', _status.rootAvailable, detail: _status.rootId),
+              _statusRow('ARM64 Rootfs', _status.rootfsInstalled, detail: _status.rootfsPath),
+              _statusRow('Chroot 挂载 (/dev & /sdcard)', _status.chrootMounted),
+              _statusRow('agy CLI', _status.agyInstalled, detail: _status.agyVersion),
+            ],
           ),
         ),
         const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('一键初始化与 CLI 工具箱', style: TextStyle(fontWeight: FontWeight.w700)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton(
-                      onPressed: () => _core.bootstrapRootfs(),
-                      child: const Text('1. 部署 Ubuntu 24.04'),
+        _uiCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('一键初始化与 CLI 工具箱', style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  _uiPrimaryButton(
+                    onPressed: () => _core.bootstrapRootfs(),
+                    child: const Text('1. 部署 Ubuntu 24.04'),
+                  ),
+                  _uiSecondaryButton(
+                    onPressed: () async {
+                      await _core.mountChroot();
+                      await _refreshStatus();
+                    },
+                    child: const Text('2. 挂载 Chroot'),
+                  ),
+                  _uiSecondaryButton(
+                    onPressed: () => _core.execInChroot(
+                      'apt-get update && apt-get install -y ca-certificates curl git',
                     ),
-                    FilledButton.tonal(
-                      onPressed: () async {
-                        await _core.mountChroot();
-                        await _refreshStatus();
-                      },
-                      child: const Text('2. 挂载 Chroot'),
+                    child: const Text('3. 装基础工具'),
+                  ),
+                  _uiSecondaryButton(
+                    onPressed: () => _core.execInChroot(
+                      'curl -fsSL https://antigravity.google/cli/install.sh | bash',
                     ),
-                    OutlinedButton(
-                      onPressed: () => _core.execInChroot(
-                        'apt-get update && apt-get install -y ca-certificates curl git',
-                      ),
-                      child: const Text('3. 装基础工具'),
-                    ),
-                    OutlinedButton(
-                      onPressed: () => _core.execInChroot(
-                        'curl -fsSL https://antigravity.google/cli/install.sh | bash',
-                      ),
-                      child: const Text('4. 安装 agy CLI'),
-                    ),
-                    FilledButton(
-                      onPressed: () async {
-                        setState(() => _loginUrl = null);
-                        await _core.startGoogleLogin();
-                      },
-                      child: const Text('5. 登录 Google'),
-                    ),
-                  ],
-                ),
+                    child: const Text('4. 安装 agy CLI'),
+                  ),
+                  _uiPrimaryButton(
+                    onPressed: () async {
+                      setState(() => _loginUrl = null);
+                      await _core.startGoogleLogin();
+                    },
+                    child: const Text('5. 登录 Google'),
+                  ),
+                ],
+              ),
                 const SizedBox(height: 10),
                 Wrap(
                   spacing: 6,
@@ -3205,24 +3506,35 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     isDense: true,
                   ),
                 ),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('自动批准工具权限 (--dangerously-skip-permissions)'),
-                  value: _skipPermissions,
-                  onChanged: (v) {
-                    setState(() => _skipPermissions = v);
-                    _savePref('skip_permissions', v);
-                  },
-                ),
+                if (_isMiuix)
+                  MiuixBasicComponent(
+                    insideMargin: const EdgeInsets.symmetric(vertical: 10),
+                    title: '自动批准工具权限',
+                    summary: '--dangerously-skip-permissions',
+                    endActions: MiuixSwitch(
+                      value: _skipPermissions,
+                      onChanged: (v) {
+                        setState(() => _skipPermissions = v);
+                        _savePref('skip_permissions', v);
+                      },
+                    ),
+                  )
+                else
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('自动批准工具权限 (--dangerously-skip-permissions)'),
+                    value: _skipPermissions,
+                    onChanged: (v) {
+                      setState(() => _skipPermissions = v);
+                      _savePref('skip_permissions', v);
+                    },
+                  ),
               ],
             ),
-          ),
         ),
         const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+        _uiCard(
+          child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text('在 Chroot 内执行命令', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -3266,7 +3578,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 ),
               ],
             ),
-          ),
         ),
       ],
     );
