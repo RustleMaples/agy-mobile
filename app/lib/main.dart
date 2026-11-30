@@ -15,6 +15,8 @@ void main() {
   runApp(const AgyMobileApp());
 }
 
+enum UiStyle { m3e, miuix }
+
 class AgyMobileApp extends StatefulWidget {
   const AgyMobileApp({super.key});
 
@@ -24,6 +26,7 @@ class AgyMobileApp extends StatefulWidget {
 
 class _AgyMobileAppState extends State<AgyMobileApp> {
   ThemeMode _themeMode = ThemeMode.system;
+  UiStyle _uiStyle = UiStyle.m3e;
 
   @override
   void initState() {
@@ -34,12 +37,21 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
   Future<void> _loadTheme() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('theme_mode');
-    if (!mounted || saved == null) return;
+    final savedUi = prefs.getString('ui_style');
+    if (!mounted) return;
     setState(() {
-      _themeMode = ThemeMode.values.firstWhere(
-        (m) => m.name == saved,
-        orElse: () => ThemeMode.system,
-      );
+      if (saved != null) {
+        _themeMode = ThemeMode.values.firstWhere(
+          (m) => m.name == saved,
+          orElse: () => ThemeMode.system,
+        );
+      }
+      if (savedUi != null) {
+        _uiStyle = UiStyle.values.firstWhere(
+          (u) => u.name == savedUi,
+          orElse: () => UiStyle.m3e,
+        );
+      }
     });
   }
 
@@ -47,6 +59,12 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
     setState(() => _themeMode = mode);
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('theme_mode', mode.name);
+  }
+
+  Future<void> _setUiStyle(UiStyle style) async {
+    setState(() => _uiStyle = style);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('ui_style', style.name);
   }
 
   ThemeData _buildExpressiveTheme(Brightness brightness) {
@@ -67,7 +85,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
       cardTheme: CardThemeData(
         elevation: 0,
         color: scheme.surfaceContainerLow,
-        shape: const MiuixSquircleBorder(cornerRadius: 22),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
@@ -96,18 +114,82 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
     );
   }
 
+  ThemeData _buildMiuixTheme(Brightness brightness) {
+    final isDark = brightness == Brightness.dark;
+    final scheme = ColorScheme.fromSeed(
+      seedColor: const Color(0xFF3482FF),
+      brightness: brightness,
+    ).copyWith(
+      primary: const Color(0xFF3482FF),
+      surface: isDark ? const Color(0xFF000000) : const Color(0xFFF7F7F7),
+      surfaceContainerLowest: isDark ? const Color(0xFF0D0D0F) : const Color(0xFFFFFFFF),
+      surfaceContainerLow: isDark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF),
+      surfaceContainerHigh: isDark ? const Color(0xFF262629) : const Color(0xFFEFEFF2),
+      surfaceContainerHighest: isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA),
+      primaryContainer: isDark ? const Color(0xFF16335F) : const Color(0xFFE3EEFF),
+      onPrimaryContainer: isDark ? const Color(0xFFD6E6FF) : const Color(0xFF003B99),
+      secondaryContainer: isDark ? const Color(0xFF242428) : const Color(0xFFE9E9EE),
+    );
+    return ThemeData(
+      useMaterial3: true,
+      colorScheme: scheme,
+      scaffoldBackgroundColor: scheme.surface,
+      appBarTheme: AppBarTheme(
+        toolbarHeight: 46,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: scheme.surface,
+      ),
+      cardTheme: CardThemeData(
+        elevation: 0,
+        color: scheme.surfaceContainerLow,
+        shape: const MiuixSquircleBorder(cornerRadius: 20),
+      ),
+      filledButtonTheme: FilledButtonThemeData(
+        style: FilledButton.styleFrom(
+          shape: const MiuixSquircleBorder(cornerRadius: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        ),
+      ),
+      outlinedButtonTheme: OutlinedButtonThemeData(
+        style: OutlinedButton.styleFrom(
+          shape: const MiuixSquircleBorder(cornerRadius: 16),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        ),
+      ),
+      chipTheme: ChipThemeData(
+        shape: const MiuixSquircleBorder(cornerRadius: 14),
+        side: BorderSide(color: scheme.outlineVariant.withOpacity(0.35)),
+      ),
+      inputDecorationTheme: InputDecorationTheme(
+        filled: true,
+        fillColor: scheme.surfaceContainerHigh,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(20),
+          borderSide: BorderSide.none,
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final lightTheme =
+        _uiStyle == UiStyle.miuix ? _buildMiuixTheme(Brightness.light) : _buildExpressiveTheme(Brightness.light);
+    final darkTheme =
+        _uiStyle == UiStyle.miuix ? _buildMiuixTheme(Brightness.dark) : _buildExpressiveTheme(Brightness.dark);
     return MiuixSystemTheme(
       child: MaterialApp(
         title: 'AGY Mobile',
         debugShowCheckedModeBanner: false,
         themeMode: _themeMode,
-        theme: _buildExpressiveTheme(Brightness.light),
-        darkTheme: _buildExpressiveTheme(Brightness.dark),
+        theme: lightTheme,
+        darkTheme: darkTheme,
         home: HomeShell(
           themeMode: _themeMode,
           onThemeChanged: _setTheme,
+          uiStyle: _uiStyle,
+          onUiStyleChanged: _setUiStyle,
         ),
       ),
     );
@@ -456,11 +538,15 @@ class ActiveScheduleTimer {
 class HomeShell extends StatefulWidget {
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeChanged;
+  final UiStyle uiStyle;
+  final ValueChanged<UiStyle> onUiStyleChanged;
 
   const HomeShell({
     super.key,
     required this.themeMode,
     required this.onThemeChanged,
+    required this.uiStyle,
+    required this.onUiStyleChanged,
   });
 
   @override
@@ -468,6 +554,14 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
+  bool get _isMiuix => widget.uiStyle == UiStyle.miuix;
+
+  ShapeBorder _panelShape(double radius, {BorderSide side = BorderSide.none}) {
+    if (_isMiuix) {
+      return MiuixSquircleBorder(cornerRadius: radius, side: side);
+    }
+    return RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: side);
+  }
   static const _effortOrder = ['low', 'medium', 'high', 'xhigh', 'max'];
   static const _effortLabels = {
     'low': '低 (Low)',
@@ -1032,7 +1126,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
                       decoration: ShapeDecoration(
                         color: cs.surfaceContainerHigh,
-                        shape: const MiuixSquircleBorder(cornerRadius: 20),
+                        shape: _panelShape(20),
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
@@ -1049,21 +1143,40 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               ),
                             ],
                           ),
-                          const SizedBox(height: 6),
-                          MiuixSlider(
-                            value: effortIndex.toDouble(),
-                            min: 0,
-                            max: (variants.length - 1).toDouble(),
-                            steps: variants.length > 2 ? variants.length - 2 : 0,
-                            showKeyPoints: true,
-                            onValueChanged: (v) {
-                              final next = v.round();
-                              if (next != effortIndex) {
-                                HapticFeedback.selectionClick();
-                                setSheetState(() => effortIndex = next);
-                              }
-                            },
-                          ),
+                          const SizedBox(height: 4),
+                          if (_isMiuix)
+                            SizedBox(
+                              width: double.infinity,
+                              child: MiuixSlider(
+                                value: effortIndex.toDouble(),
+                                min: 0,
+                                max: (variants.length - 1).toDouble(),
+                                steps: variants.length > 2 ? variants.length - 2 : 0,
+                                showKeyPoints: true,
+                                onValueChanged: (v) {
+                                  final next = v.round();
+                                  if (next != effortIndex) {
+                                    HapticFeedback.selectionClick();
+                                    setSheetState(() => effortIndex = next);
+                                  }
+                                },
+                              ),
+                            )
+                          else
+                            Slider(
+                              value: effortIndex.toDouble(),
+                              min: 0,
+                              max: (variants.length - 1).toDouble(),
+                              divisions: variants.length - 1,
+                              label: currentEffortLabel,
+                              onChanged: (v) {
+                                final next = v.round();
+                                if (next != effortIndex) {
+                                  HapticFeedback.selectionClick();
+                                  setSheetState(() => effortIndex = next);
+                                }
+                              },
+                            ),
                         ],
                       ),
                     ),
@@ -1765,7 +1878,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             curve: Curves.easeOutCubic,
                             decoration: ShapeDecoration(
                               color: active ? cs.secondaryContainer : Colors.transparent,
-                              shape: const MiuixSquircleBorder(cornerRadius: 16),
+                              shape: _panelShape(16),
                             ),
                             child: ListTile(
                               dense: true,
@@ -1825,7 +1938,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       curve: Curves.easeOutCubic,
                       decoration: ShapeDecoration(
                         color: _tab == 0 ? cs.primaryContainer.withOpacity(0.65) : Colors.transparent,
-                        shape: const MiuixSquircleBorder(cornerRadius: 16),
+                        shape: _panelShape(16),
                       ),
                       child: const ListTile(
                         dense: true,
@@ -1842,7 +1955,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       curve: Curves.easeOutCubic,
                       decoration: ShapeDecoration(
                         color: _tab == 1 ? cs.primaryContainer.withOpacity(0.65) : Colors.transparent,
-                        shape: const MiuixSquircleBorder(cornerRadius: 16),
+                        shape: _panelShape(16),
                       ),
                       child: const ListTile(
                         dense: true,
@@ -2005,7 +2118,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: ShapeDecoration(
         color: cs.secondaryContainer.withOpacity(0.55),
-        shape: const MiuixSquircleBorder(cornerRadius: 18),
+        shape: _panelShape(18),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 112),
@@ -2427,8 +2540,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
             decoration: ShapeDecoration(
               color: cs.surfaceContainerHigh,
-              shape: MiuixSquircleBorder(
-                cornerRadius: 28,
+              shape: _panelShape(
+                28,
                 side: BorderSide(
                   color: _busy ? cs.primary.withOpacity(0.55) : Colors.transparent,
                   width: 1.4,
@@ -2882,7 +2995,49 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('显示主题 (Material 3 Expressive)', style: TextStyle(fontWeight: FontWeight.w700)),
+                const Text('界面设计语言（双风格独立切换）', style: TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Text(
+                  _isMiuix
+                      ? '当前: HyperOS Miuix（澎湃蓝 + 超椭圆圆角 + Miuix 滑块/开关）'
+                      : '当前: Material 3 Expressive（Google 表现力动态配色）',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<UiStyle>(
+                  segments: const [
+                    ButtonSegment(
+                      value: UiStyle.m3e,
+                      label: Text('Material 3 Expressive'),
+                      icon: Icon(Icons.auto_awesome, size: 16),
+                    ),
+                    ButtonSegment(
+                      value: UiStyle.miuix,
+                      label: Text('HyperOS Miuix'),
+                      icon: Icon(Icons.phone_android_rounded, size: 16),
+                    ),
+                  ],
+                  selected: {widget.uiStyle},
+                  onSelectionChanged: (s) {
+                    HapticFeedback.selectionClick();
+                    widget.onUiStyleChanged(s.first);
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _isMiuix ? '显示主题 (HyperOS Miuix)' : '显示主题 (Material 3 Expressive)',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
                 const SizedBox(height: 10),
                 SegmentedButton<ThemeMode>(
                   segments: const [
