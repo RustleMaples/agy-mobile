@@ -567,6 +567,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: side);
   }
 
+  MiuixBasicComponentColors? _miuixTitleColor(BuildContext ctx, bool active) {
+    if (!active) return null;
+    final p = MiuixTheme.of(ctx).colors.primary;
+    return MiuixBasicComponentColors(color: p, disabledColor: p.withOpacity(0.4));
+  }
+
   Widget _uiCard({
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(14),
@@ -1336,7 +1342,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                 return MiuixBasicComponent(
                                   insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                                   title: f.displayName,
-                                  titleColor: selected ? mc.primary : null,
+                                  titleColor: _miuixTitleColor(ctx, selected),
                                   summary: f.variants.length > 1
                                       ? '支持强度: ${f.variants.map((v) => v.$1).join(" / ")}'
                                       : f.baseId,
@@ -1446,9 +1452,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         MiuixBasicComponent(
                           insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                           title: modes[i].name,
-                          titleColor: modes[i].id == _meta?.currentMode
-                              ? MiuixTheme.of(ctx).colors.primary
-                              : null,
+                          titleColor: _miuixTitleColor(ctx, modes[i].id == _meta?.currentMode),
                           summary: modes[i].description,
                           holdDownState: modes[i].id == _meta?.currentMode,
                           endActions: modes[i].id == _meta?.currentMode
@@ -2197,7 +2201,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                     return MiuixBasicComponent(
                                       insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                                       title: s.title,
-                                      titleColor: active ? mc.primary : null,
+                                      titleColor: _miuixTitleColor(ctx, active),
                                       summary: '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
                                       holdDownState: active,
                                       startAction: Icon(
@@ -2316,7 +2320,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           MiuixBasicComponent(
                             insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             title: '对话界面',
-                            titleColor: _tab == 0 ? MiuixTheme.of(context).colors.primary : null,
+                            titleColor: _miuixTitleColor(context, _tab == 0),
                             holdDownState: _tab == 0,
                             startAction: Icon(
                               Icons.chat_bubble_outline,
@@ -2332,7 +2336,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                           MiuixBasicComponent(
                             insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                             title: '环境与设置',
-                            titleColor: _tab == 1 ? MiuixTheme.of(context).colors.primary : null,
+                            titleColor: _miuixTitleColor(context, _tab == 1),
                             holdDownState: _tab == 1,
                             startAction: Icon(
                               Icons.tune,
