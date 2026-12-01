@@ -680,14 +680,44 @@ class ToolCallItem {
   String title;
   String status;
   String? kind;
-  String? detail;
+  dynamic rawInput;
+  dynamic rawOutput;
+  String? _cachedDetail;
+
   ToolCallItem({
     required this.id,
     required this.title,
     required this.status,
     this.kind,
-    this.detail,
+    this.rawInput,
+    this.rawOutput,
   });
+
+  void updatePayload(dynamic input, dynamic output) {
+    if (input != null) {
+      rawInput = input;
+      _cachedDetail = null;
+    }
+    if (output != null) {
+      rawOutput = output;
+      _cachedDetail = null;
+    }
+  }
+
+  String? get detail {
+    if (_cachedDetail != null) return _cachedDetail;
+    if (rawInput == null && rawOutput == null) return null;
+    final buf = StringBuffer();
+    if (rawInput != null) {
+      buf.writeln('Input:\n${const JsonEncoder.withIndent('  ').convert(rawInput)}');
+    }
+    if (rawOutput != null) {
+      buf.writeln('Output:\n${const JsonEncoder.withIndent('  ').convert(rawOutput)}');
+    }
+    final res = buf.toString().trim();
+    _cachedDetail = res.isEmpty ? null : res;
+    return _cachedDetail;
+  }
 }
 
 class PendingPermission {
@@ -875,9 +905,40 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   final List<String> _logs = [];
   final List<ActiveScheduleTimer> _activeTimers = [];
   Timer? _timerTicker;
+  Timer? _uiFlushTimer;
+  bool _pendingScroll = false;
+  bool _pendingJump = false;
+  bool _scrollCallbackQueued = false;
   bool _isReplayingHistory = false;
   PendingPermission? _pendingPerm;
   StreamSubscription<Map<String, dynamic>>? _sub;
+
+  void _scheduleUiFlush({bool scroll = false, bool jump = false}) {
+    if (scroll) _pendingScroll = true;
+    if (jump) _pendingJump = true;
+    if (_uiFlushTimer?.isActive == true) return;
+    final delay = _isReplayingHistory
+        ? const Duration(milliseconds: 280)
+        : const Duration(milliseconds: 48);
+    _uiFlushTimer = Timer(delay, () {
+      _uiFlushTimer = null;
+      _flushUiNow();
+    });
+  }
+
+  void _flushUiNow({bool? scroll, bool? jump}) {
+    _uiFlushTimer?.cancel();
+    _uiFlushTimer = null;
+    final doScroll = scroll ?? _pendingScroll;
+    final doJump = jump ?? _pendingJump;
+    _pendingScroll = false;
+    _pendingJump = false;
+    if (!mounted) return;
+    setState(() {});
+    if (doScroll) {
+      _scrollToBottom(jump: doJump);
+    }
+  }
 
   @override
   void initState() {
@@ -977,6 +1038,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         } catch (_) {
         } finally {
           _isReplayingHistory = false;
+          _flushUiNow(scroll: true, jump: true);
         }
       }
     } else if (_status.rootAvailable && _status.rootfsInstalled && _status.agyInstalled) {
@@ -1009,6 +1071,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             );
           } finally {
             _isReplayingHistory = false;
+            _flushUiNow(scroll: true, jump: true);
           }
         }
       }
@@ -1127,6 +1190,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       }
     } finally {
       _isReplayingHistory = false;
+      _flushUiNow(scroll: true, jump: true);
     }
   }
 
@@ -1169,26 +1233,22 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         _refreshSessions();
         break;
       case 'user_text_chunk':
-        setState(() {
-          if (_messages.isEmpty || !_messages.last.isUser) {
-            _messages.add(ChatMessage(isUser: true));
-          }
-          _messages.last.text += (evt['text'] ?? '').toString();
-        });
-        _scrollToBottom();
+        if (_messages.isEmpty || !_messages.last.isUser) {
+          _messages.add(ChatMessage(isUser: true));
+        }
+        _messages.last.text += (evt['text'] ?? '').toString();
+        _scheduleUiFlush(scroll: !_isReplayingHistory);
         break;
       case 'user_image_chunk':
         final b64 = (evt['data'] ?? '').toString();
         if (b64.isNotEmpty) {
           try {
             final bytes = base64Decode(b64);
-            setState(() {
-              if (_messages.isEmpty || !_messages.last.isUser) {
-                _messages.add(ChatMessage(isUser: true));
-              }
-              _messages.last.images.add(bytes);
-            });
-            _scrollToBottom();
+            if (_messages.isEmpty || !_messages.last.isUser) {
+              _messages.add(ChatMessage(isUser: true));
+            }
+            _messages.last.images.add(bytes);
+            _scheduleUiFlush(scroll: !_isReplayingHistory);
           } catch (_) {}
         }
         break;
@@ -1197,21 +1257,20 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             .whereType<Map<String, dynamic>>()
             .map(PlanStep.fromJson)
             .toList();
-        setState(() => _planSteps = steps);
+        _planSteps = steps;
+        _scheduleUiFlush();
         break;
       case 'usage_update':
-        setState(() {
-          if (evt['used'] is num) _ctxUsed = (evt['used'] as num).toInt();
-          if (evt['size'] is num) _ctxSize = (evt['size'] as num).toInt();
-        });
+        if (evt['used'] is num) _ctxUsed = (evt['used'] as num).toInt();
+        if (evt['size'] is num) _ctxSize = (evt['size'] as num).toInt();
+        _scheduleUiFlush();
         break;
       case 'agent_text_chunk':
-        setState(() {
-          if (_messages.isEmpty || _messages.last.isUser) {
-            _messages.add(ChatMessage(isUser: false));
-          }
-          _messages.last.text += (evt['text'] ?? '').toString();
-          // Clear one-shot timers that already fired once the wakeup turn replies
+        if (_messages.isEmpty || _messages.last.isUser) {
+          _messages.add(ChatMessage(isUser: false));
+        }
+        _messages.last.text += (evt['text'] ?? '').toString();
+        if (!_isReplayingHistory) {
           _activeTimers.removeWhere(
             (t) => !t.isCron && t.fireAt != null && DateTime.now().isAfter(t.fireAt!.subtract(const Duration(seconds: 2))),
           );
@@ -1219,77 +1278,71 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             _timerTicker?.cancel();
             _timerTicker = null;
           }
-        });
-        _scrollToBottom();
+        }
+        _scheduleUiFlush(scroll: !_isReplayingHistory);
         break;
       case 'agent_thought_chunk':
-        setState(() {
-          if (_messages.isEmpty || _messages.last.isUser) {
-            _messages.add(ChatMessage(isUser: false));
-          }
-          _messages.last.thought += (evt['text'] ?? '').toString();
-        });
+        if (_messages.isEmpty || _messages.last.isUser) {
+          _messages.add(ChatMessage(isUser: false));
+        }
+        _messages.last.thought += (evt['text'] ?? '').toString();
+        _scheduleUiFlush();
         break;
       case 'tool_call':
-        setState(() {
-          if (_messages.isEmpty || _messages.last.isUser) {
-            _messages.add(ChatMessage(isUser: false));
-          }
-          final id = (evt['id'] ?? '').toString();
-          final title = (evt['title'] ?? 'Tool').toString();
-          final status = (evt['status'] ?? 'in_progress').toString();
-          final kind = evt['kind']?.toString();
-          final rawIn = evt['raw_input'];
-          final rawOut = evt['raw_output'];
-          String? detail;
-          if (rawIn != null || rawOut != null) {
-            final buf = StringBuffer();
-            if (rawIn != null) {
-              buf.writeln('Input:\n${const JsonEncoder.withIndent('  ').convert(rawIn)}');
-            }
-            if (rawOut != null) {
-              buf.writeln('Output:\n${const JsonEncoder.withIndent('  ').convert(rawOut)}');
-            }
-            detail = buf.toString().trim();
-          }
-          final idx = _messages.last.tools.indexWhere((t) => t.id == id);
-          if (idx >= 0) {
-            _messages.last.tools[idx].title = title;
-            _messages.last.tools[idx].status = status;
-            if (kind != null) _messages.last.tools[idx].kind = kind;
-            if (detail != null) _messages.last.tools[idx].detail = detail;
-          } else {
-            _messages.last.tools.add(
-              ToolCallItem(id: id, title: title, status: status, kind: kind, detail: detail),
-            );
-          }
-          if (_busy && !_isReplayingHistory) {
-            _handleScheduleToolEvent(id, title, rawIn, rawOut);
-          }
-        });
-        _scrollToBottom();
+        if (_messages.isEmpty || _messages.last.isUser) {
+          _messages.add(ChatMessage(isUser: false));
+        }
+        final id = (evt['id'] ?? '').toString();
+        final title = (evt['title'] ?? 'Tool').toString();
+        final status = (evt['status'] ?? 'in_progress').toString();
+        final kind = evt['kind']?.toString();
+        final rawIn = evt['raw_input'];
+        final rawOut = evt['raw_output'];
+        final idx = _messages.last.tools.indexWhere((t) => t.id == id);
+        if (idx >= 0) {
+          _messages.last.tools[idx].title = title;
+          _messages.last.tools[idx].status = status;
+          if (kind != null) _messages.last.tools[idx].kind = kind;
+          _messages.last.tools[idx].updatePayload(rawIn, rawOut);
+        } else {
+          _messages.last.tools.add(
+            ToolCallItem(
+              id: id,
+              title: title,
+              status: status,
+              kind: kind,
+              rawInput: rawIn,
+              rawOutput: rawOut,
+            ),
+          );
+        }
+        if (_busy && !_isReplayingHistory) {
+          _handleScheduleToolEvent(id, title, rawIn, rawOut);
+        }
+        _scheduleUiFlush(scroll: !_isReplayingHistory);
         break;
       case 'permission_request':
         final opts = (evt['options'] as List? ?? [])
             .whereType<Map<String, dynamic>>()
             .map(PermissionOption.fromJson)
             .toList();
-        setState(() {
-          _pendingPerm = PendingPermission(
-            rpcId: evt['rpc_id'],
-            title: (evt['title'] ?? 'Permission requested').toString(),
-            options: opts,
-          );
-        });
+        _pendingPerm = PendingPermission(
+          rpcId: evt['rpc_id'],
+          title: (evt['title'] ?? 'Permission requested').toString(),
+          options: opts,
+        );
+        _flushUiNow(scroll: true);
         break;
       case 'turn_complete':
-        setState(() => _busy = false);
+        _busy = false;
+        _flushUiNow(scroll: true);
         _refreshQuota();
         break;
       case 'error':
         final msg = (evt['message'] ?? 'Unknown error').toString();
         _appendLog('[ERROR] $msg');
-        setState(() => _busy = false);
+        _busy = false;
+        _flushUiNow();
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
         }
@@ -1297,11 +1350,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     }
   }
 
-  void _scrollToBottom() {
+  void _scrollToBottom({bool jump = false}) {
+    if (_scrollCallbackQueued) return;
+    _scrollCallbackQueued = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollCtrl.hasClients) {
+      _scrollCallbackQueued = false;
+      if (!_scrollCtrl.hasClients) return;
+      final target = _scrollCtrl.position.maxScrollExtent;
+      if (jump) {
+        _scrollCtrl.jumpTo(target);
+      } else {
         _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
+          target,
           duration: const Duration(milliseconds: 140),
           curve: Curves.easeOutCubic,
         );
@@ -2068,6 +2128,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _uiFlushTimer?.cancel();
     _timerTicker?.cancel();
     _sub?.cancel();
     _core.dispose();
