@@ -1913,40 +1913,139 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     );
   }
 
+  (IconData, String, Color) _toolCategoryMeta(ToolCallItem t, ColorScheme cs) {
+    final k = (t.kind ?? '').toLowerCase();
+    final title = t.title.toLowerCase();
+    if (title.contains('schedule') || title.contains('timer') || title.contains('cron')) {
+      return (Icons.timer_outlined, '定时', cs.tertiary);
+    }
+    if (k == 'read' || title.contains('read') || title.contains('view') || title.contains('list')) {
+      return (Icons.description_outlined, '读取', cs.primary);
+    }
+    if (k == 'edit' || k == 'delete' || k == 'move' || title.contains('edit') || title.contains('write')) {
+      return (Icons.edit_note_rounded, '修改', Colors.orange);
+    }
+    if (k == 'execute' || title.contains('run') || title.contains('command') || title.contains('bash')) {
+      return (Icons.terminal_rounded, '命令', cs.secondary);
+    }
+    if (k == 'search' || k == 'fetch' || title.contains('search') || title.contains('grep')) {
+      return (Icons.search_rounded, '搜索', cs.primary);
+    }
+    return (Icons.build_outlined, '工具', cs.onSurfaceVariant);
+  }
+
+  /// Extract a concise 1-line JetBrainsMono preview from tool detail (e.g. Path, CommandLine, query).
+  String? _toolPreviewLine(ToolCallItem t) {
+    final d = t.detail;
+    if (d == null || d.isEmpty) return null;
+    final keyMatch = RegExp(
+      r'"(?:Path|CommandLine|query|Prompt|url|Target)"\s*:\s*"([^"\n]{1,120})"',
+      caseSensitive: false,
+    ).firstMatch(d);
+    if (keyMatch != null) {
+      return keyMatch.group(1)!.replaceAll(r'\"', '"').replaceAll(r'\n', ' ').trim();
+    }
+    for (final raw in d.split('\n')) {
+      final line = raw.trim();
+      if (line.isEmpty || line == 'Input:' || line == 'Output:' || line == '{' || line == '}') continue;
+      return line.length > 96 ? '${line.substring(0, 96)}…' : line;
+    }
+    return null;
+  }
+
   void _showToolDetailSheet(ToolCallItem t) {
     showModalBottomSheet(
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.55,
-        maxChildSize: 0.9,
-        builder: (_, controller) => Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(t.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
-              const SizedBox(height: 4),
-              Text(
-                '类型: ${t.kind ?? "tool"} · 状态: ${t.status}',
-                style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
-              ),
-              const Divider(),
-              Expanded(
-                child: SingleChildScrollView(
-                  controller: controller,
-                  child: SelectableText(
-                    t.detail ?? '(无输入/输出详情)',
-                    style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5),
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        final (icon, tag, accent) = _toolCategoryMeta(t, cs);
+        final failed = t.status == 'failed';
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.6,
+          maxChildSize: 0.92,
+          builder: (_, controller) => Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: accent.withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(icon, size: 14, color: accent),
+                          const SizedBox(width: 4),
+                          Text(tag, style: _flex(fontSize: 11.5, wght: 640, rond: 85, color: accent)),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: (failed ? Colors.red : Colors.green).withOpacity(0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        failed ? '失败' : (t.status == 'completed' ? '已完成' : t.status),
+                        style: _flex(
+                          fontSize: 11,
+                          wght: 620,
+                          rond: 85,
+                          color: failed ? Colors.red : Colors.green,
+                        ),
+                      ),
+                    ),
+                    const Spacer(),
+                    if (t.detail != null && t.detail!.isNotEmpty)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.copy_rounded, size: 18),
+                        tooltip: '复制详情',
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: t.detail!));
+                          HapticFeedback.selectionClick();
+                          ScaffoldMessenger.of(ctx).showSnackBar(
+                            const SnackBar(content: Text('已复制工具调用详情')),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(t.title, style: _flex(fontSize: 15.5, wght: 660, rond: 80)),
+                const SizedBox(height: 10),
+                Expanded(
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest.withOpacity(0.55),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: SingleChildScrollView(
+                      controller: controller,
+                      child: SelectableText(
+                        t.detail ?? '(无输入/输出详情)',
+                        style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, height: 1.45),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
@@ -3354,65 +3453,210 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           for (final t in activeTools)
-            InkWell(
-              borderRadius: BorderRadius.circular(14),
-              onTap: () => _showToolDetailSheet(t),
-              child: Container(
-                margin: const EdgeInsets.only(bottom: 6),
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: cs.primaryContainer.withOpacity(0.45),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: Builder(
+                builder: (_) {
+                  final (icon, tag, accent) = _toolCategoryMeta(t, cs);
+                  return _M3EMorphSurface(
+                    color: cs.primaryContainer.withOpacity(0.52),
+                    restRadius: 18,
+                    pressedRadius: 11,
+                    side: BorderSide(color: cs.primary.withOpacity(0.22)),
+                    padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
+                    onTap: () => _showToolDetailSheet(t),
+                    builder: (_, __) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: accent),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(icon, size: 14, color: accent),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: ShimmerText(
+                            text: '$tag · ${t.title}',
+                            style: _flex(fontSize: 12.5, wght: 620, rond: 85),
+                            baseColor: cs.primary,
+                            highlightColor: cs.onSurface,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        Icon(Icons.chevron_right_rounded, size: 16, color: cs.onPrimaryContainer.withOpacity(0.7)),
+                      ],
                     ),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: ShimmerText(
-                        text: '正在执行: ${t.title}',
-                        style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                        baseColor: cs.primary,
-                        highlightColor: cs.onSurface,
-                      ),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
           if (doneTools.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _M3EExpandable(
-                borderRadius: 16,
-                backgroundColor: cs.surfaceContainerLow,
-                leading: Icon(Icons.check_circle_outline_rounded, size: 15, color: cs.primary),
-                title: Text(
-                  _summarizeTools(doneTools),
-                  style: _flex(fontSize: 12, wght: 520, rond: 70, color: cs.onSurfaceVariant),
-                ),
-                body: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  children: [
-                    for (final t in doneTools)
-                      ActionChip(
-                        avatar: Icon(
-                          t.status == 'failed' ? Icons.error_outline : Icons.check_rounded,
-                          size: 13,
-                          color: t.status == 'failed' ? Colors.red : Colors.green,
-                        ),
-                        label: Text(t.title, style: const TextStyle(fontSize: 11.5)),
-                        visualDensity: VisualDensity.compact,
-                        onPressed: () => _showToolDetailSheet(t),
+              child: Builder(
+                builder: (_) {
+                  final hasFailed = doneTools.any((t) => t.status == 'failed');
+                  return _M3EExpandable(
+                    borderRadius: 18,
+                    backgroundColor: cs.surfaceContainerLow,
+                    headerPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                    bodyPadding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                    leading: Container(
+                      width: 22,
+                      height: 22,
+                      decoration: BoxDecoration(
+                        color: (hasFailed ? Colors.orange : cs.primary).withOpacity(0.14),
+                        shape: BoxShape.circle,
                       ),
-                  ],
-                ),
+                      child: Icon(
+                        hasFailed ? Icons.warning_amber_rounded : Icons.check_rounded,
+                        size: 14,
+                        color: hasFailed ? Colors.orange : cs.primary,
+                      ),
+                    ),
+                    title: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            _summarizeTools(doneTools),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: _flex(fontSize: 12.5, wght: 560, rond: 75, color: cs.onSurface),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHighest,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${doneTools.length}',
+                            style: TextStyle(
+                              fontFamily: 'JetBrainsMono',
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    body: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (var idx = 0; idx < doneTools.length; idx++)
+                          Builder(
+                            builder: (_) {
+                              final t = doneTools[idx];
+                              final (icon, tag, accent) = _toolCategoryMeta(t, cs);
+                              final failed = t.status == 'failed';
+                              final preview = _toolPreviewLine(t);
+                              return Padding(
+                                padding: EdgeInsets.only(top: idx == 0 ? 2 : 5),
+                                child: _M3EMorphSurface(
+                                  color: cs.surface,
+                                  restRadius: 14,
+                                  pressedRadius: 9,
+                                  side: BorderSide(
+                                    color: failed
+                                        ? Colors.red.withOpacity(0.35)
+                                        : cs.outlineVariant.withOpacity(0.28),
+                                  ),
+                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                                  onTap: () => _showToolDetailSheet(t),
+                                  builder: (_, pressT) => Row(
+                                    crossAxisAlignment: CrossAxisAlignment.center,
+                                    children: [
+                                      Container(
+                                        width: 28,
+                                        height: 28,
+                                        decoration: BoxDecoration(
+                                          color: accent.withOpacity(0.12),
+                                          borderRadius: BorderRadius.circular(9),
+                                        ),
+                                        child: Icon(icon, size: 15, color: accent),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Container(
+                                                  padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                                  decoration: BoxDecoration(
+                                                    color: accent.withOpacity(0.12),
+                                                    borderRadius: BorderRadius.circular(6),
+                                                  ),
+                                                  child: Text(
+                                                    tag,
+                                                    style: _flex(
+                                                      fontSize: 10,
+                                                      wght: 620,
+                                                      rond: 85,
+                                                      color: accent,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 6),
+                                                Expanded(
+                                                  child: Text(
+                                                    t.title,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: _flex(
+                                                      fontSize: 12.5,
+                                                      wght: 560 + 120 * pressT,
+                                                      rond: 70 + 25 * pressT,
+                                                      color: cs.onSurface,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            if (preview != null) ...[
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                preview,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontFamily: 'JetBrainsMono',
+                                                  fontSize: 10.5,
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Icon(
+                                        failed ? Icons.error_outline_rounded : Icons.check_circle_rounded,
+                                        size: 16,
+                                        color: failed ? Colors.red : Colors.green,
+                                      ),
+                                      const SizedBox(width: 2),
+                                      Icon(
+                                        Icons.chevron_right_rounded,
+                                        size: 16,
+                                        color: cs.onSurfaceVariant.withOpacity(0.6),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                      ],
+                    ),
+                  );
+                },
               ),
             ),
           if (m.thought.isNotEmpty)
