@@ -31,7 +31,7 @@ pub struct AppState {
 
 impl AppState {
     pub fn new() -> Self {
-        let (events, _) = broadcast::channel(512);
+        let (events, _) = broadcast::channel(4096);
         Self {
             rootfs: Arc::new(Mutex::new(DEFAULT_ROOTFS.to_string())),
             workspace: Arc::new(Mutex::new(DEFAULT_WORKSPACE.to_string())),

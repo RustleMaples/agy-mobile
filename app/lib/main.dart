@@ -916,11 +916,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _scheduleUiFlush({bool scroll = false, bool jump = false}) {
     if (scroll) _pendingScroll = true;
     if (jump) _pendingJump = true;
+    if (_isReplayingHistory) return;
     if (_uiFlushTimer?.isActive == true) return;
-    final delay = _isReplayingHistory
-        ? const Duration(milliseconds: 280)
-        : const Duration(milliseconds: 48);
-    _uiFlushTimer = Timer(delay, () {
+    _uiFlushTimer = Timer(const Duration(milliseconds: 60), () {
       _uiFlushTimer = null;
       _flushUiNow();
     });
@@ -929,6 +927,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   void _flushUiNow({bool? scroll, bool? jump}) {
     _uiFlushTimer?.cancel();
     _uiFlushTimer = null;
+    if (_messages.length > 60) {
+      _messages.removeRange(0, _messages.length - 60);
+    }
     final doScroll = scroll ?? _pendingScroll;
     final doJump = jump ?? _pendingJump;
     _pendingScroll = false;
