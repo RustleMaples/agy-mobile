@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
-import 'package:flutter_miuix/miuix.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core_client.dart';
 
@@ -15,7 +15,44 @@ void main() {
   runApp(const AgyMobileApp());
 }
 
-enum UiStyle { m3e, miuix }
+enum AppFont { googleSansFlex, system }
+
+/// Helper to build Google Sans Flex variable-font styles using its `wght`, `ROND`, and `wdth` axes.
+TextStyle flexStyle({
+  required bool useFlex,
+  double? fontSize,
+  double wght = 420,
+  double rond = 40,
+  double wdth = 100,
+  Color? color,
+  double? height,
+  TextDecoration? decoration,
+}) {
+  if (!useFlex) {
+    final fw = wght >= 680
+        ? FontWeight.w700
+        : (wght >= 580 ? FontWeight.w600 : (wght >= 480 ? FontWeight.w500 : FontWeight.w400));
+    return TextStyle(
+      fontSize: fontSize,
+      fontWeight: fw,
+      color: color,
+      height: height,
+      decoration: decoration,
+    );
+  }
+  return TextStyle(
+    fontFamily: 'GoogleSansFlex',
+    fontSize: fontSize,
+    color: color,
+    height: height,
+    decoration: decoration,
+    fontVariations: [
+      FontVariation('wght', wght.clamp(100, 1000)),
+      FontVariation('ROND', rond.clamp(0, 100)),
+      FontVariation('wdth', wdth.clamp(25, 151)),
+    ],
+  );
+}
 
 class AgyMobileApp extends StatefulWidget {
   const AgyMobileApp({super.key});
@@ -26,7 +63,7 @@ class AgyMobileApp extends StatefulWidget {
 
 class _AgyMobileAppState extends State<AgyMobileApp> {
   ThemeMode _themeMode = ThemeMode.system;
-  UiStyle _uiStyle = UiStyle.m3e;
+  AppFont _appFont = AppFont.googleSansFlex;
 
   @override
   void initState() {
@@ -37,7 +74,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
   Future<void> _loadTheme() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getString('theme_mode');
-    final savedUi = prefs.getString('ui_style');
+    final savedFont = prefs.getString('app_font');
     if (!mounted) return;
     setState(() {
       if (saved != null) {
@@ -46,10 +83,10 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
           orElse: () => ThemeMode.system,
         );
       }
-      if (savedUi != null) {
-        _uiStyle = UiStyle.values.firstWhere(
-          (u) => u.name == savedUi,
-          orElse: () => UiStyle.m3e,
+      if (savedFont != null) {
+        _appFont = AppFont.values.firstWhere(
+          (f) => f.name == savedFont,
+          orElse: () => AppFont.googleSansFlex,
         );
       }
     });
@@ -61,23 +98,42 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
     await prefs.setString('theme_mode', mode.name);
   }
 
-  Future<void> _setUiStyle(UiStyle style) async {
-    setState(() => _uiStyle = style);
+  Future<void> _setAppFont(AppFont font) async {
+    setState(() => _appFont = font);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('ui_style', style.name);
+    await prefs.setString('app_font', font.name);
   }
 
   ThemeData _buildExpressiveTheme(Brightness brightness) {
+    final useFlex = _appFont == AppFont.googleSansFlex;
     final scheme = ColorScheme.fromSeed(
       seedColor: const Color(0xFF4285F4),
       brightness: brightness,
       dynamicSchemeVariant: DynamicSchemeVariant.expressive,
     );
+    final baseText = brightness == Brightness.dark
+        ? Typography.material2021().white
+        : Typography.material2021().black;
+    final textTheme = useFlex
+        ? baseText.apply(fontFamily: 'GoogleSansFlex').copyWith(
+            displaySmall: flexStyle(useFlex: true, fontSize: 32, wght: 620, rond: 100, wdth: 104, color: scheme.onSurface),
+            headlineSmall: flexStyle(useFlex: true, fontSize: 22, wght: 640, rond: 90, color: scheme.onSurface),
+            titleMedium: flexStyle(useFlex: true, fontSize: 16, wght: 620, rond: 80, color: scheme.onSurface),
+            titleSmall: flexStyle(useFlex: true, fontSize: 14, wght: 600, rond: 70, color: scheme.onSurface),
+            bodyLarge: flexStyle(useFlex: true, fontSize: 15, wght: 420, rond: 25, height: 1.5, color: scheme.onSurface),
+            bodyMedium: flexStyle(useFlex: true, fontSize: 14, wght: 420, rond: 25, height: 1.48, color: scheme.onSurface),
+            labelLarge: flexStyle(useFlex: true, fontSize: 13.5, wght: 580, rond: 85, color: scheme.onSurface),
+          )
+        : baseText;
+
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      fontFamily: useFlex ? 'GoogleSansFlex' : null,
+      textTheme: textTheme,
+      splashFactory: InkSparkle.splashFactory,
       appBarTheme: AppBarTheme(
-        toolbarHeight: 46,
+        toolbarHeight: 48,
         elevation: 0,
         scrolledUnderElevation: 0,
         backgroundColor: scheme.surface,
@@ -87,16 +143,27 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
         color: scheme.surfaceContainerLow,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
       ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: scheme.surfaceContainerLow,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        showDragHandle: true,
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: scheme.surfaceContainerHigh,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
         ),
       ),
       chipTheme: ChipThemeData(
@@ -114,87 +181,19 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
     );
   }
 
-  ThemeData _buildMiuixTheme(Brightness brightness) {
-    final isDark = brightness == Brightness.dark;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF3482FF),
-      brightness: brightness,
-    ).copyWith(
-      primary: const Color(0xFF3482FF),
-      surface: isDark ? const Color(0xFF000000) : const Color(0xFFF7F7F7),
-      surfaceContainerLowest: isDark ? const Color(0xFF0D0D0F) : const Color(0xFFFFFFFF),
-      surfaceContainerLow: isDark ? const Color(0xFF1C1C1E) : const Color(0xFFFFFFFF),
-      surfaceContainerHigh: isDark ? const Color(0xFF262629) : const Color(0xFFEFEFF2),
-      surfaceContainerHighest: isDark ? const Color(0xFF2C2C2E) : const Color(0xFFE5E5EA),
-      primaryContainer: isDark ? const Color(0xFF16335F) : const Color(0xFFE3EEFF),
-      onPrimaryContainer: isDark ? const Color(0xFFD6E6FF) : const Color(0xFF003B99),
-      secondaryContainer: isDark ? const Color(0xFF242428) : const Color(0xFFE9E9EE),
-    );
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      scaffoldBackgroundColor: scheme.surface,
-      appBarTheme: AppBarTheme(
-        toolbarHeight: 46,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        backgroundColor: scheme.surface,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: scheme.surfaceContainerLow,
-        shape: const MiuixSquircleBorder(cornerRadius: 20),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        ),
-      ),
-      chipTheme: ChipThemeData(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-        side: BorderSide(color: scheme.outlineVariant.withOpacity(0.35)),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: scheme.surfaceContainerHigh,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(20),
-          borderSide: BorderSide.none,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final lightTheme =
-        _uiStyle == UiStyle.miuix ? _buildMiuixTheme(Brightness.light) : _buildExpressiveTheme(Brightness.light);
-    final darkTheme =
-        _uiStyle == UiStyle.miuix ? _buildMiuixTheme(Brightness.dark) : _buildExpressiveTheme(Brightness.dark);
-    final platformBrightness = WidgetsBinding.instance.platformDispatcher.platformBrightness;
-    final isDark = _themeMode == ThemeMode.dark ||
-        (_themeMode == ThemeMode.system && platformBrightness == Brightness.dark);
-    return MiuixTheme(
-      data: isDark ? MiuixThemeData.dark() : MiuixThemeData.light(),
-      child: MaterialApp(
-        title: 'AGY Mobile',
-        debugShowCheckedModeBanner: false,
+    return MaterialApp(
+      title: 'AGY Mobile',
+      debugShowCheckedModeBanner: false,
+      themeMode: _themeMode,
+      theme: _buildExpressiveTheme(Brightness.light),
+      darkTheme: _buildExpressiveTheme(Brightness.dark),
+      home: HomeShell(
         themeMode: _themeMode,
-        theme: lightTheme,
-        darkTheme: darkTheme,
-        home: HomeShell(
-          themeMode: _themeMode,
-          onThemeChanged: _setTheme,
-          uiStyle: _uiStyle,
-          onUiStyleChanged: _setUiStyle,
-        ),
+        onThemeChanged: _setTheme,
+        appFont: _appFont,
+        onAppFontChanged: _setAppFont,
       ),
     );
   }
@@ -432,6 +431,184 @@ class _SpringTapState extends State<_SpringTap> with SingleTickerProviderStateMi
   }
 }
 
+/// Authentic Material 3 Expressive press-to-morph container:
+/// Morphs corner radius (pill -> rounded square) + spring scale + Google Sans Flex weight/roundness on press!
+class _M3EMorphSurface extends StatefulWidget {
+  final Widget Function(BuildContext context, double pressT) builder;
+  final VoidCallback? onTap;
+  final Color color;
+  final double restRadius;
+  final double pressedRadius;
+  final EdgeInsetsGeometry padding;
+  final BorderSide side;
+
+  const _M3EMorphSurface({
+    required this.builder,
+    required this.color,
+    this.onTap,
+    this.restRadius = 24,
+    this.pressedRadius = 12,
+    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+    this.side = BorderSide.none,
+  });
+
+  @override
+  State<_M3EMorphSurface> createState() => _M3EMorphSurfaceState();
+}
+
+class _M3EMorphSurfaceState extends State<_M3EMorphSurface> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  double _t = 0.0;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController.unbounded(vsync: this)
+      ..addListener(() => setState(() => _t = _ctrl.value));
+    _ctrl.value = 0.0;
+  }
+
+  void _springTo(double target) {
+    final sim = SpringSimulation(
+      const SpringDescription(mass: 1.0, stiffness: 420, damping: 22),
+      _t,
+      target,
+      0.0,
+    );
+    _ctrl.animateWith(sim);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final clamped = _t.clamp(0.0, 1.0);
+    final radius = widget.restRadius + (widget.pressedRadius - widget.restRadius) * clamped;
+    final scale = 1.0 - 0.04 * _t;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: widget.onTap == null ? null : (_) => _springTo(1.0),
+      onTapUp: widget.onTap == null
+          ? null
+          : (_) {
+              _springTo(0.0);
+              HapticFeedback.selectionClick();
+              widget.onTap?.call();
+            },
+      onTapCancel: widget.onTap == null ? null : () => _springTo(0.0),
+      child: Transform.scale(
+        scale: scale,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          padding: widget.padding,
+          decoration: ShapeDecoration(
+            color: widget.color,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(radius.clamp(6, 40)),
+              side: widget.side,
+            ),
+          ),
+          child: widget.builder(context, clamped),
+        ),
+      ),
+    );
+  }
+}
+
+/// Smooth M3E expandable card replacing jerky default ExpansionTile (unified AnimatedSize + rotating chevron).
+class _M3EExpandable extends StatefulWidget {
+  final Widget leading;
+  final Widget title;
+  final Widget body;
+  final bool initiallyExpanded;
+  final Color? backgroundColor;
+  final double borderRadius;
+  final EdgeInsetsGeometry headerPadding;
+  final EdgeInsetsGeometry bodyPadding;
+
+  const _M3EExpandable({
+    required this.leading,
+    required this.title,
+    required this.body,
+    this.initiallyExpanded = false,
+    this.backgroundColor,
+    this.borderRadius = 18,
+    this.headerPadding = const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    this.bodyPadding = const EdgeInsets.fromLTRB(12, 0, 12, 10),
+  });
+
+  @override
+  State<_M3EExpandable> createState() => _M3EExpandableState();
+}
+
+class _M3EExpandableState extends State<_M3EExpandable> {
+  late bool _expanded;
+
+  @override
+  void initState() {
+    super.initState();
+    _expanded = widget.initiallyExpanded;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 240),
+      curve: Curves.easeOutCubic,
+      decoration: BoxDecoration(
+        color: widget.backgroundColor ?? cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(_expanded ? widget.borderRadius : widget.borderRadius + 4),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(widget.borderRadius),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _expanded = !_expanded);
+            },
+            child: Padding(
+              padding: widget.headerPadding,
+              child: Row(
+                children: [
+                  widget.leading,
+                  const SizedBox(width: 8),
+                  Expanded(child: widget.title),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 240),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 260),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Padding(
+                    padding: widget.bodyPadding,
+                    child: widget.body,
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class ModelFamily {
   final String baseId;
   final String displayName;
@@ -542,15 +719,15 @@ class ActiveScheduleTimer {
 class HomeShell extends StatefulWidget {
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode> onThemeChanged;
-  final UiStyle uiStyle;
-  final ValueChanged<UiStyle> onUiStyleChanged;
+  final AppFont appFont;
+  final ValueChanged<AppFont> onAppFontChanged;
 
   const HomeShell({
     super.key,
     required this.themeMode,
     required this.onThemeChanged,
-    required this.uiStyle,
-    required this.onUiStyleChanged,
+    required this.appFont,
+    required this.onAppFontChanged,
   });
 
   @override
@@ -558,36 +735,33 @@ class HomeShell extends StatefulWidget {
 }
 
 class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
-  bool get _isMiuix => widget.uiStyle == UiStyle.miuix;
+  bool get _useFlex => widget.appFont == AppFont.googleSansFlex;
 
-  ShapeBorder _panelShape(double radius, {BorderSide side = BorderSide.none}) {
-    if (_isMiuix) {
-      return MiuixSquircleBorder(cornerRadius: radius, side: side);
-    }
-    return RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: side);
-  }
-
-  MiuixBasicComponentColors? _miuixTitleColor(BuildContext ctx, bool active) {
-    if (!active) return null;
-    final p = MiuixTheme.of(ctx).colors.primary;
-    return MiuixBasicComponentColors(color: p, disabledColor: p.withOpacity(0.4));
-  }
+  TextStyle _flex({
+    double? fontSize,
+    double wght = 420,
+    double rond = 40,
+    double wdth = 100,
+    Color? color,
+    double? height,
+    TextDecoration? decoration,
+  }) =>
+      flexStyle(
+        useFlex: _useFlex,
+        fontSize: fontSize,
+        wght: wght,
+        rond: rond,
+        wdth: wdth,
+        color: color,
+        height: height,
+        decoration: decoration,
+      );
 
   Widget _uiCard({
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(14),
     VoidCallback? onTap,
-    double miuixRadius = 16,
   }) {
-    if (_isMiuix) {
-      return MiuixCard(
-        cornerRadius: miuixRadius,
-        insideMargin: padding,
-        onPressed: onTap,
-        feedbackType: onTap != null ? MiuixPressFeedbackType.sink : MiuixPressFeedbackType.none,
-        child: child,
-      );
-    }
     if (onTap != null) {
       return Card(
         child: InkWell(
@@ -603,80 +777,34 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
   Widget _uiPrimaryButton({
     required Widget child,
     required VoidCallback? onPressed,
-    double? minWidth,
-  }) {
-    if (_isMiuix) {
-      return MiuixButton(
-        onPressed: onPressed,
-        enabled: onPressed != null,
-        minWidth: minWidth ?? MiuixButtonDefaults.minWidth,
-        colors: MiuixButtonDefaults.buttonColorsPrimary(context),
-        child: child,
-      );
-    }
-    return FilledButton(onPressed: onPressed, child: child);
-  }
+  }) =>
+      FilledButton(onPressed: onPressed, child: child);
 
   Widget _uiSecondaryButton({
     required Widget child,
     required VoidCallback? onPressed,
-  }) {
-    if (_isMiuix) {
-      return MiuixButton(
-        onPressed: onPressed,
-        enabled: onPressed != null,
-        colors: MiuixButtonDefaults.buttonColors(context),
-        child: child,
-      );
-    }
-    return OutlinedButton(onPressed: onPressed, child: child);
-  }
+  }) =>
+      OutlinedButton(onPressed: onPressed, child: child);
 
   Widget _uiIconButton({
     required IconData icon,
     required VoidCallback? onPressed,
     String? tooltip,
     double size = 19,
-    Color? bgColor,
     Color? iconColor,
-  }) {
-    if (_isMiuix) {
-      return MiuixIconButton(
+  }) =>
+      IconButton(
+        visualDensity: VisualDensity.compact,
+        icon: Icon(icon, size: size, color: iconColor),
+        tooltip: tooltip,
         onPressed: onPressed,
-        enabled: onPressed != null,
-        backgroundColor: bgColor,
-        minWidth: 36,
-        minHeight: 36,
-        child: Icon(icon, size: size, color: iconColor),
       );
-    }
-    return IconButton(
-      visualDensity: VisualDensity.compact,
-      icon: Icon(icon, size: size, color: iconColor),
-      tooltip: tooltip,
-      onPressed: onPressed,
-    );
-  }
 
   Widget _uiProgressBar({
     required double value,
     Color? color,
     double height = 6,
   }) {
-    if (_isMiuix) {
-      final mc = MiuixTheme.of(context).colors;
-      return MiuixLinearProgressIndicator(
-        progress: value,
-        height: height,
-        colors: color != null
-            ? MiuixProgressIndicatorColors(
-                foregroundColor: color,
-                disabledForegroundColor: color.withOpacity(0.4),
-                backgroundColor: mc.tertiaryContainer,
-              )
-            : null,
-      );
-    }
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: TweenAnimationBuilder<double>(
@@ -1223,7 +1351,6 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
-      backgroundColor: _isMiuix ? MiuixTheme.of(context).colors.background : null,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           final cs = Theme.of(ctx).colorScheme;
@@ -1240,39 +1367,59 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 children: [
                   Row(
                     children: [
-                      const Expanded(
-                        child: Text('模型与思考强度', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      ),
-                      if (_isMiuix)
-                        MiuixButton(
-                          colors: MiuixButtonDefaults.buttonColorsPrimary(ctx),
-                          onPressed: () => Navigator.pop(ctx, variants[effortIndex].$2),
-                          child: const Text('应用'),
-                        )
-                      else
-                        FilledButton(
-                          onPressed: () => Navigator.pop(ctx, variants[effortIndex].$2),
-                          child: const Text('应用'),
+                      Expanded(
+                        child: Text(
+                          '模型与思考强度',
+                          style: _flex(fontSize: 17, wght: 660, rond: 90),
                         ),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, variants[effortIndex].$2),
+                        child: const Text('应用'),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 10),
-                  // Effort Slider (official MiuixBasicComponent.bottomAction in Miuix mode; M3 Slider in M3E)
+                  const SizedBox(height: 12),
                   if (variants.length > 1)
-                    if (_isMiuix)
-                      MiuixCard(
-                        cornerRadius: 16,
-                        child: MiuixBasicComponent(
-                          insideMargin: const EdgeInsets.fromLTRB(16, 12, 16, 14),
-                          title: '思考强度',
-                          summary: currentEffortLabel,
-                          bottomAction: MiuixSlider(
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                      decoration: BoxDecoration(
+                        color: cs.surfaceContainerHigh,
+                        borderRadius: BorderRadius.circular(24),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.psychology_alt_outlined, size: 17),
+                              const SizedBox(width: 6),
+                              Text('思考强度', style: _flex(fontSize: 13.5, wght: 600, rond: 75)),
+                              const Spacer(),
+                              AnimatedSwitcher(
+                                duration: const Duration(milliseconds: 160),
+                                layoutBuilder: (cur, _) => cur ?? const SizedBox.shrink(),
+                                child: Text(
+                                  currentEffortLabel,
+                                  key: ValueKey(currentEffortLabel),
+                                  style: _flex(
+                                    fontSize: 13,
+                                    wght: 680,
+                                    rond: 100,
+                                    color: cs.primary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Slider(
                             value: effortIndex.toDouble(),
                             min: 0,
                             max: (variants.length - 1).toDouble(),
-                            steps: variants.length > 2 ? variants.length - 2 : 0,
-                            showKeyPoints: true,
-                            onValueChanged: (v) {
+                            divisions: variants.length - 1,
+                            label: currentEffortLabel,
+                            onChanged: (v) {
                               final next = v.round();
                               if (next != effortIndex) {
                                 HapticFeedback.selectionClick();
@@ -1280,122 +1427,65 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               }
                             },
                           ),
-                        ),
-                      )
-                    else
-                      Container(
-                        padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
-                        decoration: ShapeDecoration(
-                          color: cs.surfaceContainerHigh,
-                          shape: _panelShape(20),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                const Icon(Icons.psychology_alt_outlined, size: 16),
-                                const SizedBox(width: 6),
-                                const Text('思考强度', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                                const Spacer(),
-                                Text(
-                                  currentEffortLabel,
-                                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700, color: cs.primary),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            Slider(
-                              value: effortIndex.toDouble(),
-                              min: 0,
-                              max: (variants.length - 1).toDouble(),
-                              divisions: variants.length - 1,
-                              label: currentEffortLabel,
-                              onChanged: (v) {
-                                final next = v.round();
-                                if (next != effortIndex) {
-                                  HapticFeedback.selectionClick();
-                                  setSheetState(() => effortIndex = next);
-                                }
-                              },
-                            ),
-                          ],
-                        ),
+                        ],
                       ),
+                    ),
                   const SizedBox(height: 10),
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 320),
-                    child: _isMiuix
-                        ? MiuixCard(
-                            cornerRadius: 16,
-                            child: ListView.separated(
-                              shrinkWrap: true,
-                              itemCount: families.length,
-                              separatorBuilder: (_, __) => const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 16),
-                                child: MiuixHorizontalDivider(),
-                              ),
-                              itemBuilder: (_, i) {
-                                final f = families[i];
-                                final selected = f.baseId == selectedFamily.baseId;
-                                final mc = MiuixTheme.of(ctx).colors;
-                                return MiuixBasicComponent(
-                                  insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                  title: f.displayName,
-                                  titleColor: _miuixTitleColor(ctx, selected),
-                                  summary: f.variants.length > 1
-                                      ? '支持强度: ${f.variants.map((v) => v.$1).join(" / ")}'
-                                      : f.baseId,
-                                  holdDownState: selected,
-                                  endActions: selected
-                                      ? [Icon(Icons.check_rounded, size: 18, color: mc.primary)]
-                                      : null,
-                                  onClick: () {
-                                    HapticFeedback.selectionClick();
-                                    setSheetState(() {
-                                      final prevEffort = selectedFamily.variants[effortIndex].$1;
-                                      selectedFamily = f;
-                                      final matchIdx = f.variants.indexWhere((v) => v.$1 == prevEffort);
-                                      effortIndex = matchIdx >= 0 ? matchIdx : (f.variants.length ~/ 2);
-                                    });
-                                  },
-                                );
-                              },
-                            ),
-                          )
-                        : ListView.builder(
-                            shrinkWrap: true,
-                            itemCount: families.length,
-                            itemBuilder: (_, i) {
-                              final f = families[i];
-                              final selected = f.baseId == selectedFamily.baseId;
-                              return ListTile(
-                                dense: true,
-                                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                                selected: selected,
-                                selectedTileColor: cs.secondaryContainer.withOpacity(0.6),
-                                title: Text(
-                                  f.displayName,
-                                  style: TextStyle(fontWeight: selected ? FontWeight.w700 : FontWeight.normal),
-                                ),
-                                subtitle: Text(
-                                  f.variants.length > 1
-                                      ? '支持强度: ${f.variants.map((v) => v.$1).join(" / ")}'
-                                      : f.baseId,
-                                  style: const TextStyle(fontSize: 11),
-                                ),
-                                trailing: selected ? Icon(Icons.check_circle, color: cs.primary) : null,
-                                onTap: () {
-                                  setSheetState(() {
-                                    final prevEffort = selectedFamily.variants[effortIndex].$1;
-                                    selectedFamily = f;
-                                    final matchIdx = f.variants.indexWhere((v) => v.$1 == prevEffort);
-                                    effortIndex = matchIdx >= 0 ? matchIdx : (f.variants.length ~/ 2);
-                                  });
-                                },
-                              );
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: families.length,
+                      itemBuilder: (_, i) {
+                        final f = families[i];
+                        final selected = f.baseId == selectedFamily.baseId;
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 2),
+                          child: _M3EMorphSurface(
+                            color: selected ? cs.secondaryContainer.withOpacity(0.85) : Colors.transparent,
+                            restRadius: selected ? 18 : 22,
+                            pressedRadius: 12,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                            onTap: () {
+                              setSheetState(() {
+                                final prevEffort = selectedFamily.variants[effortIndex].$1;
+                                selectedFamily = f;
+                                final matchIdx = f.variants.indexWhere((v) => v.$1 == prevEffort);
+                                effortIndex = matchIdx >= 0 ? matchIdx : (f.variants.length ~/ 2);
+                              });
                             },
+                            builder: (_, pressT) => Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        f.displayName,
+                                        style: _flex(
+                                          fontSize: 14,
+                                          wght: selected ? 660 : (460 + 160 * pressT),
+                                          rond: selected ? 90 : (40 + 50 * pressT),
+                                          color: selected ? cs.onSecondaryContainer : cs.onSurface,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        f.variants.length > 1
+                                            ? '支持强度: ${f.variants.map((v) => v.$1).join(" / ")}'
+                                            : f.baseId,
+                                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (selected) Icon(Icons.check_circle_rounded, color: cs.primary, size: 20),
+                              ],
+                            ),
                           ),
+                        );
+                      },
+                    ),
                   ),
                 ],
               ),
@@ -1425,62 +1515,65 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final picked = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      backgroundColor: _isMiuix ? MiuixTheme.of(context).colors.background : null,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(bottom: 10, left: 4),
-                child: Text('执行模式（自动记住）', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-              ),
-              if (_isMiuix)
-                MiuixCard(
-                  cornerRadius: 16,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < modes.length; i++) ...[
-                        if (i > 0)
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 16),
-                            child: MiuixHorizontalDivider(),
-                          ),
-                        MiuixBasicComponent(
-                          insideMargin: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                          title: modes[i].name,
-                          titleColor: _miuixTitleColor(ctx, modes[i].id == _meta?.currentMode),
-                          summary: modes[i].description,
-                          holdDownState: modes[i].id == _meta?.currentMode,
-                          endActions: modes[i].id == _meta?.currentMode
-                              ? [Icon(Icons.check_rounded, size: 18, color: MiuixTheme.of(ctx).colors.primary)]
-                              : null,
-                          onClick: () {
-                            HapticFeedback.selectionClick();
-                            Navigator.pop(ctx, modes[i].id);
-                          },
-                        ),
-                      ],
-                    ],
-                  ),
-                )
-              else
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10, left: 4),
+                  child: Text('执行模式（自动记住）', style: _flex(fontSize: 17, wght: 660, rond: 90)),
+                ),
                 for (final m in modes)
-                  ListTile(
-                    title: Text(m.name),
-                    subtitle: Text(m.description, style: const TextStyle(fontSize: 12)),
-                    trailing: m.id == _meta?.currentMode
-                        ? Icon(Icons.check_circle, color: Theme.of(ctx).colorScheme.primary)
-                        : null,
-                    onTap: () => Navigator.pop(ctx, m.id),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: _M3EMorphSurface(
+                      color: m.id == _meta?.currentMode
+                          ? cs.secondaryContainer.withOpacity(0.85)
+                          : Colors.transparent,
+                      restRadius: m.id == _meta?.currentMode ? 18 : 22,
+                      pressedRadius: 12,
+                      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                      onTap: () => Navigator.pop(ctx, m.id),
+                      builder: (_, pressT) => Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  m.name,
+                                  style: _flex(
+                                    fontSize: 14,
+                                    wght: m.id == _meta?.currentMode ? 660 : (480 + 140 * pressT),
+                                    rond: m.id == _meta?.currentMode ? 90 : (45 + 45 * pressT),
+                                  ),
+                                ),
+                                if (m.description.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    m.description,
+                                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                          if (m.id == _meta?.currentMode)
+                            Icon(Icons.check_circle_rounded, color: cs.primary, size: 20),
+                        ],
+                      ),
+                    ),
                   ),
-            ],
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
     if (picked != null && picked != _meta?.currentMode) {
       try {
@@ -1868,13 +1961,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ? Row(
               children: [
                 SizedBox(
-                  width: 256,
+                  width: 260,
                   child: Material(
-                    color: _isMiuix ? MiuixTheme.of(context).colors.background : cs.surfaceContainerLowest,
+                    color: cs.surfaceContainerLowest,
                     child: _buildSidebarContent(inDrawer: false),
                   ),
                 ),
-                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
+                VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.32)),
                 Expanded(
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 240),
@@ -1888,7 +1981,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   ),
                 ),
                 AnimatedContainer(
-                  duration: const Duration(milliseconds: 260),
+                  duration: const Duration(milliseconds: 280),
                   curve: Curves.easeOutCubic,
                   width: (canShowRight && _showRightPane) ? 297 : 0,
                   clipBehavior: Clip.hardEdge,
@@ -1899,11 +1992,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     maxWidth: 297,
                     child: Row(
                       children: [
-                        VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.35)),
+                        VerticalDivider(width: 1, color: cs.outlineVariant.withOpacity(0.32)),
                         SizedBox(
                           width: 296,
                           child: Material(
-                            color: _isMiuix ? MiuixTheme.of(context).colors.background : cs.surfaceContainerLowest,
+                            color: cs.surfaceContainerLowest,
                             child: _buildRightAuxPane(),
                           ),
                         ),
@@ -1922,102 +2015,15 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               ),
             );
 
-    if (_isMiuix) {
-      final mc = MiuixTheme.of(context).colors;
-      return Scaffold(
-        backgroundColor: mc.background,
-        drawer: isWide ? null : Drawer(backgroundColor: mc.background, child: _buildSidebarContent(inDrawer: true)),
-        body: Column(
-          children: [
-            Builder(
-              builder: (barCtx) => MiuixSmallTopAppBar(
-                title: _tab == 0 ? _currentSessionTitle() : '环境与设置',
-                subtitle: _meta?.tierName ?? '',
-                navigationIcon: isWide
-                    ? Padding(
-                        padding: const EdgeInsets.only(left: 12, right: 6),
-                        child: _PulseDot(
-                          color: _status.sessionActive
-                              ? Colors.green
-                              : (_autoConnecting ? Colors.amber : Colors.orange),
-                          pulse: _busy || _autoConnecting,
-                        ),
-                      )
-                    : MiuixIconButton(
-                        onPressed: () => Scaffold.of(barCtx).openDrawer(),
-                        child: const Icon(Icons.menu_rounded, size: 20),
-                      ),
-                actions: [
-                  if (!canShowRight)
-                    MiuixIconButton(
-                      onPressed: () {
-                        _refreshQuota();
-                        _showQuotaSheet();
-                      },
-                      child: const Icon(Icons.pie_chart_outline, size: 19),
-                    ),
-                  if (canShowRight)
-                    MiuixIconButton(
-                      onPressed: () => setState(() => _showRightPane = !_showRightPane),
-                      child: Icon(
-                        _showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined,
-                        size: 19,
-                      ),
-                    ),
-                  MiuixIconButton(
-                    onPressed: () {
-                      if (_status.sessionActive && !_busy) {
-                        _inputCtrl.text = '/compact';
-                        _send();
-                      }
-                    },
-                    child: const Icon(Icons.compress, size: 19),
-                  ),
-                  MiuixIconButton(
-                    onPressed: () {
-                      _refreshStatus();
-                      _refreshSessions();
-                      _refreshQuota();
-                    },
-                    child: const Icon(Icons.refresh, size: 19),
-                  ),
-                ],
-              ),
-            ),
-            const MiuixHorizontalDivider(),
-            Expanded(child: bodyContent),
-          ],
-        ),
-        bottomNavigationBar: isWide
-            ? null
-            : MiuixNavigationBar(
-                children: [
-                  MiuixNavigationBarItem(
-                    selected: _tab == 0,
-                    onPressed: () => setState(() => _tab = 0),
-                    icon: const Icon(Icons.chat_bubble_outline, size: 22),
-                    label: '对话',
-                  ),
-                  MiuixNavigationBarItem(
-                    selected: _tab == 1,
-                    onPressed: () => setState(() => _tab = 1),
-                    icon: const Icon(Icons.tune, size: 22),
-                    label: '环境与设置',
-                  ),
-                ],
-              ),
-      );
-    }
-
     return Scaffold(
       drawer: isWide ? null : Drawer(child: _buildSidebarContent(inDrawer: true)),
       appBar: AppBar(
-        toolbarHeight: 46,
+        toolbarHeight: 48,
         titleSpacing: isWide ? 16 : 6,
         scrolledUnderElevation: 0,
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(1),
-          child: Divider(height: 1, thickness: 0.6, color: cs.outlineVariant.withOpacity(0.35)),
+          child: Divider(height: 1, thickness: 0.6, color: cs.outlineVariant.withOpacity(0.32)),
         ),
         title: Row(
           children: [
@@ -2030,7 +2036,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             const SizedBox(width: 8),
             Expanded(
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 160),
+                duration: const Duration(milliseconds: 180),
                 layoutBuilder: (currentChild, _) => currentChild ?? const SizedBox.shrink(),
                 child: Align(
                   key: ValueKey('${_tab}_${_currentSessionTitle()}'),
@@ -2039,7 +2045,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     _tab == 0 ? _currentSessionTitle() : '环境与设置',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 14.5, fontWeight: FontWeight.w600),
+                    style: _flex(fontSize: 15, wght: 640, rond: 85),
                   ),
                 ),
               ),
@@ -2050,17 +2056,18 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           if (_meta?.tierName.isNotEmpty == true)
             Container(
               margin: const EdgeInsets.only(right: 4),
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
               decoration: BoxDecoration(
-                color: cs.primaryContainer.withOpacity(0.65),
-                borderRadius: BorderRadius.circular(12),
+                color: cs.primaryContainer.withOpacity(0.75),
+                borderRadius: BorderRadius.circular(14),
               ),
               child: Text(
                 _meta!.tierName,
-                style: TextStyle(
+                style: _flex(
                   fontSize: 10.5,
+                  wght: 640,
+                  rond: 95,
                   color: cs.onPrimaryContainer,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
@@ -2070,6 +2077,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               icon: const Icon(Icons.pie_chart_outline, size: 19),
               tooltip: '配额与上下文',
               onPressed: () {
+                HapticFeedback.selectionClick();
                 _refreshQuota();
                 _showQuotaSheet();
               },
@@ -2079,7 +2087,10 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               visualDensity: VisualDensity.compact,
               icon: Icon(_showRightPane ? Icons.view_sidebar : Icons.view_sidebar_outlined, size: 19),
               tooltip: _showRightPane ? '收起右侧信息栏' : '展开右侧信息栏',
-              onPressed: () => setState(() => _showRightPane = !_showRightPane),
+              onPressed: () {
+                HapticFeedback.selectionClick();
+                setState(() => _showRightPane = !_showRightPane);
+              },
             ),
           IconButton(
             visualDensity: VisualDensity.compact,
@@ -2087,6 +2098,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             tooltip: '压缩上下文 (/compact)',
             onPressed: () {
               if (_status.sessionActive && !_busy) {
+                HapticFeedback.selectionClick();
                 _inputCtrl.text = '/compact';
                 _send();
               }
@@ -2097,6 +2109,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             icon: const Icon(Icons.refresh, size: 19),
             tooltip: '刷新状态与配额',
             onPressed: () {
+              HapticFeedback.selectionClick();
               _refreshStatus();
               _refreshSessions();
               _refreshQuota();
@@ -2109,12 +2122,23 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       bottomNavigationBar: isWide
           ? null
           : NavigationBar(
-              height: 62,
+              height: 64,
               selectedIndex: _tab,
-              onDestinationSelected: (i) => setState(() => _tab = i),
+              onDestinationSelected: (i) {
+                HapticFeedback.selectionClick();
+                setState(() => _tab = i);
+              },
               destinations: const [
-                NavigationDestination(icon: Icon(Icons.chat_bubble_outline), label: '对话'),
-                NavigationDestination(icon: Icon(Icons.tune), label: '环境与设置'),
+                NavigationDestination(
+                  icon: Icon(Icons.chat_bubble_outline),
+                  selectedIcon: Icon(Icons.chat_bubble),
+                  label: '对话',
+                ),
+                NavigationDestination(
+                  icon: Icon(Icons.tune_outlined),
+                  selectedIcon: Icon(Icons.tune),
+                  label: '环境与设置',
+                ),
               ],
             ),
     );
@@ -2129,17 +2153,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             padding: const EdgeInsets.fromLTRB(16, 10, 8, 6),
             child: Row(
               children: [
-                if (_isMiuix)
-                  const Expanded(
-                    child: MiuixSmallTitle(
-                      '对话列表',
-                      insideMargin: EdgeInsets.zero,
-                    ),
-                  )
-                else
-                  const Expanded(
-                    child: Text('对话列表', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                  ),
+                Expanded(
+                  child: Text('对话列表', style: _flex(fontSize: 15, wght: 660, rond: 85)),
+                ),
                 _uiIconButton(
                   icon: Icons.refresh,
                   size: 18,
@@ -2151,26 +2167,35 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: SizedBox(
-              width: double.infinity,
-              child: _uiPrimaryButton(
-                onPressed: () {
-                  if (inDrawer) Navigator.pop(context);
-                  setState(() => _tab = 0);
-                  _createNewConversation();
-                },
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.add, size: 18),
-                    SizedBox(width: 6),
-                    Text('新建对话', style: TextStyle(fontWeight: FontWeight.w600)),
-                  ],
-                ),
+            child: _M3EMorphSurface(
+              color: cs.primary,
+              restRadius: 24,
+              pressedRadius: 14,
+              padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 16),
+              onTap: () {
+                if (inDrawer) Navigator.pop(context);
+                setState(() => _tab = 0);
+                _createNewConversation();
+              },
+              builder: (_, pressT) => Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.add_rounded, size: 19, color: cs.onPrimary),
+                  const SizedBox(width: 6),
+                  Text(
+                    '新建对话',
+                    style: _flex(
+                      fontSize: 14,
+                      wght: 600 + 100 * pressT,
+                      rond: 85 + 15 * pressT,
+                      color: cs.onPrimary,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-          const SizedBox(height: 6),
+          const SizedBox(height: 8),
           Expanded(
             child: _sessions.isEmpty
                 ? Center(
@@ -2179,212 +2204,142 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                     ),
                   )
-                : _isMiuix
-                    ? SingleChildScrollView(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                        child: MiuixCard(
-                          cornerRadius: 16,
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
+                : ListView.builder(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    itemCount: _sessions.length,
+                    itemBuilder: (ctx, i) {
+                      final s = _sessions[i];
+                      final active = s.sessionId == _meta?.sessionId;
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2.5),
+                        child: _M3EMorphSurface(
+                          color: active ? cs.secondaryContainer : Colors.transparent,
+                          restRadius: active ? 18 : 22,
+                          pressedRadius: 12,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                          onTap: () {
+                            if (inDrawer) Navigator.pop(context);
+                            setState(() => _tab = 0);
+                            _switchToSession(s);
+                          },
+                          builder: (_, pressT) => Row(
                             children: [
-                              for (var i = 0; i < _sessions.length; i++) ...[
-                                if (i > 0)
-                                  const Padding(
-                                    padding: EdgeInsets.symmetric(horizontal: 14),
-                                    child: MiuixHorizontalDivider(),
-                                  ),
-                                Builder(
-                                  builder: (ctx) {
-                                    final s = _sessions[i];
-                                    final active = s.sessionId == _meta?.sessionId;
-                                    final mc = MiuixTheme.of(ctx).colors;
-                                    return MiuixBasicComponent(
-                                      insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                                      title: s.title,
-                                      titleColor: _miuixTitleColor(ctx, active),
-                                      summary: '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
-                                      holdDownState: active,
-                                      startAction: Icon(
-                                        active ? Icons.chat_bubble : Icons.chat_bubble_outline,
-                                        size: 15,
-                                        color: active ? mc.primary : mc.onSurfaceVariantSummary,
+                              Icon(
+                                active ? Icons.chat_bubble_rounded : Icons.chat_bubble_outline_rounded,
+                                size: 15,
+                                color: active ? cs.onSecondaryContainer : cs.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      s.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: _flex(
+                                        fontSize: 13,
+                                        wght: active ? 640 : (450 + 150 * pressT),
+                                        rond: active ? 85 : (40 + 45 * pressT),
+                                        color: active ? cs.onSecondaryContainer : cs.onSurface,
                                       ),
-                                      endActions: active && (_busy || _activeTimers.isNotEmpty)
-                                          ? [
-                                              Container(
-                                                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                                decoration: ShapeDecoration(
-                                                  color: mc.primary.withOpacity(0.14),
-                                                  shape: const MiuixSquircleBorder(cornerRadius: 8),
-                                                ),
-                                                child: Text(
-                                                  _busy ? '运行中' : '定时中',
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    fontWeight: FontWeight.w600,
-                                                    color: mc.primary,
-                                                  ),
-                                                ),
-                                              ),
-                                            ]
-                                          : null,
-                                      onClick: () {
-                                        if (inDrawer) Navigator.pop(context);
-                                        setState(() => _tab = 0);
-                                        _switchToSession(s);
-                                      },
-                                    );
-                                  },
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(fontSize: 11, color: cs.onSurfaceVariant),
+                                    ),
+                                  ],
                                 ),
-                              ],
+                              ),
+                              if (active && (_busy || _activeTimers.isNotEmpty))
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                  decoration: BoxDecoration(
+                                    color: cs.primaryContainer,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: Text(
+                                    _busy ? '运行中' : '定时中',
+                                    style: _flex(
+                                      fontSize: 10,
+                                      wght: 640,
+                                      rond: 90,
+                                      color: cs.onPrimaryContainer,
+                                    ),
+                                  ),
+                                ),
                             ],
                           ),
                         ),
-                      )
-                    : ListView.builder(
-                        padding: const EdgeInsets.symmetric(horizontal: 8),
-                        itemCount: _sessions.length,
-                        itemBuilder: (ctx, i) {
-                          final s = _sessions[i];
-                          final active = s.sessionId == _meta?.sessionId;
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 2),
-                            child: _SpringTap(
-                              onTap: () {
-                                if (inDrawer) Navigator.pop(context);
-                                setState(() => _tab = 0);
-                                _switchToSession(s);
-                              },
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 220),
-                                curve: Curves.easeOutCubic,
-                                decoration: ShapeDecoration(
-                                  color: active ? cs.secondaryContainer : Colors.transparent,
-                                  shape: _panelShape(16),
-                                ),
-                                child: ListTile(
-                                  dense: true,
-                                  leading: Icon(
-                                    active ? Icons.chat_bubble : Icons.chat_bubble_outline,
-                                    size: 15,
-                                  ),
-                                  title: Text(
-                                    s.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 13,
-                                      fontWeight: active ? FontWeight.w600 : FontWeight.normal,
-                                    ),
-                                  ),
-                                  subtitle: Text(
-                                    '${s.cwd} · ${_formatLocalTime(s.updatedAt)}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(fontSize: 11),
-                                  ),
-                                  trailing: active && (_busy || _activeTimers.isNotEmpty)
-                                      ? Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                          decoration: BoxDecoration(
-                                            color: cs.primaryContainer,
-                                            borderRadius: BorderRadius.circular(10),
-                                          ),
-                                          child: Text(
-                                            _busy ? '运行中' : '定时中',
-                                            style: TextStyle(
-                                              fontSize: 10,
-                                              fontWeight: FontWeight.w600,
-                                              color: cs.onPrimaryContainer,
-                                            ),
-                                          ),
-                                        )
-                                      : null,
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
+                      );
+                    },
+                  ),
           ),
           if (!inDrawer) ...[
-            if (_isMiuix) const MiuixHorizontalDivider() else const Divider(height: 1),
+            const Divider(height: 1),
             Padding(
               padding: const EdgeInsets.all(10),
-              child: _isMiuix
-                  ? MiuixCard(
-                      cornerRadius: 16,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          MiuixBasicComponent(
-                            insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            title: '对话界面',
-                            titleColor: _miuixTitleColor(context, _tab == 0),
-                            holdDownState: _tab == 0,
-                            startAction: Icon(
-                              Icons.chat_bubble_outline,
-                              size: 18,
-                              color: _tab == 0 ? MiuixTheme.of(context).colors.primary : null,
-                            ),
-                            onClick: () => setState(() => _tab = 0),
-                          ),
-                          const Padding(
-                            padding: EdgeInsets.symmetric(horizontal: 14),
-                            child: MiuixHorizontalDivider(),
-                          ),
-                          MiuixBasicComponent(
-                            insideMargin: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                            title: '环境与设置',
-                            titleColor: _miuixTitleColor(context, _tab == 1),
-                            holdDownState: _tab == 1,
-                            startAction: Icon(
-                              Icons.tune,
-                              size: 18,
-                              color: _tab == 1 ? MiuixTheme.of(context).colors.primary : null,
-                            ),
-                            onClick: () => setState(() => _tab = 1),
-                          ),
-                        ],
-                      ),
-                    )
-                  : Column(
+              child: Column(
+                children: [
+                  _M3EMorphSurface(
+                    color: _tab == 0 ? cs.primaryContainer.withOpacity(0.75) : Colors.transparent,
+                    restRadius: _tab == 0 ? 18 : 22,
+                    pressedRadius: 12,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    onTap: () => setState(() => _tab = 0),
+                    builder: (_, pressT) => Row(
                       children: [
-                        _SpringTap(
-                          onTap: () => setState(() => _tab = 0),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            decoration: ShapeDecoration(
-                              color: _tab == 0 ? cs.primaryContainer.withOpacity(0.65) : Colors.transparent,
-                              shape: _panelShape(16),
-                            ),
-                            child: const ListTile(
-                              dense: true,
-                              leading: Icon(Icons.chat_bubble_outline, size: 18),
-                              title: Text('对话界面'),
-                            ),
-                          ),
+                        Icon(
+                          _tab == 0 ? Icons.chat_bubble_rounded : Icons.chat_bubble_outline_rounded,
+                          size: 18,
+                          color: _tab == 0 ? cs.onPrimaryContainer : cs.onSurfaceVariant,
                         ),
-                        const SizedBox(height: 2),
-                        _SpringTap(
-                          onTap: () => setState(() => _tab = 1),
-                          child: AnimatedContainer(
-                            duration: const Duration(milliseconds: 220),
-                            curve: Curves.easeOutCubic,
-                            decoration: ShapeDecoration(
-                              color: _tab == 1 ? cs.primaryContainer.withOpacity(0.65) : Colors.transparent,
-                              shape: _panelShape(16),
-                            ),
-                            child: const ListTile(
-                              dense: true,
-                              leading: Icon(Icons.tune, size: 18),
-                              title: Text('环境与设置'),
-                            ),
+                        const SizedBox(width: 12),
+                        Text(
+                          '对话界面',
+                          style: _flex(
+                            fontSize: 13.5,
+                            wght: _tab == 0 ? 640 : (460 + 140 * pressT),
+                            rond: _tab == 0 ? 90 : (45 + 45 * pressT),
+                            color: _tab == 0 ? cs.onPrimaryContainer : cs.onSurface,
                           ),
                         ),
                       ],
                     ),
+                  ),
+                  const SizedBox(height: 4),
+                  _M3EMorphSurface(
+                    color: _tab == 1 ? cs.primaryContainer.withOpacity(0.75) : Colors.transparent,
+                    restRadius: _tab == 1 ? 18 : 22,
+                    pressedRadius: 12,
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    onTap: () => setState(() => _tab = 1),
+                    builder: (_, pressT) => Row(
+                      children: [
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: _tab == 1 ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 12),
+                        Text(
+                          '环境与设置',
+                          style: _flex(
+                            fontSize: 13.5,
+                            wght: _tab == 1 ? 640 : (460 + 140 * pressT),
+                            rond: _tab == 1 ? 90 : (45 + 45 * pressT),
+                            color: _tab == 1 ? cs.onPrimaryContainer : cs.onSurface,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
         ],
@@ -2535,9 +2490,9 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
       width: double.infinity,
       margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: ShapeDecoration(
+      decoration: BoxDecoration(
         color: cs.secondaryContainer.withOpacity(0.55),
-        shape: _panelShape(18),
+        borderRadius: BorderRadius.circular(20),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxHeight: 112),
@@ -2742,77 +2697,172 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return Column(
       children: [
         if (_planSteps.isNotEmpty && !hideInlinePlan)
-          Card(
-            margin: const EdgeInsets.fromLTRB(12, 6, 12, 0),
-            child: ExpansionTile(
-              initiallyExpanded: true,
-              dense: true,
-              shape: const Border(),
-              leading: const Icon(Icons.checklist, size: 18),
-              title: Text(
-                '执行步骤 (${_planSteps.where((s) => s.status == 'completed').length}/${_planSteps.length})',
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-              ),
-              children: [
-                for (final step in _planSteps)
-                  ListTile(
-                    dense: true,
-                    visualDensity: VisualDensity.compact,
-                    leading: _stepIcon(step.status),
-                    title: step.status == 'in_progress'
-                        ? ShimmerText(
-                            text: step.content,
-                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                            baseColor: cs.primary,
-                            highlightColor: cs.onPrimaryContainer,
-                          )
-                        : Text(
-                            step.content,
-                            style: TextStyle(
-                              fontSize: 13,
-                              decoration:
-                                  step.status == 'completed' ? TextDecoration.lineThrough : null,
-                            ),
-                          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 840),
+                child: _M3EExpandable(
+                  initiallyExpanded: true,
+                  leading: Icon(Icons.checklist_rounded, size: 18, color: cs.primary),
+                  title: Text(
+                    '执行步骤 (${_planSteps.where((s) => s.status == 'completed').length}/${_planSteps.length})',
+                    style: _flex(fontSize: 13.5, wght: 640, rond: 85),
                   ),
-              ],
+                  body: Column(
+                    children: [
+                      for (final step in _planSteps)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _stepIcon(step.status),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: step.status == 'in_progress'
+                                    ? ShimmerText(
+                                        text: step.content,
+                                        style: _flex(fontSize: 13, wght: 620, rond: 80),
+                                        baseColor: cs.primary,
+                                        highlightColor: cs.onPrimaryContainer,
+                                      )
+                                    : Text(
+                                        step.content,
+                                        style: _flex(
+                                          fontSize: 13,
+                                          wght: 430,
+                                          rond: 30,
+                                          decoration: step.status == 'completed'
+                                              ? TextDecoration.lineThrough
+                                              : null,
+                                        ),
+                                      ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
-        // Clean full-bleed chat canvas + floating scroll-to-bottom pill
+        // Clean Gemini-style centered chat canvas + floating scroll-to-bottom pill
         Expanded(
           child: Stack(
             children: [
               _messages.isEmpty
                   ? Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.auto_awesome, size: 36, color: cs.primary.withOpacity(0.7)),
-                          const SizedBox(height: 10),
-                          if (_autoConnecting)
-                            ShimmerText(
-                              text: '正在自动接回最近的会话…',
-                              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-                              baseColor: cs.primary,
-                              highlightColor: cs.onSurface,
-                            )
-                          else
-                            Text(
-                              '原生中文输入 · Root chroot + agy acp\n直接输入消息或添加图片/附件开始对话',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(color: cs.onSurfaceVariant),
-                            ),
-                        ],
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 640),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 24),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 54,
+                                height: 54,
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [cs.primary, cs.tertiary],
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                  ),
+                                  borderRadius: BorderRadius.circular(20),
+                                ),
+                                child: Icon(Icons.auto_awesome_rounded, size: 28, color: cs.onPrimary),
+                              ),
+                              const SizedBox(height: 16),
+                              if (_autoConnecting)
+                                ShimmerText(
+                                  text: '正在自动接回最近的会话…',
+                                  style: _flex(fontSize: 16, wght: 620, rond: 95),
+                                  baseColor: cs.primary,
+                                  highlightColor: cs.onSurface,
+                                )
+                              else ...[
+                                Text(
+                                  '你好，今天想做点什么？',
+                                  textAlign: TextAlign.center,
+                                  style: _flex(
+                                    fontSize: 26,
+                                    wght: 620,
+                                    rond: 100,
+                                    wdth: 104,
+                                    color: cs.onSurface,
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Text(
+                                  'Material 3 Expressive · Root chroot + agy acp',
+                                  textAlign: TextAlign.center,
+                                  style: _flex(
+                                    fontSize: 12.5,
+                                    wght: 460,
+                                    rond: 60,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 22),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 8,
+                                  alignment: WrapAlignment.center,
+                                  children: [
+                                    for (final s in const [
+                                      ('查看工作区与 Git 状态', Icons.folder_open_rounded),
+                                      ('检查当前设备连接与环境', Icons.devices_rounded),
+                                      ('帮我分析一段代码或日志', Icons.code_rounded),
+                                    ])
+                                      _M3EMorphSurface(
+                                        color: cs.surfaceContainerLow,
+                                        restRadius: 22,
+                                        pressedRadius: 12,
+                                        side: BorderSide(color: cs.outlineVariant.withOpacity(0.4)),
+                                        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+                                        onTap: () {
+                                          _inputCtrl.text = s.$1;
+                                          _send();
+                                        },
+                                        builder: (_, pressT) => Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(s.$2, size: 16, color: cs.primary),
+                                            const SizedBox(width: 6),
+                                            Text(
+                                              s.$1,
+                                              style: _flex(
+                                                fontSize: 12.5,
+                                                wght: 500 + 140 * pressT,
+                                                rond: 60 + 40 * pressT,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     )
                   : ListView.builder(
                       controller: _scrollCtrl,
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
                       itemCount: _messages.length,
-                      itemBuilder: (_, i) => RepaintBoundary(
-                        child: _AnimatedMessageEntry(
-                          key: ValueKey('msg_${i}_${_messages[i].isUser}'),
-                          child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+                      itemBuilder: (_, i) => Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 840),
+                          child: RepaintBoundary(
+                            child: _AnimatedMessageEntry(
+                              key: ValueKey('msg_${i}_${_messages[i].isUser}'),
+                              child: _buildMessageItem(_messages[i], i == _messages.length - 1),
+                            ),
+                          ),
                         ),
                       ),
                     ),
@@ -2927,33 +2977,34 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 )
               : const SizedBox.shrink(),
         ),
-        // Expressive floating bottom composer with Attachment previews + Model/Mode pills
+        // Expressive Gemini-style floating bottom composer (centered maxWidth 840)
         SafeArea(
           top: false,
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
-            margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
-            decoration: ShapeDecoration(
-              color: cs.surfaceContainerHigh,
-              shape: _panelShape(
-                28,
-                side: BorderSide(
-                  color: _busy ? cs.primary.withOpacity(0.55) : Colors.transparent,
-                  width: 1.4,
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 840),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
+                margin: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(30),
+                  border: Border.all(
+                    color: _busy ? cs.primary.withOpacity(0.55) : cs.outlineVariant.withOpacity(0.28),
+                    width: _busy ? 1.5 : 0.8,
+                  ),
+                  boxShadow: _busy
+                      ? [
+                          BoxShadow(
+                            color: cs.primary.withOpacity(0.14),
+                            blurRadius: 16,
+                            spreadRadius: 1,
+                          ),
+                        ]
+                      : null,
                 ),
-              ),
-              shadows: _busy
-                  ? [
-                      BoxShadow(
-                        color: cs.primary.withOpacity(0.14),
-                        blurRadius: 14,
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : null,
-            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -3027,31 +3078,38 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       ),
                     ),
                     const SizedBox(width: 6),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      switchInCurve: Curves.easeOutBack,
-                      switchOutCurve: Curves.easeIn,
-                      transitionBuilder: (child, anim) => ScaleTransition(
-                        scale: anim,
-                        child: FadeTransition(opacity: anim, child: child),
+                    // Expressive M3E morphing Send (Circle) <-> Stop (Rounded Square)
+                    _M3EMorphSurface(
+                      color: _busy ? cs.tertiaryContainer : cs.primary,
+                      restRadius: _busy ? 13 : 22,
+                      pressedRadius: 10,
+                      padding: const EdgeInsets.all(10),
+                      onTap: _busy ? () => _core.cancelTurn() : _send,
+                      builder: (_, __) => AnimatedSwitcher(
+                        duration: const Duration(milliseconds: 200),
+                        switchInCurve: Curves.easeOutBack,
+                        transitionBuilder: (child, anim) => ScaleTransition(
+                          scale: anim,
+                          child: FadeTransition(opacity: anim, child: child),
+                        ),
+                        child: _busy
+                            ? Icon(
+                                Icons.stop_rounded,
+                                key: const ValueKey('stop_icon'),
+                                size: 20,
+                                color: cs.onTertiaryContainer,
+                              )
+                            : Icon(
+                                Icons.arrow_upward_rounded,
+                                key: const ValueKey('send_icon'),
+                                size: 20,
+                                color: cs.onPrimary,
+                              ),
                       ),
-                      child: _busy
-                          ? IconButton.filledTonal(
-                              key: const ValueKey('stop_btn'),
-                              onPressed: () => _core.cancelTurn(),
-                              icon: const Icon(Icons.stop_rounded),
-                              tooltip: '停止',
-                            )
-                          : IconButton.filled(
-                              key: const ValueKey('send_btn'),
-                              onPressed: _send,
-                              icon: const Icon(Icons.arrow_upward_rounded),
-                              tooltip: '发送',
-                            ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 4),
+                const SizedBox(height: 6),
                 Row(
                   children: [
                     Expanded(
@@ -3059,54 +3117,54 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            _SpringTap(
+                            _M3EMorphSurface(
+                              color: cs.secondaryContainer.withOpacity(0.8),
+                              restRadius: 18,
+                              pressedRadius: 10,
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                               onTap: _showModelPicker,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color: cs.secondaryContainer.withOpacity(0.75),
-                                  borderRadius: BorderRadius.circular(16),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(Icons.auto_awesome, size: 13, color: cs.onSecondaryContainer),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      _currentModelLabel(),
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w600,
-                                        color: cs.onSecondaryContainer,
-                                      ),
+                              builder: (_, pressT) => Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.auto_awesome_rounded, size: 13.5, color: cs.onSecondaryContainer),
+                                  const SizedBox(width: 5),
+                                  Text(
+                                    _currentModelLabel(),
+                                    style: _flex(
+                                      fontSize: 11.5,
+                                      wght: 580 + 140 * pressT,
+                                      rond: 75 + 25 * pressT,
+                                      color: cs.onSecondaryContainer,
                                     ),
-                                    Icon(Icons.arrow_drop_down, size: 15, color: cs.onSecondaryContainer),
-                                  ],
-                                ),
+                                  ),
+                                  Icon(Icons.arrow_drop_down_rounded, size: 16, color: cs.onSecondaryContainer),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 6),
                             if (_meta != null)
-                              _SpringTap(
+                              _M3EMorphSurface(
+                                color: cs.surfaceContainerHighest,
+                                restRadius: 18,
+                                pressedRadius: 10,
+                                padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
                                 onTap: _showModePicker,
-                                child: Container(
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                                  decoration: BoxDecoration(
-                                    color: cs.surfaceContainerHighest,
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Icon(Icons.shield_outlined, size: 13, color: cs.onSurfaceVariant),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        _meta!.currentMode,
-                                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                                builder: (_, pressT) => Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(Icons.shield_outlined, size: 13.5, color: cs.onSurfaceVariant),
+                                    const SizedBox(width: 5),
+                                    Text(
+                                      _meta!.currentMode,
+                                      style: _flex(
+                                        fontSize: 11.5,
+                                        wght: 520 + 140 * pressT,
+                                        rond: 65 + 35 * pressT,
+                                        color: cs.onSurfaceVariant,
                                       ),
-                                      Icon(Icons.arrow_drop_down, size: 15, color: cs.onSurfaceVariant),
-                                    ],
-                                  ),
+                                    ),
+                                    Icon(Icons.arrow_drop_down_rounded, size: 16, color: cs.onSurfaceVariant),
+                                  ],
                                 ),
                               ),
                           ],
@@ -3125,6 +3183,8 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   ],
                 ),
               ],
+            ),
+          ),
             ),
           ),
         ),
@@ -3308,60 +3368,58 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             ),
           if (doneTools.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: ExpansionTile(
-                tilePadding: const EdgeInsets.symmetric(horizontal: 10),
-                childrenPadding: const EdgeInsets.fromLTRB(8, 0, 8, 6),
-                dense: true,
-                collapsedShape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                collapsedBackgroundColor: cs.surfaceContainerLow,
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _M3EExpandable(
+                borderRadius: 16,
                 backgroundColor: cs.surfaceContainerLow,
-                leading: Icon(Icons.check_circle_outline, size: 15, color: cs.primary),
+                leading: Icon(Icons.check_circle_outline_rounded, size: 15, color: cs.primary),
                 title: Text(
                   _summarizeTools(doneTools),
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant, fontWeight: FontWeight.w500),
+                  style: _flex(fontSize: 12, wght: 520, rond: 70, color: cs.onSurfaceVariant),
                 ),
-                children: [
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final t in doneTools)
-                        ActionChip(
-                          avatar: Icon(
-                            t.status == 'failed' ? Icons.error_outline : Icons.check,
-                            size: 13,
-                            color: t.status == 'failed' ? Colors.red : Colors.green,
-                          ),
-                          label: Text(t.title, style: const TextStyle(fontSize: 11.5)),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _showToolDetailSheet(t),
+                body: Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final t in doneTools)
+                      ActionChip(
+                        avatar: Icon(
+                          t.status == 'failed' ? Icons.error_outline : Icons.check_rounded,
+                          size: 13,
+                          color: t.status == 'failed' ? Colors.red : Colors.green,
                         ),
-                    ],
-                  ),
-                ],
+                        label: Text(t.title, style: const TextStyle(fontSize: 11.5)),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => _showToolDetailSheet(t),
+                      ),
+                  ],
+                ),
               ),
             ),
           if (m.thought.isNotEmpty)
-            ExpansionTile(
-              tilePadding: EdgeInsets.zero,
-              dense: true,
-              shape: const Border(),
-              title: (isLast && _busy && m.text.isEmpty)
-                  ? ShimmerText(
-                      text: '正在思考…',
-                      style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                      baseColor: cs.primary,
-                      highlightColor: cs.onSurface,
-                    )
-                  : Text('思考过程', style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
-              children: [
-                SelectableText(
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: _M3EExpandable(
+                borderRadius: 16,
+                backgroundColor: cs.surfaceContainerLowest,
+                headerPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                leading: Icon(Icons.psychology_alt_outlined, size: 15, color: cs.primary),
+                title: (isLast && _busy && m.text.isEmpty)
+                    ? ShimmerText(
+                        text: '正在思考…',
+                        style: _flex(fontSize: 12, wght: 620, rond: 85),
+                        baseColor: cs.primary,
+                        highlightColor: cs.onSurface,
+                      )
+                    : Text(
+                        '思考过程',
+                        style: _flex(fontSize: 12, wght: 520, rond: 70, color: cs.onSurfaceVariant),
+                      ),
+                body: SelectableText(
                   m.thought,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  style: _flex(fontSize: 12, wght: 400, rond: 20, color: cs.onSurfaceVariant, height: 1.45),
                 ),
-              ],
+              ),
             ),
           if (m.text.isEmpty && isLast && _busy && activeTools.isEmpty && m.thought.isEmpty)
             ShimmerText(
@@ -3386,49 +3444,38 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        if (_isMiuix) const MiuixSmallTitle('外观与设计语言', insideMargin: EdgeInsets.fromLTRB(8, 2, 8, 6)),
         _uiCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text('界面设计语言（双组件库独立切换）', style: TextStyle(fontWeight: FontWeight.w700)),
+              Text('字体与可变排版 (Variable Font)', style: _flex(fontSize: 14.5, wght: 640, rond: 85)),
               const SizedBox(height: 4),
               Text(
-                _isMiuix
-                    ? '当前: 纯 HyperOS Miuix 组件库 (MiuixTopAppBar / MiuixCard / MiuixTabRow / MiuixSwitch / MiuixSlider / MiuixButton)'
-                    : '当前: 纯 Material 3 Expressive 组件库',
+                _useFlex
+                    ? '当前: Google Sans Flex（动态启用 wght 字重与 ROND 圆润度可变轴）'
+                    : '当前: 系统默认字体',
                 style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
               ),
               const SizedBox(height: 10),
-              if (_isMiuix)
-                MiuixTabRow(
-                  tabs: const ['Material 3 Expressive', 'HyperOS Miuix'],
-                  selectedTabIndex: _isMiuix ? 1 : 0,
-                  onTabSelected: (idx) {
-                    HapticFeedback.selectionClick();
-                    widget.onUiStyleChanged(idx == 1 ? UiStyle.miuix : UiStyle.m3e);
-                  },
-                )
-              else
-                SegmentedButton<UiStyle>(
-                  segments: const [
-                    ButtonSegment(
-                      value: UiStyle.m3e,
-                      label: Text('Material 3 Expressive'),
-                      icon: Icon(Icons.auto_awesome, size: 16),
-                    ),
-                    ButtonSegment(
-                      value: UiStyle.miuix,
-                      label: Text('HyperOS Miuix'),
-                      icon: Icon(Icons.phone_android_rounded, size: 16),
-                    ),
-                  ],
-                  selected: {widget.uiStyle},
-                  onSelectionChanged: (s) {
-                    HapticFeedback.selectionClick();
-                    widget.onUiStyleChanged(s.first);
-                  },
-                ),
+              SegmentedButton<AppFont>(
+                segments: const [
+                  ButtonSegment(
+                    value: AppFont.googleSansFlex,
+                    label: Text('Google Sans Flex'),
+                    icon: Icon(Icons.font_download_rounded, size: 16),
+                  ),
+                  ButtonSegment(
+                    value: AppFont.system,
+                    label: Text('系统默认'),
+                    icon: Icon(Icons.text_fields_rounded, size: 16),
+                  ),
+                ],
+                selected: {widget.appFont},
+                onSelectionChanged: (s) {
+                  HapticFeedback.selectionClick();
+                  widget.onAppFontChanged(s.first);
+                },
+              ),
             ],
           ),
         ),
@@ -3437,39 +3484,24 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                _isMiuix ? '显示主题 (HyperOS Miuix)' : '显示主题 (Material 3 Expressive)',
-                style: const TextStyle(fontWeight: FontWeight.w700),
-              ),
+              Text('显示主题 (Material 3 Expressive)', style: _flex(fontSize: 14.5, wght: 640, rond: 85)),
               const SizedBox(height: 10),
-              if (_isMiuix)
-                MiuixTabRow(
-                  tabs: const ['跟随系统', '浅色', '深色'],
-                  selectedTabIndex: switch (widget.themeMode) {
-                    ThemeMode.system => 0,
-                    ThemeMode.light => 1,
-                    ThemeMode.dark => 2,
-                  },
-                  onTabSelected: (idx) {
-                    HapticFeedback.selectionClick();
-                    widget.onThemeChanged([ThemeMode.system, ThemeMode.light, ThemeMode.dark][idx]);
-                  },
-                )
-              else
-                SegmentedButton<ThemeMode>(
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('跟随系统'), icon: Icon(Icons.brightness_auto, size: 16)),
-                    ButtonSegment(value: ThemeMode.light, label: Text('浅色'), icon: Icon(Icons.light_mode, size: 16)),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('深色'), icon: Icon(Icons.dark_mode, size: 16)),
-                  ],
-                  selected: {widget.themeMode},
-                  onSelectionChanged: (s) => widget.onThemeChanged(s.first),
-                ),
+              SegmentedButton<ThemeMode>(
+                segments: const [
+                  ButtonSegment(value: ThemeMode.system, label: Text('跟随系统'), icon: Icon(Icons.brightness_auto, size: 16)),
+                  ButtonSegment(value: ThemeMode.light, label: Text('浅色'), icon: Icon(Icons.light_mode, size: 16)),
+                  ButtonSegment(value: ThemeMode.dark, label: Text('深色'), icon: Icon(Icons.dark_mode, size: 16)),
+                ],
+                selected: {widget.themeMode},
+                onSelectionChanged: (s) {
+                  HapticFeedback.selectionClick();
+                  widget.onThemeChanged(s.first);
+                },
+              ),
             ],
           ),
         ),
         const SizedBox(height: 10),
-        if (_isMiuix) const MiuixSmallTitle('运行环境', insideMargin: EdgeInsets.fromLTRB(8, 2, 8, 6)),
         _uiCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -3609,43 +3641,25 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   ),
                 ],
                 const SizedBox(height: 12),
-                if (_isMiuix)
-                  MiuixTextField(
-                    controller: _wsCtrl,
-                    label: '默认工作目录 (chroot 内路径)',
-                    onChanged: (v) => _savePref('workspace', v.trim()),
-                  )
-                else
-                  TextField(
-                    controller: _wsCtrl,
-                    onChanged: (v) => _savePref('workspace', v.trim()),
-                    decoration: const InputDecoration(
-                      labelText: '默认工作目录 (chroot 内路径)',
-                      isDense: true,
-                    ),
+                TextField(
+                  controller: _wsCtrl,
+                  onChanged: (v) => _savePref('workspace', v.trim()),
+                  decoration: const InputDecoration(
+                    labelText: '默认工作目录 (chroot 内路径)',
+                    isDense: true,
                   ),
+                ),
                 const SizedBox(height: 6),
-                if (_isMiuix)
-                  MiuixSwitchPreference(
-                    insideMargin: const EdgeInsets.symmetric(vertical: 10),
-                    title: '自动批准工具权限',
-                    summary: '--dangerously-skip-permissions',
-                    value: _skipPermissions,
-                    onChanged: (v) {
-                      setState(() => _skipPermissions = v);
-                      _savePref('skip_permissions', v);
-                    },
-                  )
-                else
-                  SwitchListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('自动批准工具权限 (--dangerously-skip-permissions)'),
-                    value: _skipPermissions,
-                    onChanged: (v) {
-                      setState(() => _skipPermissions = v);
-                      _savePref('skip_permissions', v);
-                    },
-                  ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('自动批准工具权限 (--dangerously-skip-permissions)'),
+                  value: _skipPermissions,
+                  onChanged: (v) {
+                    HapticFeedback.selectionClick();
+                    setState(() => _skipPermissions = v);
+                    _savePref('skip_permissions', v);
+                  },
+                ),
               ],
             ),
         ),
@@ -3659,18 +3673,13 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 Row(
                   children: [
                     Expanded(
-                      child: _isMiuix
-                          ? MiuixTextField(
-                              controller: _cmdCtrl,
-                              label: '例如: agy --version 或 adb devices',
-                            )
-                          : TextField(
-                              controller: _cmdCtrl,
-                              decoration: const InputDecoration(
-                                hintText: '例如: agy --version 或 adb devices',
-                                isDense: true,
-                              ),
-                            ),
+                      child: TextField(
+                        controller: _cmdCtrl,
+                        decoration: const InputDecoration(
+                          hintText: '例如: agy --version 或 adb devices',
+                          isDense: true,
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 8),
                     _uiPrimaryButton(
