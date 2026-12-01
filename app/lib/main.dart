@@ -506,14 +506,15 @@ class _M3EMorphSurfaceState extends State<_M3EMorphSurface> with SingleTickerPro
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       onTapDown: widget.onTap == null ? null : (_) => _springTo(1.0),
-      onTapUp: widget.onTap == null
+      onTapUp: widget.onTap == null ? null : (_) => _springTo(0.0),
+      onTapCancel: widget.onTap == null ? null : () => _springTo(0.0),
+      onTap: widget.onTap == null
           ? null
-          : (_) {
+          : () {
               _springTo(0.0);
               HapticFeedback.selectionClick();
               widget.onTap?.call();
             },
-      onTapCancel: widget.onTap == null ? null : () => _springTo(0.0),
       child: Transform.scale(
         scale: scale,
         child: AnimatedContainer(
@@ -640,13 +641,15 @@ class PendingAttachment {
   final String name;
   final String mimeType;
   final bool isImage;
+  final bool isBinary;
   final Uint8List? previewBytes;
-  final String dataPayload; // base64 for images, utf8 text (or base64 note) for files
+  final String dataPayload; // base64 for images/binary, utf8 text for text/code files
 
   const PendingAttachment({
     required this.name,
     required this.mimeType,
     required this.isImage,
+    this.isBinary = false,
     required this.previewBytes,
     required this.dataPayload,
   });
@@ -1615,16 +1618,27 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         if (bytes == null) continue;
         final ext = (f.extension ?? '').toLowerCase();
         final isImg = const {'png', 'jpg', 'jpeg', 'webp', 'gif'}.contains(ext);
+        const textExts = {
+          'txt', 'md', 'json', 'yaml', 'yml', 'toml', 'xml', 'html', 'css', 'js', 'ts',
+          'dart', 'rs', 'py', 'sh', 'bash', 'zsh', 'c', 'cpp', 'h', 'hpp', 'kt', 'java',
+          'go', 'sql', 'csv', 'log', 'conf', 'ini', 'env', 'gradle', 'kts', 'properties',
+        };
+        final isBinary = !isImg && !textExts.contains(ext);
         final mime = switch (ext) {
           'png' => 'image/png',
           'jpg' || 'jpeg' => 'image/jpeg',
           'webp' => 'image/webp',
           'gif' => 'image/gif',
+          'mp4' => 'video/mp4',
+          'mov' => 'video/quicktime',
+          'mkv' => 'video/x-matroska',
+          'pdf' => 'application/pdf',
+          'zip' => 'application/zip',
           'json' => 'application/json',
           'md' => 'text/markdown',
-          _ => isImg ? 'image/png' : 'text/plain',
+          _ => isImg ? 'image/png' : (isBinary ? 'application/octet-stream' : 'text/plain'),
         };
-        final payload = isImg
+        final payload = (isImg || isBinary)
             ? base64Encode(bytes)
             : utf8.decode(bytes, allowMalformed: true);
         setState(() {
@@ -1632,6 +1646,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             name: f.name,
             mimeType: mime,
             isImage: isImg,
+            isBinary: isBinary,
             previewBytes: isImg ? bytes : null,
             dataPayload: payload,
           ));
@@ -1677,6 +1692,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                   mimeType: a.mimeType,
                   base64Data: a.dataPayload,
                   isImage: a.isImage,
+                  isBinary: a.isBinary,
                 ))
             .toList(),
       );
@@ -2035,7 +2051,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     child: SingleChildScrollView(
                       controller: controller,
                       child: SelectableText(
-                        t.detail ?? '(无输入/输出详情)',
+                        t.detail ?? '(历史会话回放未包含此次调用的输入/输出原文)',
                         style: const TextStyle(fontFamily: 'JetBrainsMono', fontSize: 11.5, height: 1.45),
                       ),
                     ),

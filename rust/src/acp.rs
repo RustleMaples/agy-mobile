@@ -356,8 +356,31 @@ impl AcpSession {
                     "data": att.base64_data,
                     "mimeType": att.mime_type
                 }));
+            } else if att.is_binary {
+                let safe_name: String = att
+                    .name
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+                    .collect();
+                let dir_host = "/data/local/agy-rootfs/tmp/agy-attachments";
+                let chroot_path = format!("/tmp/agy-attachments/{safe_name}");
+                let host_path = format!("{dir_host}/{safe_name}");
+                let saved = decode_base64_simple(&att.base64_data).and_then(|bytes| {
+                    std::fs::create_dir_all(dir_host).ok()?;
+                    std::fs::write(&host_path, bytes).ok()
+                });
+                if saved.is_some() {
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": format!("[Attached binary file ({}) saved at: {} — use read_file to inspect it]", att.mime_type, chroot_path)
+                    }));
+                } else {
+                    blocks.push(json!({
+                        "type": "text",
+                        "text": format!("[Attached binary file: {} ({}), failed to save to disk]", att.name, att.mime_type)
+                    }));
+                }
             } else {
-                // Save non-image attachment into /tmp inside chroot or embed as text context
                 blocks.push(json!({
                     "type": "text",
                     "text": format!("[Attached file: {} ({})]\n{}", att.name, att.mime_type, att.base64_data)
@@ -416,6 +439,38 @@ impl AcpSession {
         stdin.flush().await?;
         Ok(())
     }
+}
+
+fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
+    fn val(b: u8) -> Option<u8> {
+        match b {
+            b'A'..=b'Z' => Some(b - b'A'),
+            b'a'..=b'z' => Some(b - b'a' + 26),
+            b'0'..=b'9' => Some(b - b'0' + 52),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let clean: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if clean.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(clean.len() * 3 / 4);
+    for chunk in clean.chunks(4) {
+        let a = val(chunk[0])?;
+        let b = val(chunk[1])?;
+        out.push((a << 2) | (b >> 4));
+        if chunk[2] != b'=' {
+            let c = val(chunk[2])?;
+            out.push((b << 4) | (c >> 2));
+            if chunk[3] != b'=' {
+                let d = val(chunk[3])?;
+                out.push((c << 6) | d);
+            }
+        }
+    }
+    Some(out)
 }
 
 fn parse_session_meta(v: &Value, workspace: &str) -> SessionMeta {

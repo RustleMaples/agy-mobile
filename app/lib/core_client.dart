@@ -102,12 +102,14 @@ class AttachmentPayload {
   final String mimeType;
   final String base64Data;
   final bool isImage;
+  final bool isBinary;
 
   const AttachmentPayload({
     required this.name,
     required this.mimeType,
     required this.base64Data,
     required this.isImage,
+    this.isBinary = false,
   });
 
   Map<String, dynamic> toJson() => {
@@ -115,6 +117,7 @@ class AttachmentPayload {
         'mime_type': mimeType,
         'base64_data': base64Data,
         'is_image': isImage,
+        'is_binary': isBinary,
       };
 }
 

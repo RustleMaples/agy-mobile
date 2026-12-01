@@ -41,6 +41,8 @@ pub struct AttachmentInput {
     pub mime_type: String,
     pub base64_data: String,
     pub is_image: bool,
+    #[serde(default)]
+    pub is_binary: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
