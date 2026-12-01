@@ -18,6 +18,7 @@ void main() {
 enum AppFont { googleSansFlex, system }
 
 /// Helper to build Google Sans Flex variable-font styles using its `wght`, `ROND`, and `wdth` axes.
+/// Always sets matching `fontWeight` so CJK fallback fonts (e.g. MiSans) render accurate boldness too.
 TextStyle flexStyle({
   required bool useFlex,
   double? fontSize,
@@ -28,10 +29,10 @@ TextStyle flexStyle({
   double? height,
   TextDecoration? decoration,
 }) {
+  final fw = wght >= 680
+      ? FontWeight.w700
+      : (wght >= 580 ? FontWeight.w600 : (wght >= 480 ? FontWeight.w500 : FontWeight.w400));
   if (!useFlex) {
-    final fw = wght >= 680
-        ? FontWeight.w700
-        : (wght >= 580 ? FontWeight.w600 : (wght >= 480 ? FontWeight.w500 : FontWeight.w400));
     return TextStyle(
       fontSize: fontSize,
       fontWeight: fw,
@@ -43,6 +44,7 @@ TextStyle flexStyle({
   return TextStyle(
     fontFamily: 'GoogleSansFlex',
     fontSize: fontSize,
+    fontWeight: fw,
     color: color,
     height: height,
     decoration: decoration,
@@ -120,8 +122,20 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
             headlineSmall: flexStyle(useFlex: true, fontSize: 22, wght: 640, rond: 90, color: scheme.onSurface),
             titleMedium: flexStyle(useFlex: true, fontSize: 16, wght: 620, rond: 80, color: scheme.onSurface),
             titleSmall: flexStyle(useFlex: true, fontSize: 14, wght: 600, rond: 70, color: scheme.onSurface),
-            bodyLarge: flexStyle(useFlex: true, fontSize: 15, wght: 420, rond: 25, height: 1.5, color: scheme.onSurface),
-            bodyMedium: flexStyle(useFlex: true, fontSize: 14, wght: 420, rond: 25, height: 1.48, color: scheme.onSurface),
+            bodyLarge: TextStyle(
+              fontFamily: 'GoogleSansFlex',
+              fontSize: 15,
+              height: 1.5,
+              color: scheme.onSurface,
+              fontVariations: const [FontVariation('ROND', 25)],
+            ),
+            bodyMedium: TextStyle(
+              fontFamily: 'GoogleSansFlex',
+              fontSize: 14,
+              height: 1.48,
+              color: scheme.onSurface,
+              fontVariations: const [FontVariation('ROND', 25)],
+            ),
             labelLarge: flexStyle(useFlex: true, fontSize: 13.5, wght: 580, rond: 85, color: scheme.onSurface),
           )
         : baseText;
@@ -3310,6 +3324,11 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
     final doneTools = m.tools.where((t) => t.status == 'completed' || t.status == 'failed').toList();
 
     final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      strong: _flex(wght: 700, rond: 45, color: cs.onSurface),
+      h1: _flex(fontSize: 22, wght: 720, rond: 85, color: cs.onSurface, height: 1.35),
+      h2: _flex(fontSize: 19, wght: 700, rond: 80, color: cs.onSurface, height: 1.35),
+      h3: _flex(fontSize: 16.5, wght: 680, rond: 75, color: cs.onSurface, height: 1.35),
+      h4: _flex(fontSize: 15, wght: 660, rond: 70, color: cs.onSurface, height: 1.35),
       code: TextStyle(
         fontFamily: 'JetBrainsMono',
         fontSize: 12.5,
