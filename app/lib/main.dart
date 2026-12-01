@@ -1,59 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'core_client.dart';
+import 'theme/app_theme.dart';
+import 'widgets/m3e_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const AgyMobileApp());
-}
-
-enum AppFont { googleSansFlex, system }
-
-/// Helper to build Google Sans Flex variable-font styles using its `wght`, `ROND`, and `wdth` axes.
-/// Always sets matching `fontWeight` so CJK fallback fonts (e.g. MiSans) render accurate boldness too.
-TextStyle flexStyle({
-  required bool useFlex,
-  double? fontSize,
-  double wght = 420,
-  double rond = 40,
-  double wdth = 100,
-  Color? color,
-  double? height,
-  TextDecoration? decoration,
-}) {
-  final fw = wght >= 680
-      ? FontWeight.w700
-      : (wght >= 580 ? FontWeight.w600 : (wght >= 480 ? FontWeight.w500 : FontWeight.w400));
-  if (!useFlex) {
-    return TextStyle(
-      fontSize: fontSize,
-      fontWeight: fw,
-      color: color,
-      height: height,
-      decoration: decoration,
-    );
-  }
-  return TextStyle(
-    fontFamily: 'GoogleSansFlex',
-    fontSize: fontSize,
-    fontWeight: fw,
-    color: color,
-    height: height,
-    decoration: decoration,
-    fontVariations: [
-      FontVariation('wght', wght.clamp(100, 1000)),
-      FontVariation('ROND', rond.clamp(0, 100)),
-      FontVariation('wdth', wdth.clamp(25, 151)),
-    ],
-  );
 }
 
 class AgyMobileApp extends StatefulWidget {
@@ -106,519 +65,19 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
     await prefs.setString('app_font', font.name);
   }
 
-  ThemeData _buildExpressiveTheme(Brightness brightness) {
-    final useFlex = _appFont == AppFont.googleSansFlex;
-    final scheme = ColorScheme.fromSeed(
-      seedColor: const Color(0xFF4285F4),
-      brightness: brightness,
-      dynamicSchemeVariant: DynamicSchemeVariant.expressive,
-    );
-    final baseText = brightness == Brightness.dark
-        ? Typography.material2021().white
-        : Typography.material2021().black;
-    final textTheme = useFlex
-        ? baseText.apply(fontFamily: 'GoogleSansFlex').copyWith(
-            displaySmall: flexStyle(useFlex: true, fontSize: 32, wght: 620, rond: 100, wdth: 104, color: scheme.onSurface),
-            headlineSmall: flexStyle(useFlex: true, fontSize: 22, wght: 640, rond: 90, color: scheme.onSurface),
-            titleMedium: flexStyle(useFlex: true, fontSize: 16, wght: 620, rond: 80, color: scheme.onSurface),
-            titleSmall: flexStyle(useFlex: true, fontSize: 14, wght: 600, rond: 70, color: scheme.onSurface),
-            bodyLarge: TextStyle(
-              fontFamily: 'GoogleSansFlex',
-              fontSize: 15,
-              height: 1.5,
-              color: scheme.onSurface,
-              fontVariations: const [FontVariation('ROND', 25)],
-            ),
-            bodyMedium: TextStyle(
-              fontFamily: 'GoogleSansFlex',
-              fontSize: 14,
-              height: 1.48,
-              color: scheme.onSurface,
-              fontVariations: const [FontVariation('ROND', 25)],
-            ),
-            labelLarge: flexStyle(useFlex: true, fontSize: 13.5, wght: 580, rond: 85, color: scheme.onSurface),
-          )
-        : baseText;
-
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      fontFamily: useFlex ? 'GoogleSansFlex' : null,
-      textTheme: textTheme,
-      splashFactory: InkSparkle.splashFactory,
-      appBarTheme: AppBarTheme(
-        toolbarHeight: 48,
-        elevation: 0,
-        scrolledUnderElevation: 0,
-        backgroundColor: scheme.surface,
-      ),
-      cardTheme: CardThemeData(
-        elevation: 0,
-        color: scheme.surfaceContainerLow,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
-      ),
-      bottomSheetTheme: BottomSheetThemeData(
-        backgroundColor: scheme.surfaceContainerLow,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
-        ),
-        showDragHandle: true,
-      ),
-      dialogTheme: DialogThemeData(
-        backgroundColor: scheme.surfaceContainerHigh,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
-      ),
-      filledButtonTheme: FilledButtonThemeData(
-        style: FilledButton.styleFrom(
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 11),
-        ),
-      ),
-      outlinedButtonTheme: OutlinedButtonThemeData(
-        style: OutlinedButton.styleFrom(
-          shape: const StadiumBorder(),
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        ),
-      ),
-      chipTheme: ChipThemeData(
-        shape: const StadiumBorder(),
-        side: BorderSide(color: scheme.outlineVariant.withOpacity(0.45)),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: scheme.surfaceContainerHigh,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(24),
-          borderSide: BorderSide.none,
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'AGY Mobile',
       debugShowCheckedModeBanner: false,
       themeMode: _themeMode,
-      theme: _buildExpressiveTheme(Brightness.light),
-      darkTheme: _buildExpressiveTheme(Brightness.dark),
+      theme: buildExpressiveTheme(Brightness.light, _appFont),
+      darkTheme: buildExpressiveTheme(Brightness.dark, _appFont),
       home: HomeShell(
         themeMode: _themeMode,
         onThemeChanged: _setTheme,
         appFont: _appFont,
         onAppFontChanged: _setAppFont,
-      ),
-    );
-  }
-}
-
-/// CLI-style horizontal shimmer sweep for active tool calls and thinking status.
-class ShimmerText extends StatefulWidget {
-  final String text;
-  final TextStyle style;
-  final Color baseColor;
-  final Color highlightColor;
-
-  const ShimmerText({
-    super.key,
-    required this.text,
-    required this.style,
-    required this.baseColor,
-    required this.highlightColor,
-  });
-
-  @override
-  State<ShimmerText> createState() => _ShimmerTextState();
-}
-
-class _ShimmerTextState extends State<ShimmerText> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1400),
-    )..repeat();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, child) {
-        final slide = _ctrl.value * 2.4 - 0.7;
-        return ShaderMask(
-          blendMode: BlendMode.srcIn,
-          shaderCallback: (bounds) {
-            return LinearGradient(
-              begin: Alignment.centerLeft,
-              end: Alignment.centerRight,
-              colors: [widget.baseColor, widget.highlightColor, widget.baseColor],
-              stops: [
-                (slide - 0.35).clamp(0.0, 1.0),
-                slide.clamp(0.0, 1.0),
-                (slide + 0.35).clamp(0.0, 1.0),
-              ],
-            ).createShader(bounds);
-          },
-          child: child,
-        );
-      },
-      child: Text(widget.text, style: widget.style, maxLines: 1, overflow: TextOverflow.ellipsis),
-    );
-  }
-}
-
-class _PulseDot extends StatefulWidget {
-  final Color color;
-  final bool pulse;
-
-  const _PulseDot({required this.color, required this.pulse});
-
-  @override
-  State<_PulseDot> createState() => _PulseDotState();
-}
-
-class _PulseDotState extends State<_PulseDot> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1100),
-    );
-    if (widget.pulse) _ctrl.repeat(reverse: true);
-  }
-
-  @override
-  void didUpdateWidget(covariant _PulseDot oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.pulse && !_ctrl.isAnimating) {
-      _ctrl.repeat(reverse: true);
-    } else if (!widget.pulse && _ctrl.isAnimating) {
-      _ctrl.stop();
-      _ctrl.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _ctrl,
-      builder: (_, __) {
-        final scale = widget.pulse ? 0.85 + 0.35 * _ctrl.value : 1.0;
-        return Transform.scale(
-          scale: scale,
-          child: Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: widget.color,
-              boxShadow: widget.pulse
-                  ? [
-                      BoxShadow(
-                        color: widget.color.withOpacity(0.45 * _ctrl.value),
-                        blurRadius: 6,
-                        spreadRadius: 1,
-                      ),
-                    ]
-                  : null,
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _AnimatedMessageEntry extends StatefulWidget {
-  final Widget child;
-  const _AnimatedMessageEntry({super.key, required this.child});
-
-  @override
-  State<_AnimatedMessageEntry> createState() => _AnimatedMessageEntryState();
-}
-
-class _AnimatedMessageEntryState extends State<_AnimatedMessageEntry>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  late final Animation<double> _fade;
-  late final Animation<Offset> _slide;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 240),
-    );
-    final curve = CurvedAnimation(parent: _ctrl, curve: Curves.easeOutCubic);
-    _fade = curve;
-    _slide = Tween<Offset>(begin: const Offset(0, 0.04), end: Offset.zero).animate(curve);
-    _ctrl.forward();
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FadeTransition(
-      opacity: _fade,
-      child: SlideTransition(position: _slide, child: widget.child),
-    );
-  }
-}
-
-class _SpringTap extends StatefulWidget {
-  final Widget child;
-  final VoidCallback? onTap;
-
-  const _SpringTap({required this.child, this.onTap});
-
-  @override
-  State<_SpringTap> createState() => _SpringTapState();
-}
-
-class _SpringTapState extends State<_SpringTap> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  double _scale = 1.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController.unbounded(vsync: this)
-      ..addListener(() => setState(() => _scale = _ctrl.value));
-    _ctrl.value = 1.0;
-  }
-
-  void _animateTo(double target) {
-    final sim = SpringSimulation(
-      const SpringDescription(mass: 1.0, stiffness: 520, damping: 24),
-      _scale,
-      target,
-      0.0,
-    );
-    _ctrl.animateWith(sim);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: (_) => _animateTo(0.95),
-      onTapUp: (_) {
-        _animateTo(1.0);
-        HapticFeedback.selectionClick();
-        widget.onTap?.call();
-      },
-      onTapCancel: () => _animateTo(1.0),
-      child: Transform.scale(scale: _scale, child: widget.child),
-    );
-  }
-}
-
-/// Authentic Material 3 Expressive press-to-morph container:
-/// Morphs corner radius (pill -> rounded square) + spring scale + Google Sans Flex weight/roundness on press!
-class _M3EMorphSurface extends StatefulWidget {
-  final Widget Function(BuildContext context, double pressT) builder;
-  final VoidCallback? onTap;
-  final Color color;
-  final double restRadius;
-  final double pressedRadius;
-  final EdgeInsetsGeometry padding;
-  final BorderSide side;
-
-  const _M3EMorphSurface({
-    required this.builder,
-    required this.color,
-    this.onTap,
-    this.restRadius = 24,
-    this.pressedRadius = 12,
-    this.padding = const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-    this.side = BorderSide.none,
-  });
-
-  @override
-  State<_M3EMorphSurface> createState() => _M3EMorphSurfaceState();
-}
-
-class _M3EMorphSurfaceState extends State<_M3EMorphSurface> with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-  double _t = 0.0;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController.unbounded(vsync: this)
-      ..addListener(() => setState(() => _t = _ctrl.value));
-    _ctrl.value = 0.0;
-  }
-
-  void _springTo(double target) {
-    final sim = SpringSimulation(
-      const SpringDescription(mass: 1.0, stiffness: 420, damping: 22),
-      _t,
-      target,
-      0.0,
-    );
-    _ctrl.animateWith(sim);
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final clamped = _t.clamp(0.0, 1.0);
-    final radius = widget.restRadius + (widget.pressedRadius - widget.restRadius) * clamped;
-    final scale = 1.0 - 0.04 * _t;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTapDown: widget.onTap == null ? null : (_) => _springTo(1.0),
-      onTapUp: widget.onTap == null ? null : (_) => _springTo(0.0),
-      onTapCancel: widget.onTap == null ? null : () => _springTo(0.0),
-      onTap: widget.onTap == null
-          ? null
-          : () {
-              _springTo(0.0);
-              HapticFeedback.selectionClick();
-              widget.onTap?.call();
-            },
-      child: Transform.scale(
-        scale: scale,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
-          padding: widget.padding,
-          decoration: ShapeDecoration(
-            color: widget.color,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(radius.clamp(6, 40)),
-              side: widget.side,
-            ),
-          ),
-          child: widget.builder(context, clamped),
-        ),
-      ),
-    );
-  }
-}
-
-/// Smooth M3E expandable card replacing jerky default ExpansionTile (unified AnimatedSize + rotating chevron).
-class _M3EExpandable extends StatefulWidget {
-  final Widget leading;
-  final Widget title;
-  final Widget body;
-  final bool initiallyExpanded;
-  final Color? backgroundColor;
-  final double borderRadius;
-  final EdgeInsetsGeometry headerPadding;
-  final EdgeInsetsGeometry bodyPadding;
-
-  const _M3EExpandable({
-    required this.leading,
-    required this.title,
-    required this.body,
-    this.initiallyExpanded = false,
-    this.backgroundColor,
-    this.borderRadius = 18,
-    this.headerPadding = const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-    this.bodyPadding = const EdgeInsets.fromLTRB(12, 0, 12, 10),
-  });
-
-  @override
-  State<_M3EExpandable> createState() => _M3EExpandableState();
-}
-
-class _M3EExpandableState extends State<_M3EExpandable> {
-  late bool _expanded;
-
-  @override
-  void initState() {
-    super.initState();
-    _expanded = widget.initiallyExpanded;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final cs = Theme.of(context).colorScheme;
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-      decoration: BoxDecoration(
-        color: widget.backgroundColor ?? cs.surfaceContainerLow,
-        borderRadius: BorderRadius.circular(_expanded ? widget.borderRadius : widget.borderRadius + 4),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(widget.borderRadius),
-            onTap: () {
-              HapticFeedback.selectionClick();
-              setState(() => _expanded = !_expanded);
-            },
-            child: Padding(
-              padding: widget.headerPadding,
-              child: Row(
-                children: [
-                  widget.leading,
-                  const SizedBox(width: 8),
-                  Expanded(child: widget.title),
-                  AnimatedRotation(
-                    turns: _expanded ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 240),
-                    curve: Curves.easeOutCubic,
-                    child: Icon(Icons.expand_more_rounded, size: 18, color: cs.onSurfaceVariant),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 260),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: _expanded
-                ? Padding(
-                    padding: widget.bodyPadding,
-                    child: widget.body,
-                  )
-                : const SizedBox.shrink(),
-          ),
-        ],
       ),
     );
   }
@@ -659,6 +118,7 @@ class ChatMessage {
   final bool isUser;
   String text;
   String thought;
+  bool expandedFullText;
   final List<String> attachmentNames;
   final List<Uint8List> images;
   final List<ToolCallItem> tools;
@@ -667,6 +127,7 @@ class ChatMessage {
     required this.isUser,
     this.text = '',
     this.thought = '',
+    this.expandedFullText = false,
     List<String>? attachmentNames,
     List<Uint8List>? images,
     List<ToolCallItem>? tools,
@@ -1519,7 +980,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         final selected = f.baseId == selectedFamily.baseId;
                         return Padding(
                           padding: const EdgeInsets.symmetric(vertical: 2),
-                          child: _M3EMorphSurface(
+                          child: M3EMorphSurface(
                             color: selected ? cs.secondaryContainer.withOpacity(0.85) : Colors.transparent,
                             restRadius: selected ? 18 : 22,
                             pressedRadius: 12,
@@ -1609,7 +1070,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                 for (final m in modes)
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 2),
-                    child: _M3EMorphSurface(
+                    child: M3EMorphSurface(
                       color: m.id == _meta?.currentMode
                           ? cs.secondaryContainer.withOpacity(0.85)
                           : Colors.transparent,
@@ -2218,7 +1679,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
         ),
         title: Row(
           children: [
-            _PulseDot(
+            PulseDot(
               color: _status.sessionActive
                   ? Colors.green
                   : (_autoConnecting ? Colors.amber : Colors.orange),
@@ -2358,7 +1819,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           ),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: _M3EMorphSurface(
+            child: M3EMorphSurface(
               color: cs.primary,
               restRadius: 24,
               pressedRadius: 14,
@@ -2403,7 +1864,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                       final active = s.sessionId == _meta?.sessionId;
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 2.5),
-                        child: _M3EMorphSurface(
+                        child: M3EMorphSurface(
                           color: active ? cs.secondaryContainer : Colors.transparent,
                           restRadius: active ? 18 : 22,
                           pressedRadius: 12,
@@ -2476,7 +1937,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               padding: const EdgeInsets.all(10),
               child: Column(
                 children: [
-                  _M3EMorphSurface(
+                  M3EMorphSurface(
                     color: _tab == 0 ? cs.primaryContainer.withOpacity(0.75) : Colors.transparent,
                     restRadius: _tab == 0 ? 18 : 22,
                     pressedRadius: 12,
@@ -2503,7 +1964,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     ),
                   ),
                   const SizedBox(height: 4),
-                  _M3EMorphSurface(
+                  M3EMorphSurface(
                     color: _tab == 1 ? cs.primaryContainer.withOpacity(0.75) : Colors.transparent,
                     restRadius: _tab == 1 ? 18 : 22,
                     pressedRadius: 12,
@@ -2893,7 +2354,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
             child: Center(
               child: ConstrainedBox(
                 constraints: const BoxConstraints(maxWidth: 840),
-                child: _M3EExpandable(
+                child: M3EExpandable(
                   initiallyExpanded: true,
                   leading: Icon(Icons.checklist_rounded, size: 18, color: cs.primary),
                   title: Text(
@@ -3007,7 +2468,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                                       ('检查当前设备连接与环境', Icons.devices_rounded),
                                       ('帮我分析一段代码或日志', Icons.code_rounded),
                                     ])
-                                      _M3EMorphSurface(
+                                      M3EMorphSurface(
                                         color: cs.surfaceContainerLow,
                                         restRadius: 22,
                                         pressedRadius: 12,
@@ -3041,16 +2502,16 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         ),
                       ),
                     )
-                  : ListView.builder(
-                      controller: _scrollCtrl,
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-                      itemCount: _messages.length,
-                      itemBuilder: (_, i) => Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 840),
-                          child: RepaintBoundary(
-                            child: _AnimatedMessageEntry(
-                              key: ValueKey('msg_${i}_${_messages[i].isUser}'),
+                  : SelectionArea(
+                      child: ListView.builder(
+                        controller: _scrollCtrl,
+                        cacheExtent: 600,
+                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                        itemCount: _messages.length,
+                        itemBuilder: (_, i) => Center(
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 840),
+                            child: RepaintBoundary(
                               child: _buildMessageItem(_messages[i], i == _messages.length - 1),
                             ),
                           ),
@@ -3270,7 +2731,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     ),
                     const SizedBox(width: 6),
                     // Expressive M3E morphing Send (Circle) <-> Stop (Rounded Square)
-                    _M3EMorphSurface(
+                    M3EMorphSurface(
                       color: _busy ? cs.tertiaryContainer : cs.primary,
                       restRadius: _busy ? 13 : 22,
                       pressedRadius: 10,
@@ -3308,7 +2769,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            _M3EMorphSurface(
+                            M3EMorphSurface(
                               color: cs.secondaryContainer.withOpacity(0.8),
                               restRadius: 18,
                               pressedRadius: 10,
@@ -3334,7 +2795,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                             ),
                             const SizedBox(width: 6),
                             if (_meta != null)
-                              _M3EMorphSurface(
+                              M3EMorphSurface(
                                 color: cs.surfaceContainerHighest,
                                 restRadius: 18,
                                 pressedRadius: 10,
@@ -3489,7 +2950,12 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                     ],
                   ),
                 ),
-              if (m.text.isNotEmpty) SelectableText(m.text),
+              if (m.text.isNotEmpty)
+                Text(
+                  !m.expandedFullText && m.text.length > 4000
+                      ? '${m.text.substring(0, 4000)}\n\n…（已折叠 ${m.text.length - 4000} 字符）'
+                      : m.text,
+                ),
             ],
           ),
         ),
@@ -3536,7 +3002,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: Builder(
                 builder: (_) {
                   final (icon, tag, accent) = _toolCategoryMeta(t, cs);
-                  return _M3EMorphSurface(
+                  return M3EMorphSurface(
                     color: cs.primaryContainer.withOpacity(0.52),
                     restRadius: 18,
                     pressedRadius: 11,
@@ -3576,7 +3042,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               child: Builder(
                 builder: (_) {
                   final hasFailed = doneTools.any((t) => t.status == 'failed');
-                  return _M3EExpandable(
+                  return M3EExpandable(
                     borderRadius: 18,
                     backgroundColor: cs.surfaceContainerLow,
                     headerPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
@@ -3635,7 +3101,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
                               final preview = _toolPreviewLine(t);
                               return Padding(
                                 padding: EdgeInsets.only(top: idx == 0 ? 2 : 5),
-                                child: _M3EMorphSurface(
+                                child: M3EMorphSurface(
                                   color: cs.surface,
                                   restRadius: 14,
                                   pressedRadius: 9,
@@ -3740,7 +3206,7 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
           if (m.thought.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
-              child: _M3EExpandable(
+              child: M3EExpandable(
                 borderRadius: 16,
                 backgroundColor: cs.surfaceContainerLowest,
                 headerPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
@@ -3769,12 +3235,26 @@ class _HomeShellState extends State<HomeShell> with WidgetsBindingObserver {
               baseColor: cs.primary,
               highlightColor: cs.onSurface,
             )
-          else if (m.text.isNotEmpty)
-            MarkdownBody(
-              data: m.text,
-              selectable: true,
-              styleSheet: mdStyle,
-            ),
+          else if (m.text.isNotEmpty) ...[
+            if (!m.expandedFullText && m.text.length > 8000) ...[
+              MarkdownBody(
+                data: '${m.text.substring(0, 8000)}\n\n…（内容较长，已折叠剩余 ${m.text.length - 8000} 字符以保证流畅滚动）',
+                selectable: false,
+                styleSheet: mdStyle,
+              ),
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: () => setState(() => m.expandedFullText = true),
+                icon: const Icon(Icons.unfold_more_rounded, size: 16),
+                label: const Text('展开全部内容'),
+              ),
+            ] else
+              MarkdownBody(
+                data: m.text,
+                selectable: false,
+                styleSheet: mdStyle,
+              ),
+          ],
         ],
       ),
     );
