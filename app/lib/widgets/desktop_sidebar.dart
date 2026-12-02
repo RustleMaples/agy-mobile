@@ -13,11 +13,15 @@ class DesktopSidebar extends StatefulWidget {
   final List<SessionSummary> sessions;
   final bool loadingSessions;
   final bool collapsed;
+  final bool isDrawer;
   final List<ActiveScheduleTimer> activeTimers;
+  final String? quotaBadgeText;
   final VoidCallback onNewConversation;
   final VoidCallback onRefreshSessions;
   final ValueChanged<SessionSummary> onSelectSession;
   final VoidCallback onChangeWorkspace;
+  final VoidCallback onOpenTimers;
+  final VoidCallback onOpenQuota;
   final VoidCallback onOpenSettings;
   final ValueChanged<String> onCancelTimer;
   final VoidCallback? onToggleCollapse;
@@ -29,11 +33,15 @@ class DesktopSidebar extends StatefulWidget {
     required this.sessions,
     required this.loadingSessions,
     this.collapsed = false,
+    this.isDrawer = false,
     required this.activeTimers,
+    this.quotaBadgeText,
     required this.onNewConversation,
     required this.onRefreshSessions,
     required this.onSelectSession,
     required this.onChangeWorkspace,
+    required this.onOpenTimers,
+    required this.onOpenQuota,
     required this.onOpenSettings,
     required this.onCancelTimer,
     this.onToggleCollapse,
@@ -98,12 +106,6 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     return parts.isEmpty ? trimmed : parts.last;
   }
 
-  String _formatCountdown(DateTime endsAt) {
-    final diff = endsAt.difference(DateTime.now());
-    if (diff.isNegative) return '0s';
-    return formatElapsedShort(diff);
-  }
-
   List<_SidebarEntry> _buildGroupedEntries(List<SessionSummary> list) {
     final now = DateTime.now();
     final todayStart = DateTime(now.year, now.month, now.day);
@@ -145,8 +147,10 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
-    if (widget.collapsed && widget.onToggleCollapse != null) {
-      return _buildZenRail(p);
+    if (widget.collapsed &&
+        widget.onToggleCollapse != null &&
+        !widget.isDrawer) {
+      return _buildRail(p);
     }
 
     final workspacePath = widget.meta.workspace.isNotEmpty
@@ -163,50 +167,31 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     final entries = _buildGroupedEntries(filtered);
 
     return Container(
-      width: 232,
+      width: widget.isDrawer ? double.infinity : 260,
       color: p.sidebar,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Layer 1: Borderless pure typographic workspace header + icon triggers
+            // Brand header + search / refresh / collapse or close
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 8, 2),
+              padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
               child: Row(
                 children: [
+                  const ObsidianPrismLogo(size: 22),
+                  const SizedBox(width: 9),
                   Expanded(
-                    child: InkWell(
-                      onTap: widget.onChangeWorkspace,
-                      borderRadius: BorderRadius.circular(6),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Flexible(
-                              child: Text(
-                                _shortWorkspace(workspacePath),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: -0.2,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 3),
-                            Icon(
-                              Icons.keyboard_arrow_down_rounded,
-                              size: 14,
-                              color: p.placeholder,
-                            ),
-                          ],
-                        ),
+                    child: Text(
+                      'Antigravity',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: flexStyle(
+                        useFlex: true,
+                        fontSize: 15.5,
+                        wght: 620,
+                        rond: 70,
+                        color: p.textPrimary,
+                        letterSpacing: -0.2,
                       ),
                     ),
                   ),
@@ -223,41 +208,50 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                     icon: Icons.refresh_rounded,
                     tooltip: '刷新会话列表',
                     active: widget.loadingSessions,
-                    onTap: widget.loadingSessions ? null : widget.onRefreshSessions,
+                    onTap: widget.loadingSessions
+                        ? null
+                        : widget.onRefreshSessions,
                   ),
-                  if (widget.onToggleCollapse != null)
+                  if (widget.onToggleCollapse != null && !widget.isDrawer)
                     _RailIconButton(
-                      icon: Icons.dock_to_left_outlined,
-                      tooltip: '收起为极简图标轨',
+                      icon: Icons.menu_open_rounded,
+                      tooltip: '收起侧边栏',
                       onTap: widget.onToggleCollapse,
+                    )
+                  else if (widget.isDrawer)
+                    _RailIconButton(
+                      icon: Icons.close_rounded,
+                      tooltip: '关闭抽屉',
+                      onTap: () => Navigator.of(context).maybePop(),
                     ),
                 ],
               ),
             ),
 
-            // Layer 2: Borderless flat New Chat row
+            // Prominent M3E pill New Conversation CTA
             Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
               child: InkWell(
                 onTap: widget.onNewConversation,
-                borderRadius: BorderRadius.circular(6),
-                hoverColor: p.selectionWash,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  height: 42,
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  decoration: BoxDecoration(
+                    color: p.accent.withAlpha(24),
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: p.accent.withAlpha(75)),
+                  ),
                   child: Row(
                     children: [
-                      Icon(
-                        Icons.edit_square,
-                        size: 14.5,
-                        color: p.textMuted,
-                      ),
+                      Icon(Icons.add_rounded, size: 19, color: p.accent),
                       const SizedBox(width: 8),
                       Text(
                         '新建对话',
                         style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
+                          color: p.textPrimary,
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
                         ),
                       ),
                     ],
@@ -266,13 +260,49 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
               ),
             ),
 
-            // Hidden-by-default collapsible Search drawer
+            // Compact Antigravity 2.0 Surface Shortcuts
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Container(
+                decoration: BoxDecoration(
+                  color: p.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: p.borderEtched),
+                ),
+                child: Column(
+                  children: [
+                    _SurfaceNavTile(
+                      icon: Icons.folder_outlined,
+                      label: '工作区',
+                      trailingText: _shortWorkspace(workspacePath),
+                      onTap: widget.onChangeWorkspace,
+                    ),
+                    Divider(height: 1, color: p.borderEtched),
+                    _SurfaceNavTile(
+                      icon: Icons.schedule_rounded,
+                      label: '定时任务',
+                      badgeCount: widget.activeTimers.length,
+                      onTap: widget.onOpenTimers,
+                    ),
+                    Divider(height: 1, color: p.borderEtched),
+                    _SurfaceNavTile(
+                      icon: Icons.speed_rounded,
+                      label: '配额与光学瓶',
+                      trailingText: widget.quotaBadgeText,
+                      onTap: widget.onOpenQuota,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+
+            // Collapsible Search Bar
             AnimatedSize(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
               child: _searchOpen
                   ? Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
                       child: TextField(
                         onChanged: (v) => setState(() => _query = v),
                         style: TextStyle(color: p.textPrimary, fontSize: 12.5),
@@ -284,12 +314,12 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                           ),
                           prefixIcon: Icon(
                             Icons.search_rounded,
-                            size: 15,
+                            size: 16,
                             color: p.textMuted,
                           ),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(
-                            vertical: 7,
+                            vertical: 8,
                           ),
                         ),
                       ),
@@ -297,7 +327,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   : const SizedBox.shrink(),
             ),
 
-            // Layer 3: Time-grouped conversation list
+            // Time-grouped conversation list
             Expanded(
               child: entries.isEmpty
                   ? Center(
@@ -319,7 +349,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
                       itemCount: entries.length,
                       itemBuilder: (ctx, i) {
                         final entry = entries[i];
@@ -336,7 +366,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                               style: TextStyle(
                                 color: p.textMuted,
                                 fontSize: 11,
-                                fontWeight: FontWeight.w500,
+                                fontWeight: FontWeight.w600,
                               ),
                             ),
                           );
@@ -344,26 +374,24 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                         final s = (entry as _SessionEntry).session;
                         final active = s.sessionId == widget.meta.sessionId;
                         return InkWell(
-                          borderRadius: BorderRadius.circular(7),
+                          borderRadius: BorderRadius.circular(14),
                           hoverColor: p.selectionWash,
                           onTap: () => widget.onSelectSession(s),
                           child: Container(
-                            margin: const EdgeInsets.only(bottom: 1.5),
+                            margin: const EdgeInsets.only(bottom: 2),
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 7.5,
+                              horizontal: 12,
+                              vertical: 8.5,
                             ),
                             decoration: BoxDecoration(
                               color: active
                                   ? p.selectionWash
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(7),
+                              borderRadius: BorderRadius.circular(14),
                               border: active
-                                  ? Border(
-                                      top: BorderSide(
-                                        color: p.specular,
-                                        width: 0.8,
-                                      ),
+                                  ? Border.all(
+                                      color: p.borderEtched,
+                                      width: 0.8,
                                     )
                                   : null,
                             ),
@@ -378,9 +406,9 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                                       color: active
                                           ? p.textPrimary
                                           : p.textSecondary,
-                                      fontSize: 12.5,
+                                      fontSize: 13,
                                       fontWeight: active
-                                          ? FontWeight.w500
+                                          ? FontWeight.w600
                                           : FontWeight.w400,
                                     ),
                                   ),
@@ -388,8 +416,8 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                                 if (active) ...[
                                   const SizedBox(width: 6),
                                   Container(
-                                    width: 6,
-                                    height: 6,
+                                    width: 6.5,
+                                    height: 6.5,
                                     decoration: BoxDecoration(
                                       shape: BoxShape.circle,
                                       color: p.accent,
@@ -411,32 +439,62 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                     ),
             ),
 
-            // Active scheduled timers (when present)
+            // Live active timers quick preview (when running)
             if (widget.activeTimers.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 8, 6),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Divider(height: 1, color: p.borderEtched),
-                    const SizedBox(height: 6),
-                    Text(
-                      '定时任务 (${widget.activeTimers.length})',
-                      style: TextStyle(
-                        color: p.textMuted,
-                        fontSize: 10.5,
-                        fontWeight: FontWeight.w600,
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(color: p.accent.withAlpha(70)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      InkWell(
+                        onTap: widget.onOpenTimers,
+                        child: Row(
+                          children: [
+                            PulseDot(color: p.accent, pulse: true, size: 6),
+                            const SizedBox(width: 6),
+                            Text(
+                              '运行中定时器 (${widget.activeTimers.length})',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const Spacer(),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 14,
+                              color: p.textMuted,
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 4),
-                    ...widget.activeTimers.map((t) => Padding(
-                          padding: const EdgeInsets.only(bottom: 3),
+                      const SizedBox(height: 5),
+                      ...widget.activeTimers.take(2).map((t) {
+                        final label = t.isCron
+                            ? 'CRON ${t.cronExpression}'
+                            : (t.triggered
+                                ? '触发中'
+                                : formatCountdown(t.remaining));
+                        return Padding(
+                          padding: const EdgeInsets.only(top: 2),
                           child: Row(
                             children: [
-                              Icon(
-                                Icons.timer_outlined,
-                                size: 13,
-                                color: p.warning,
+                              Text(
+                                label,
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: p.accent,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
                               ),
                               const SizedBox(width: 6),
                               Expanded(
@@ -450,55 +508,57 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 4),
-                              Text(
-                                _formatCountdown(t.endsAt),
-                                style: TextStyle(
-                                  fontFamily: 'JetBrainsMono',
-                                  color: p.warning,
-                                  fontSize: 10.5,
+                              InkWell(
+                                onTap: () => widget.onCancelTimer(t.id),
+                                borderRadius: BorderRadius.circular(999),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(3),
+                                  child: Icon(
+                                    Icons.close_rounded,
+                                    size: 13,
+                                    color: p.textMuted,
+                                  ),
                                 ),
-                              ),
-                              IconButton(
-                                icon: Icon(
-                                  Icons.close_rounded,
-                                  size: 13,
-                                  color: p.textMuted,
-                                ),
-                                onPressed: () => widget.onCancelTimer(t.id),
-                                visualDensity: VisualDensity.compact,
-                                tooltip: '取消定时任务',
                               ),
                             ],
                           ),
-                        )),
-                  ],
+                        );
+                      }),
+                    ],
+                  ),
                 ),
               ),
 
-            // Layer 4: Quiet borderless footer
+            // Footer: Settings + ACP connection pulse pill
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
               child: InkWell(
                 onTap: widget.onOpenSettings,
-                borderRadius: BorderRadius.circular(6),
-                hoverColor: p.selectionWash,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 9,
+                  ),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: p.borderEtched),
+                  ),
                   child: Row(
                     children: [
                       Icon(
                         Icons.tune_rounded,
-                        size: 15,
-                        color: p.textMuted,
+                        size: 16,
+                        color: p.textSecondary,
                       ),
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          '外观与偏好设置',
+                          '设置与运行环境',
                           style: TextStyle(
-                            color: p.textMuted,
-                            fontSize: 12,
+                            color: p.textPrimary,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
@@ -510,7 +570,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                                 ? p.warning
                                 : p.placeholder),
                         pulse: widget.status.sessionActive,
-                        size: 5.5,
+                        size: 6,
                       ),
                       const SizedBox(width: 5),
                       Text(
@@ -531,62 +591,184 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     );
   }
 
-  /// Collapsed 54px Zen Rail state matching Obsidian Prism `.ag-v2-sidebar-rail-body`.
-  Widget _buildZenRail(PrismPalette p) {
+  /// Collapsed 68px Tablet Rail.
+  Widget _buildRail(PrismPalette p) {
     return Container(
-      width: 54,
+      width: 68,
       color: p.sidebar,
       child: SafeArea(
         child: Column(
           children: [
+            const SizedBox(height: 12),
+            const ObsidianPrismLogo(size: 24),
             const SizedBox(height: 10),
             _RailIconButton(
-              icon: Icons.dock_to_right_outlined,
+              icon: Icons.chevron_right_rounded,
               tooltip: '展开侧边栏',
-              size: 18,
+              size: 20,
               onTap: widget.onToggleCollapse,
+            ),
+            const SizedBox(height: 12),
+            Tooltip(
+              message: '新建对话',
+              child: InkWell(
+                onTap: widget.onNewConversation,
+                borderRadius: BorderRadius.circular(999),
+                child: Container(
+                  width: 40,
+                  height: 40,
+                  decoration: BoxDecoration(
+                    color: p.accent.withAlpha(28),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.accent.withAlpha(90)),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(Icons.add_rounded, size: 20, color: p.accent),
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Stack(
+              clipBehavior: Clip.none,
+              children: [
+                _RailIconButton(
+                  icon: Icons.schedule_rounded,
+                  tooltip: '定时任务',
+                  size: 19,
+                  active: widget.activeTimers.isNotEmpty,
+                  onTap: widget.onOpenTimers,
+                ),
+                if (widget.activeTimers.isNotEmpty)
+                  Positioned(
+                    top: -2,
+                    right: -2,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.accent,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        '${widget.activeTimers.length}',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 9,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
             const SizedBox(height: 8),
             _RailIconButton(
-              icon: Icons.edit_square,
-              tooltip: '新建对话',
-              size: 17,
-              active: true,
-              onTap: widget.onNewConversation,
+              icon: Icons.speed_rounded,
+              tooltip: '配额与光学瓶',
+              size: 19,
+              onTap: widget.onOpenQuota,
             ),
-            const SizedBox(height: 6),
+            const SizedBox(height: 8),
             _RailIconButton(
               icon: Icons.folder_outlined,
               tooltip: '切换工作区',
-              size: 17,
+              size: 19,
               onTap: widget.onChangeWorkspace,
-            ),
-            const SizedBox(height: 6),
-            _RailIconButton(
-              icon: Icons.search_rounded,
-              tooltip: '搜索对话',
-              size: 17,
-              onTap: () {
-                widget.onToggleCollapse?.call();
-                setState(() => _searchOpen = true);
-              },
             ),
             const Spacer(),
             Padding(
-              padding: const EdgeInsets.only(bottom: 8),
+              padding: const EdgeInsets.only(bottom: 10),
               child: PulseDot(
                 color: widget.status.sessionActive ? p.success : p.warning,
                 pulse: widget.status.sessionActive,
-                size: 6.5,
+                size: 7,
               ),
             ),
             _RailIconButton(
               icon: Icons.tune_rounded,
-              tooltip: '外观与偏好设置',
-              size: 17,
+              tooltip: '设置与运行环境',
+              size: 19,
               onTap: widget.onOpenSettings,
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SurfaceNavTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final String? trailingText;
+  final int badgeCount;
+  final VoidCallback onTap;
+
+  const _SurfaceNavTile({
+    required this.icon,
+    required this.label,
+    this.trailingText,
+    this.badgeCount = 0,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(14),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: p.accent),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+            if (badgeCount > 0)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: p.accent.withAlpha(32),
+                  borderRadius: BorderRadius.circular(999),
+                  border: Border.all(color: p.accent.withAlpha(90)),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.accent,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              )
+            else if (trailingText != null && trailingText!.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 96),
+                child: Text(
+                  trailingText!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.textMuted,
+                    fontSize: 10.5,
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -606,7 +788,7 @@ class _RailIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.active = false,
-    this.size = 15,
+    this.size = 17,
   });
 
   @override
@@ -616,13 +798,13 @@ class _RailIconButton extends StatelessWidget {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(10),
         child: Container(
-          width: 28,
-          height: 28,
+          width: 32,
+          height: 32,
           decoration: BoxDecoration(
             color: active ? p.selectionWash : Colors.transparent,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(10),
           ),
           alignment: Alignment.center,
           child: Icon(

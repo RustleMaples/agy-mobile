@@ -47,6 +47,9 @@ class ToolCallItem {
         t.contains('replace')) {
       return '编辑';
     }
+    if (t.contains('schedule') || t.contains('timer') || t.contains('cron')) {
+      return '定时';
+    }
     if (k.contains('search') ||
         k.contains('grep') ||
         k.contains('find') ||
@@ -72,6 +75,8 @@ class ToolCallItem {
         return Icons.description_outlined;
       case '编辑':
         return Icons.edit_note_rounded;
+      case '定时':
+        return Icons.timer_outlined;
       case '搜索':
         return Icons.manage_search_rounded;
       default:
@@ -149,19 +154,90 @@ class PendingAttachment {
 }
 
 class ActiveScheduleTimer {
-  final String id;
-  final String label;
-  final String prompt;
-  final DateTime endsAt;
-  final Timer timer;
+  final String id; // toolCallId for AGY tool timer, or local unique id
+  final bool isAgyTool;
+  String? taskId;
+  String prompt;
+  int? durationSeconds;
+  String? cronExpression;
+  final DateTime createdAt;
+  DateTime? fireAt;
+  bool triggered;
+  Timer? localTimer;
 
   ActiveScheduleTimer({
     required this.id,
-    required this.label,
+    this.isAgyTool = false,
+    this.taskId,
     required this.prompt,
-    required this.endsAt,
-    required this.timer,
+    this.durationSeconds,
+    this.cronExpression,
+    required this.createdAt,
+    this.fireAt,
+    this.triggered = false,
+    this.localTimer,
   });
+
+  bool get isCron => cronExpression != null && cronExpression!.isNotEmpty;
+
+  Duration get remaining {
+    if (fireAt == null) return Duration.zero;
+    final diff = fireAt!.difference(DateTime.now());
+    return diff.isNegative ? Duration.zero : diff;
+  }
+
+  double? get progress {
+    if (durationSeconds == null || durationSeconds! <= 0 || fireAt == null) {
+      return null;
+    }
+    final elapsed = DateTime.now().difference(createdAt).inMilliseconds;
+    return (elapsed / (durationSeconds! * 1000)).clamp(0.0, 1.0);
+  }
+}
+
+String formatCountdown(Duration d) {
+  final totalSec = d.inSeconds.clamp(0, 86400 * 30);
+  final h = totalSec ~/ 3600;
+  final m = (totalSec % 3600) ~/ 60;
+  final s = totalSec % 60;
+  if (h > 0) {
+    return '${h.toString().padLeft(2, '0')}:${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+  }
+  return '${m.toString().padLeft(2, '0')}:${s.toString().padLeft(2, '0')}';
+}
+
+String summarizeTools(List<ToolCallItem> tools) {
+  int read = 0, edit = 0, exec = 0, search = 0, sched = 0, other = 0;
+  for (final t in tools) {
+    switch (t.categoryLabel) {
+      case '读取':
+        read++;
+        break;
+      case '编辑':
+        edit++;
+        break;
+      case '终端':
+        exec++;
+        break;
+      case '搜索':
+        search++;
+        break;
+      case '定时':
+        sched++;
+        break;
+      default:
+        other++;
+        break;
+    }
+  }
+  final parts = <String>[];
+  if (read > 0) parts.add('$read 次读取');
+  if (edit > 0) parts.add('$edit 次修改');
+  if (exec > 0) parts.add('$exec 次命令');
+  if (search > 0) parts.add('$search 次搜索');
+  if (sched > 0) parts.add('$sched 次定时');
+  if (other > 0) parts.add('$other 次工具');
+  return parts.isEmpty ? '已调用 ${tools.length} 项工具' : parts.join(' · ');
 }
 
 class SlashCommandItem {

@@ -160,6 +160,218 @@ class MiniPeriodicKeycap extends StatelessWidget {
       ),
     );
   }
+
+  Widget _buildExpressiveCardsView({
+    required PrismPalette p,
+    required ModelFamily? focused,
+    required PeriodicElementSpec focusedSpec,
+  }) {
+    final claudeFams = <ModelFamily>[];
+    final geminiFams = <ModelFamily>[];
+    final otherFams = <ModelFamily>[];
+    final zValues = _elementByZ.values.map((e) => e.baseId).toSet();
+
+    for (final fam in _families) {
+      final s = '${fam.baseId} ${fam.displayName}'.toLowerCase();
+      if (s.contains('claude') ||
+          s.contains('opus') ||
+          s.contains('sonnet') ||
+          s.contains('haiku')) {
+        claudeFams.add(fam);
+      } else if (s.contains('gemini') || zValues.contains(fam.baseId)) {
+        geminiFams.add(fam);
+      } else {
+        otherFams.add(fam);
+      }
+    }
+
+    final sections = <(String, List<ModelFamily>)>[
+      if (geminiFams.isNotEmpty) ('Gemini & 光学元素系列', geminiFams),
+      if (claudeFams.isNotEmpty) ('Claude 理性与代码系列', claudeFams),
+      if (otherFams.isNotEmpty) ('编排器与扩展模型', otherFams),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var si = 0; si < sections.length; si++) ...[
+          if (si > 0) const SizedBox(height: 12),
+          Text(
+            sections[si].$1,
+            style: TextStyle(
+              color: p.textMuted,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 7),
+          LayoutBuilder(
+            builder: (ctx, constraints) {
+              final twoCols = constraints.maxWidth >= 460;
+              final itemW = twoCols
+                  ? (constraints.maxWidth - 8) / 2
+                  : constraints.maxWidth;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: sections[si].$2.map((fam) {
+                  final spec = classifyModelElement(
+                    fam.baseId,
+                    fam.displayName,
+                    p,
+                  );
+                  final isFocused = focused?.baseId == fam.baseId;
+                  final isLive = fam.variants.any(
+                    (v) => v.$2 == widget.meta.currentModel,
+                  );
+
+                  return SizedBox(
+                    width: itemW,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => _focusFamily(fam, closeIfSame: false),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isFocused
+                              ? spec.color.withAlpha(24)
+                              : p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: isFocused
+                                ? spec.color
+                                : (isLive
+                                    ? spec.color.withAlpha(130)
+                                    : p.borderEtched),
+                            width: isFocused ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            MiniPeriodicKeycap(
+                              modelId: fam.baseId,
+                              modelName: fam.displayName,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    fam.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _familySubtitle(fam, spec),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (fam.variants.length > 1)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: p.borderEtched),
+                                ),
+                                child: Text(
+                                  '${fam.variants.length} 档',
+                                  style: TextStyle(
+                                    fontFamily: 'JetBrainsMono',
+                                    color: p.textSecondary,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ),
+                            if (isLive) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.check_circle_rounded,
+                                size: 16,
+                                color: spec.color,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _PickerViewPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _PickerViewPill({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? p.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 13.5,
+              color: active ? Colors.white : p.textSecondary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? Colors.white : p.textSecondary,
+                fontSize: 11.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _PeriodicSlot {
@@ -324,6 +536,7 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
   ModelFamily? _focusedFamily;
   _PeriodicSlot? _inspectedBlindSlot;
   int _effortIndex = 0;
+  bool _showPeriodicTable = false;
 
   @override
   void initState() {
@@ -450,13 +663,13 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
         child: Container(
           decoration: BoxDecoration(
             color: p.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
             border: Border(top: BorderSide(color: p.border, width: 1)),
           ),
           child: SafeArea(
             top: false,
             child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(14, 10, 14, 16),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -465,7 +678,7 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                     child: Container(
                       width: 36,
                       height: 4,
-                      margin: const EdgeInsets.only(bottom: 10),
+                      margin: const EdgeInsets.only(bottom: 12),
                       decoration: BoxDecoration(
                         color: p.border,
                         borderRadius: BorderRadius.circular(2),
@@ -473,52 +686,97 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 0, 2, 10),
-                    child: Row(
+                    padding: const EdgeInsets.fromLTRB(2, 0, 2, 10),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(Icons.grid_view_rounded, size: 17, color: p.accent),
-                        const SizedBox(width: 8),
-                        Text(
-                          '标准二维元素周期表选择器',
-                          style: flexStyle(
-                            useFlex: useFlex,
-                            fontSize: 15,
-                            wght: 620,
-                            rond: 70,
-                            color: p.textPrimary,
-                          ),
-                        ),
-                        const Spacer(),
-                        if (widget.meta.tierName.isNotEmpty)
-                          Container(
-                            margin: const EdgeInsets.only(right: 6),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: p.accent.withAlpha(24),
-                              borderRadius: BorderRadius.circular(999),
-                              border: Border.all(color: p.accent.withAlpha(70)),
-                            ),
-                            child: Text(
-                              widget.meta.tierName,
-                              style: TextStyle(
-                                color: p.accent,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
+                        Row(
+                          children: [
+                            const ObsidianPrismLogo(size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                _showPeriodicTable
+                                    ? '元素周期表模型选择器'
+                                    : '模型与思考强度',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: flexStyle(
+                                  useFlex: useFlex,
+                                  fontSize: 16,
+                                  wght: 620,
+                                  rond: 70,
+                                  color: p.textPrimary,
+                                ),
                               ),
                             ),
+                            if (widget.meta.tierName.isNotEmpty)
+                              Container(
+                                margin: const EdgeInsets.only(right: 6),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.accent.withAlpha(24),
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(
+                                    color: p.accent.withAlpha(70),
+                                  ),
+                                ),
+                                child: Text(
+                                  widget.meta.tierName,
+                                  style: TextStyle(
+                                    color: p.accent,
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                            IconButton(
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 19,
+                                color: p.textMuted,
+                              ),
+                              onPressed: () => Navigator.pop(context),
+                              visualDensity: VisualDensity.compact,
+                              tooltip: '关闭',
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: Container(
+                            padding: const EdgeInsets.all(3),
+                            decoration: BoxDecoration(
+                              color: p.surfaceElevated,
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: p.borderEtched),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _PickerViewPill(
+                                  icon: Icons.auto_awesome_outlined,
+                                  label: '快捷卡片',
+                                  active: !_showPeriodicTable,
+                                  onTap: () => setState(
+                                    () => _showPeriodicTable = false,
+                                  ),
+                                ),
+                                _PickerViewPill(
+                                  icon: Icons.grid_view_rounded,
+                                  label: '元素周期表',
+                                  active: _showPeriodicTable,
+                                  onTap: () => setState(
+                                    () => _showPeriodicTable = true,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                        IconButton(
-                          icon: Icon(
-                            Icons.close_rounded,
-                            size: 18,
-                            color: p.textMuted,
-                          ),
-                          onPressed: () => Navigator.pop(context),
-                          visualDensity: VisualDensity.compact,
-                          tooltip: '关闭',
                         ),
                       ],
                     ),
@@ -534,7 +792,21 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                         ),
                       ),
                     )
-                  else ...[
+                  else if (!_showPeriodicTable) ...[
+                    _buildExpressiveCardsView(
+                      p: p,
+                      focused: focused,
+                      focusedSpec: focusedSpec,
+                    ),
+                    if (focused != null && focused.variants.length > 1) ...[
+                      const SizedBox(height: 12),
+                      _buildCosmicEffortCard(
+                        p: p,
+                        focused: focused,
+                        spec: focusedSpec,
+                      ),
+                    ],
+                  ] else ...[
                     // 18x7 Periodic Matrix Container (horizontally scrollable on narrow phones)
                     LayoutBuilder(
                       builder: (ctx, constraints) {
@@ -1208,6 +1480,218 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
             },
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildExpressiveCardsView({
+    required PrismPalette p,
+    required ModelFamily? focused,
+    required PeriodicElementSpec focusedSpec,
+  }) {
+    final claudeFams = <ModelFamily>[];
+    final geminiFams = <ModelFamily>[];
+    final otherFams = <ModelFamily>[];
+    final zValues = _elementByZ.values.map((e) => e.baseId).toSet();
+
+    for (final fam in _families) {
+      final s = '${fam.baseId} ${fam.displayName}'.toLowerCase();
+      if (s.contains('claude') ||
+          s.contains('opus') ||
+          s.contains('sonnet') ||
+          s.contains('haiku')) {
+        claudeFams.add(fam);
+      } else if (s.contains('gemini') || zValues.contains(fam.baseId)) {
+        geminiFams.add(fam);
+      } else {
+        otherFams.add(fam);
+      }
+    }
+
+    final sections = <(String, List<ModelFamily>)>[
+      if (geminiFams.isNotEmpty) ('Gemini & 光学元素系列', geminiFams),
+      if (claudeFams.isNotEmpty) ('Claude 理性与代码系列', claudeFams),
+      if (otherFams.isNotEmpty) ('编排器与扩展模型', otherFams),
+    ];
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var si = 0; si < sections.length; si++) ...[
+          if (si > 0) const SizedBox(height: 12),
+          Text(
+            sections[si].$1,
+            style: TextStyle(
+              color: p.textMuted,
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: 7),
+          LayoutBuilder(
+            builder: (ctx, constraints) {
+              final twoCols = constraints.maxWidth >= 460;
+              final itemW = twoCols
+                  ? (constraints.maxWidth - 8) / 2
+                  : constraints.maxWidth;
+              return Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: sections[si].$2.map((fam) {
+                  final spec = classifyModelElement(
+                    fam.baseId,
+                    fam.displayName,
+                    p,
+                  );
+                  final isFocused = focused?.baseId == fam.baseId;
+                  final isLive = fam.variants.any(
+                    (v) => v.$2 == widget.meta.currentModel,
+                  );
+
+                  return SizedBox(
+                    width: itemW,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => _focusFamily(fam, closeIfSame: false),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: isFocused
+                              ? spec.color.withAlpha(24)
+                              : p.surfaceElevated,
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(
+                            color: isFocused
+                                ? spec.color
+                                : (isLive
+                                    ? spec.color.withAlpha(130)
+                                    : p.borderEtched),
+                            width: isFocused ? 1.5 : 1,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            MiniPeriodicKeycap(
+                              modelId: fam.baseId,
+                              modelName: fam.displayName,
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    fam.displayName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    _familySubtitle(fam, spec),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (fam.variants.length > 1)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2.5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surface,
+                                  borderRadius: BorderRadius.circular(999),
+                                  border: Border.all(color: p.borderEtched),
+                                ),
+                                child: Text(
+                                  '${fam.variants.length} 档',
+                                  style: TextStyle(
+                                    fontFamily: 'JetBrainsMono',
+                                    color: p.textSecondary,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ),
+                            if (isLive) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.check_circle_rounded,
+                                size: 16,
+                                color: spec.color,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  );
+                }).toList(),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _PickerViewPill extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _PickerViewPill({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+        decoration: BoxDecoration(
+          color: active ? p.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(999),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              size: 13.5,
+              color: active ? Colors.white : p.textSecondary,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                color: active ? Colors.white : p.textSecondary,
+                fontSize: 11.5,
+                fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

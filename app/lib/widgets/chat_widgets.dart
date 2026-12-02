@@ -216,11 +216,16 @@ class _MessageBubbleState extends State<MessageBubble> {
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 590),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
           decoration: BoxDecoration(
             color: p.userBubble,
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: p.border),
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(22),
+              topRight: Radius.circular(6),
+              bottomLeft: Radius.circular(22),
+              bottomRight: Radius.circular(22),
+            ),
+            border: Border.all(color: p.borderEtched),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -596,12 +601,12 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
         ? '正在执行 · ${running.last.title}'
         : (failedCount > 0
             ? '调用了 ${tools.length} 项工具 · $failedCount 项失败'
-            : '已完成 ${tools.length} 项操作 · 点击查看明细');
+            : '${summarizeTools(tools)} · 点击查看明细');
 
     return Container(
       decoration: BoxDecoration(
         color: p.surface.withAlpha(185),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(
           color: hasRunning ? p.accent.withAlpha(90) : p.borderEtched,
         ),
@@ -610,7 +615,7 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(8),
+            borderRadius: BorderRadius.circular(16),
             onTap: () => setState(() => _expanded = !_expanded),
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6.5),
@@ -888,6 +893,8 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
       case '编辑':
         return const Color(0xFFD97757);
       case '读取':
+        return p.accent;
+      case '定时':
         return p.accent;
       case '搜索':
         return p.accentSecondary;

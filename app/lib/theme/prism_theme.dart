@@ -697,6 +697,103 @@ BoxDecoration prismSurfaceDecoration(
   );
 }
 
+/// Gemini 5.20 Neural Expressive flowing 4-stop gradient aura bar.
+/// Zero animation cost when [active] is false.
+class NeuralAuraBar extends StatefulWidget {
+  final bool active;
+
+  const NeuralAuraBar({super.key, required this.active});
+
+  @override
+  State<NeuralAuraBar> createState() => _NeuralAuraBarState();
+}
+
+class _NeuralAuraBarState extends State<NeuralAuraBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    );
+    if (widget.active) _ctrl.repeat();
+  }
+
+  @override
+  void didUpdateWidget(covariant NeuralAuraBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !_ctrl.isAnimating) {
+      _ctrl.repeat();
+    } else if (!widget.active && _ctrl.isAnimating) {
+      _ctrl.stop();
+      _ctrl.value = 0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.active) return const SizedBox.shrink();
+    return IgnorePointer(
+      child: AnimatedBuilder(
+        animation: _ctrl,
+        builder: (_, __) {
+          final shift = _ctrl.value * 2.0;
+          final flowGradient = LinearGradient(
+            begin: Alignment(-1.0 + shift, 0),
+            end: Alignment(1.0 + shift, 0),
+            tileMode: TileMode.mirror,
+            colors: const [
+              Color(0xFF4C8DF6),
+              Color(0xFF9B72CB),
+              Color(0xFFEA5A60),
+              Color(0xFFF2B84B),
+              Color(0xFF4C8DF6),
+            ],
+          );
+          final softTint = Color.lerp(
+            const Color(0xFF4C8DF6),
+            const Color(0xFF9B72CB),
+            (_ctrl.value - 0.5).abs() * 2.0,
+          )!;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                height: 2.5,
+                width: double.infinity,
+                decoration: BoxDecoration(gradient: flowGradient),
+              ),
+              Container(
+                height: 14,
+                width: double.infinity,
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      softTint.withAlpha(38),
+                      Colors.transparent,
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+}
+
 ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
   final isDark = p.brightness == Brightness.dark;
   final useFlex = font == AppFont.googleSansFlex;
@@ -793,14 +890,14 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       foregroundColor: p.textPrimary,
       elevation: 0,
       scrolledUnderElevation: 0,
-      toolbarHeight: 42,
+      toolbarHeight: 52,
       surfaceTintColor: Colors.transparent,
     ),
     cardTheme: CardThemeData(
       color: p.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(18),
         side: BorderSide(color: p.borderEtched, width: 1),
       ),
     ),
@@ -808,7 +905,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(24),
         side: BorderSide(color: p.border),
       ),
     ),
@@ -817,22 +914,22 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
         backgroundColor: p.accent,
         foregroundColor: Colors.white,
         elevation: 0,
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
+        shape: const StadiumBorder(),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: p.textPrimary,
         side: BorderSide(color: p.border),
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
+        shape: const StadiumBorder(),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: p.accent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -840,24 +937,24 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       fillColor: p.surfaceElevated,
       hintStyle: TextStyle(color: p.placeholder),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(color: p.borderEtched),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(color: p.borderEtched),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(16),
         borderSide: BorderSide(color: p.accent, width: 1.4),
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: isDark ? p.surfaceElevated : p.textPrimary,
       contentTextStyle: TextStyle(color: isDark ? p.textPrimary : Colors.white),
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
     ),
   );
 }

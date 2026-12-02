@@ -6,7 +6,7 @@ import '../theme/prism_theme.dart';
 import 'm3e_widgets.dart';
 
 /// Shared step checklist renderer used by both the inline [StepTrackerBar]
-/// and the right [AuxiliaryPane] panel.
+/// and the [AuxiliaryWorkbench] panel.
 class StepChecklistList extends StatelessWidget {
   final List<PlanStep> steps;
   final bool dense;
@@ -155,7 +155,7 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: BoxDecoration(
           color: p.surface,
-          borderRadius: BorderRadius.circular(10),
+          borderRadius: BorderRadius.circular(18),
           border: Border.all(color: p.borderEtched),
         ),
         child: Row(
@@ -229,12 +229,12 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      decoration: prismSurfaceDecoration(p, radius: 10),
+      decoration: prismSurfaceDecoration(p, radius: 18),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           InkWell(
-            borderRadius: BorderRadius.circular(10),
+            borderRadius: BorderRadius.circular(18),
             onTap: () => setState(() {
               _userToggled = true;
               _expanded = !_expanded;

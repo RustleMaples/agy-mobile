@@ -119,7 +119,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 children: [
                   const ObsidianPrismLogo(size: 18),
                   const SizedBox(width: 8),
-                  _sectionTitle(p, '外观风格 · OBSIDIAN PRISM v1.2'),
+                  _sectionTitle(p, '外观风格 · ANTIGRAVITY × GEMINI 5.20'),
                 ],
               ),
               const SizedBox(height: 10),
@@ -133,7 +133,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     MediaQuery.of(context).platformBrightness,
                   );
                   return InkWell(
-                    borderRadius: BorderRadius.circular(11),
+                    borderRadius: BorderRadius.circular(18),
                     onTap: () {
                       setState(() => _themeId = id);
                       widget.onThemeChanged(id);
@@ -143,7 +143,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       padding: const EdgeInsets.all(11),
                       decoration: BoxDecoration(
                         color: p.surface,
-                        borderRadius: BorderRadius.circular(11),
+                        borderRadius: BorderRadius.circular(18),
                         border: Border.all(
                           color: selected ? p.accent : p.borderEtched,
                           width: selected ? 1.5 : 1,
@@ -261,8 +261,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const SizedBox(height: 8),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                decoration: prismSurfaceDecoration(p, radius: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                decoration: prismSurfaceDecoration(p, radius: 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
@@ -298,8 +298,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ),
               const SizedBox(height: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-                decoration: prismSurfaceDecoration(p, radius: 10),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                decoration: prismSurfaceDecoration(p, radius: 18),
                 child: SwitchListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(
@@ -322,7 +322,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(14),
-                decoration: prismSurfaceDecoration(p, radius: 11),
+                decoration: prismSurfaceDecoration(p, radius: 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -387,7 +387,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(14),
-                decoration: prismSurfaceDecoration(p, radius: 11),
+                decoration: prismSurfaceDecoration(p, radius: 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -527,7 +527,7 @@ class _SettingsPageState extends State<SettingsPage> {
               const SizedBox(height: 8),
               Container(
                 padding: const EdgeInsets.all(14),
-                decoration: prismSurfaceDecoration(p, radius: 11),
+                decoration: prismSurfaceDecoration(p, radius: 18),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [

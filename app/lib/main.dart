@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core_client.dart';
@@ -15,9 +15,11 @@ import 'widgets/auxiliary_pane.dart';
 import 'widgets/chat_widgets.dart';
 import 'widgets/context_vial.dart';
 import 'widgets/desktop_sidebar.dart';
+import 'widgets/m3e_widgets.dart';
 import 'widgets/periodic_model_picker.dart';
 import 'widgets/step_tracker_bar.dart';
 import 'widgets/studio_home.dart';
+import 'widgets/timer_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -126,6 +128,7 @@ class WorkspaceShell extends StatefulWidget {
 }
 
 class _WorkspaceShellState extends State<WorkspaceShell> {
+  final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final _client = CoreClient();
   final _promptCtrl = TextEditingController();
   final _promptFocus = FocusNode();
@@ -135,6 +138,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _flushTimer;
   Timer? _phaseTicker;
+  Timer? _timerTicker;
 
   final StringBuffer _pendingTextBuf = StringBuffer();
   final StringBuffer _pendingThoughtBuf = StringBuffer();
@@ -164,7 +168,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   bool _loadingQuota = false;
   bool _sidebarCollapsed = false;
   bool _showAuxPane = false;
-  bool _showMascots = true;
+  int _auxTab = 0;
+  bool _showMascots = false;
   bool _showSlashMenu = false;
 
   DateTime? _phaseStartedAt;
@@ -189,8 +194,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   void dispose() {
     _flushTimer?.cancel();
     _phaseTicker?.cancel();
+    _timerTicker?.cancel();
     for (final t in _activeTimers) {
-      t.timer.cancel();
+      t.localTimer?.cancel();
     }
     _sub?.cancel();
     _promptCtrl.dispose();
@@ -220,7 +226,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     _savedModel = prefs.getString('saved_model');
     _savedMode = prefs.getString('saved_mode');
     _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
-    _showMascots = prefs.getBool('show_mascots') ?? true;
+    _showMascots = prefs.getBool('show_mascots') ?? false;
 
     _sub = _client.events.listen(_handleEvent);
     await _client.startDaemon();
@@ -290,6 +296,44 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     }
   }
 
+  Future<bool> _confirmInterruptIfNeeded(String actionLabel) async {
+    if (!_isStreaming && _activeTimers.isEmpty) return true;
+    final reasons = <String>[];
+    if (_isStreaming) reasons.add('AI 正在生成或调用工具');
+    if (_activeTimers.isNotEmpty) {
+      reasons.add('有 ${_activeTimers.length} 个定时任务正在运行');
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('当前会话仍在运行'),
+        content: Text(
+          '当前对话${reasons.join("，且")}。\n$actionLabel 将中断当前执行及定时器，确定继续吗？',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('留在当前对话'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认切换'),
+          ),
+        ],
+      ),
+    );
+    return ok == true;
+  }
+
+  void _clearAllTimers() {
+    for (final t in _activeTimers) {
+      t.localTimer?.cancel();
+    }
+    _activeTimers.clear();
+    _timerTicker?.cancel();
+    _timerTicker = null;
+  }
+
   Future<void> _startAcpSession({bool silent = false}) async {
     try {
       final meta = await _client.startSession(
@@ -301,6 +345,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _meta = meta;
         _messages.clear();
         _plan = const [];
+        _clearAllTimers();
         _hiddenHistoryCount = null;
         _currentSessionTitle = null;
       });
@@ -343,6 +388,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       await _startAcpSession();
       return;
     }
+    if (!await _confirmInterruptIfNeeded('新建对话')) return;
     try {
       final meta = await _client.newSession(workspace: _workspace);
       if (!mounted) return;
@@ -350,6 +396,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _meta = meta;
         _messages.clear();
         _plan = const [];
+        _clearAllTimers();
         _hiddenHistoryCount = null;
         _pendingPermission = null;
         _currentSessionTitle = null;
@@ -365,6 +412,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
   Future<void> _loadConversation(SessionSummary summary) async {
     if (_loadingHistory) return;
+    if (summary.sessionId == _meta.sessionId && _messages.isNotEmpty) return;
+    if (!await _confirmInterruptIfNeeded('切换历史对话')) return;
+
     setState(() => _loadingHistory = true);
     try {
       final snap = await _client.loadSession(
@@ -405,6 +455,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           ..clear()
           ..addAll(converted);
         _plan = snap.plan;
+        _clearAllTimers();
         _usageUsed = snap.usageUsed;
         _usageSize = snap.usageSize;
         _hiddenHistoryCount = snap.totalMessages > converted.length
@@ -448,9 +499,183 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     _activePhaseLabel = '';
   }
 
+  void _ensureTimerTicker() {
+    if (_timerTicker != null) return;
+    _timerTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _timerTicker?.cancel();
+        _timerTicker = null;
+        return;
+      }
+      if (_activeTimers.isEmpty) {
+        _timerTicker?.cancel();
+        _timerTicker = null;
+        return;
+      }
+      setState(() {
+        final now = DateTime.now();
+        for (final t in _activeTimers) {
+          if (t.isAgyTool &&
+              !t.isCron &&
+              t.fireAt != null &&
+              !now.isBefore(t.fireAt!)) {
+            t.triggered = true;
+          }
+        }
+      });
+      _notifyAux();
+    });
+  }
+
+  void _createLocalTimer(Duration dur, String prompt) {
+    if (!_status.sessionActive) {
+      _showSnack('请先启动 ACP 后再创建定时任务');
+      return;
+    }
+    final now = DateTime.now();
+    final id = 'local_${now.microsecondsSinceEpoch}';
+    final timer = Timer(dur, () {
+      if (!mounted) return;
+      _cancelTimer(id);
+      _sendPrompt(prompt);
+    });
+    setState(() {
+      _activeTimers.add(ActiveScheduleTimer(
+        id: id,
+        isAgyTool: false,
+        prompt: prompt,
+        durationSeconds: dur.inSeconds,
+        createdAt: now,
+        fireAt: now.add(dur),
+        localTimer: timer,
+      ));
+    });
+    _ensureTimerTicker();
+    _notifyAux();
+    _showSnack('已创建 ${formatCountdown(dur)} 后触发的定时任务');
+  }
+
+  void _cancelTimer(String id) {
+    final idx = _activeTimers.indexWhere((t) => t.id == id);
+    if (idx < 0) return;
+    setState(() {
+      _activeTimers[idx].localTimer?.cancel();
+      _activeTimers.removeAt(idx);
+      if (_activeTimers.isEmpty) {
+        _timerTicker?.cancel();
+        _timerTicker = null;
+      }
+    });
+    _notifyAux();
+  }
+
+  Map<String, dynamic>? _asJsonMap(dynamic raw) {
+    dynamic decoded = raw;
+    if (decoded is String) {
+      final trimmed = decoded.trim();
+      if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+        try {
+          decoded = jsonDecode(trimmed);
+        } catch (_) {}
+      }
+    }
+    if (decoded is Map) {
+      final m = Map<String, dynamic>.from(decoded);
+      if (m['args'] is Map) {
+        return Map<String, dynamic>.from(m['args'] as Map);
+      }
+      return m;
+    }
+    return null;
+  }
+
+  void _handleScheduleToolEvent(
+    String id,
+    String title,
+    dynamic rawIn,
+    dynamic rawOut,
+  ) {
+    final lowerTitle = title.toLowerCase();
+    final inMap = _asJsonMap(rawIn);
+
+    // Handle manage_task kill
+    if ((lowerTitle.contains('manage_task') ||
+            (inMap != null && inMap['Action']?.toString() == 'kill')) &&
+        inMap != null &&
+        inMap['Action']?.toString() == 'kill') {
+      final tid = inMap['TaskId']?.toString();
+      if (tid != null && tid.isNotEmpty) {
+        _activeTimers.removeWhere((t) => t.taskId == tid || t.id == tid);
+        if (_activeTimers.isEmpty) {
+          _timerTicker?.cancel();
+          _timerTicker = null;
+        }
+      }
+      return;
+    }
+
+    final isSchedule = lowerTitle.contains('schedule') ||
+        (inMap != null &&
+            (inMap.containsKey('DurationSeconds') ||
+                inMap.containsKey('CronExpression')));
+    if (!isSchedule) return;
+
+    int? durSec;
+    String? cronExpr;
+    String promptText = title;
+    if (inMap != null) {
+      final d = inMap['DurationSeconds'];
+      if (d is num) {
+        durSec = d.toInt();
+      } else if (d is String) {
+        durSec = int.tryParse(d);
+      }
+      final c = inMap['CronExpression']?.toString();
+      if (c != null && c.isNotEmpty) cronExpr = c;
+      final p = inMap['Prompt']?.toString();
+      if (p != null && p.isNotEmpty) promptText = p;
+    }
+
+    String? parsedTaskId;
+    if (rawOut != null) {
+      final outStr = rawOut.toString();
+      final match =
+          RegExp(r'task id:\s*([^\s\n"]+)', caseSensitive: false).firstMatch(outStr);
+      if (match != null) parsedTaskId = match.group(1);
+    }
+
+    final existingIdx = _activeTimers.indexWhere((t) => t.id == id);
+    if (existingIdx >= 0) {
+      final t = _activeTimers[existingIdx];
+      if (parsedTaskId != null) t.taskId = parsedTaskId;
+      if (promptText.isNotEmpty && promptText != title) t.prompt = promptText;
+      if (durSec != null && t.durationSeconds == null) {
+        t.durationSeconds = durSec;
+        t.fireAt = t.createdAt.add(Duration(seconds: durSec));
+      }
+      if (cronExpr != null) t.cronExpression = cronExpr;
+    } else if (durSec != null || cronExpr != null) {
+      final now = DateTime.now();
+      _activeTimers.add(ActiveScheduleTimer(
+        id: id,
+        isAgyTool: true,
+        taskId: parsedTaskId,
+        prompt: promptText,
+        durationSeconds: durSec,
+        cronExpression: cronExpr,
+        createdAt: now,
+        fireAt: durSec != null ? now.add(Duration(seconds: durSec)) : null,
+      ));
+      _ensureTimerTicker();
+    }
+  }
+
   String _toolPhaseLabel(String title, String? kind) {
     final k = (kind ?? '').toLowerCase();
     final t = title.toLowerCase();
+    if (t.contains('schedule') || t.contains('cron') || t.contains('timer')) {
+      return '正在配置定时任务: $title';
+    }
     if (k.contains('bash') ||
         k.contains('exec') ||
         t.contains('command') ||
@@ -625,7 +850,34 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       last.isStreaming = true;
       if (addText.isNotEmpty) last.text += addText;
       if (addThought.isNotEmpty) last.thought += addThought;
+
+      // Clear one-shot AGY timers that have already fired once reply resumes
+      if (_activeTimers.isNotEmpty) {
+        final now = DateTime.now();
+        _activeTimers.removeWhere(
+          (t) =>
+              t.isAgyTool &&
+              !t.isCron &&
+              t.fireAt != null &&
+              now.isAfter(t.fireAt!.subtract(const Duration(seconds: 2))),
+        );
+        if (_activeTimers.isEmpty) {
+          _timerTicker?.cancel();
+          _timerTicker = null;
+        }
+      }
     });
+    _notifyAux();
+  }
+
+  String? _formatRawPreview(dynamic val) {
+    if (val == null) return null;
+    if (val is Map || val is List) {
+      try {
+        return _clip(const JsonEncoder.withIndent('  ').convert(val), 1500);
+      } catch (_) {}
+    }
+    return _clip(val.toString(), 1500);
   }
 
   void _handleToolCallEvent(Map<String, dynamic> evt) {
@@ -633,8 +885,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final title = (evt['title'] ?? '工具调用').toString();
     final status = (evt['status'] ?? 'in_progress').toString();
     final kind = evt['kind']?.toString();
-    final rawIn = evt['raw_input']?.toString();
-    final rawOut = evt['raw_output']?.toString();
+    final rawInVal = evt['raw_input'];
+    final rawOutVal = evt['raw_output'];
+    final rawInPreview = _formatRawPreview(rawInVal);
+    final rawOutPreview = _formatRawPreview(rawOutVal);
 
     final lowerStatus = status.toLowerCase();
     final isDone = lowerStatus == 'completed' ||
@@ -661,8 +915,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         tools[idx].title = title;
         tools[idx].status = status;
         if (kind != null) tools[idx].kind = kind;
-        if (rawIn != null) tools[idx].rawInputPreview = _clip(rawIn, 1500);
-        if (rawOut != null) tools[idx].rawOutputPreview = _clip(rawOut, 1500);
+        if (rawInPreview != null) tools[idx].rawInputPreview = rawInPreview;
+        if (rawOutPreview != null) tools[idx].rawOutputPreview = rawOutPreview;
       } else {
         if (!isDone) {
           _startPhase(_toolPhaseLabel(title, kind), resetIfSame: true);
@@ -672,10 +926,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           title: title,
           status: status,
           kind: kind,
-          rawInputPreview: rawIn == null ? null : _clip(rawIn, 1500),
-          rawOutputPreview: rawOut == null ? null : _clip(rawOut, 1500),
+          rawInputPreview: rawInPreview,
+          rawOutputPreview: rawOutPreview,
         ));
       }
+      _handleScheduleToolEvent(id, title, rawInVal, rawOutVal);
     });
     _notifyAux();
   }
@@ -796,22 +1051,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           return true;
         }
         final prompt = parts.sublist(2).join(' ');
-        final id = DateTime.now().microsecondsSinceEpoch.toString();
-        final timer = Timer(dur, () {
-          if (!mounted) return;
-          setState(() => _activeTimers.removeWhere((t) => t.id == id));
-          _sendPrompt(prompt);
-        });
-        setState(() {
-          _activeTimers.add(ActiveScheduleTimer(
-            id: id,
-            label: '${parts[1]} · $prompt',
-            prompt: prompt,
-            endsAt: DateTime.now().add(dur),
-            timer: timer,
-          ));
-        });
-        _showSnack('已创建 ${parts[1]} 后执行的定时任务');
+        _createLocalTimer(dur, prompt);
         return true;
       case '/help':
         setState(() {
@@ -994,6 +1234,84 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     );
   }
 
+  void _openWorkbench({int? tab}) {
+    if (_quota.isEmpty && !_loadingQuota) {
+      unawaited(_refreshQuota());
+    }
+    final width = MediaQuery.of(context).size.width;
+    if (width >= 840) {
+      setState(() {
+        if (tab == null) {
+          _showAuxPane = !_showAuxPane;
+        } else if (_showAuxPane && _auxTab == tab) {
+          _showAuxPane = false;
+        } else {
+          _auxTab = tab;
+          _showAuxPane = true;
+        }
+      });
+      return;
+    }
+
+    final initialTab = tab ?? _auxTab;
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (sheetCtx) => SizedBox(
+        height: MediaQuery.of(context).size.height * 0.80,
+        child: ListenableBuilder(
+          listenable: _auxRevision,
+          builder: (_, __) => _buildWorkbenchWidget(
+            initialTab: initialTab,
+            isFloating: false,
+            onClose: () => Navigator.pop(sheetCtx),
+            onOpenVial: () {
+              Navigator.pop(sheetCtx);
+              _openContextQuotaSheet();
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorkbenchWidget({
+    required int initialTab,
+    required bool isFloating,
+    VoidCallback? onClose,
+    required VoidCallback onOpenVial,
+  }) {
+    final recentTools = _messages
+        .where((m) => m.role == 'agent' && m.toolCalls.isNotEmpty)
+        .expand((m) => m.toolCalls)
+        .toList()
+        .reversed
+        .toList();
+
+    return AuxiliaryWorkbench(
+      initialTab: initialTab,
+      plan: _plan,
+      quotaItems: _quota,
+      activeTimers: _activeTimers,
+      recentTools: recentTools,
+      usageUsed: _usageUsed,
+      usageSize: _usageSize,
+      quotaLoading: _loadingQuota,
+      quotaError: _quotaError,
+      isStreaming: _isStreaming,
+      activePhaseLabel: _activePhaseLabel,
+      isFloating: isFloating,
+      onRefreshQuota: _refreshQuota,
+      onOpenVial: onOpenVial,
+      onCompact: _confirmAndCompact,
+      onCancelTimer: _cancelTimer,
+      onCreateLocalTimer: _createLocalTimer,
+      onInspectTool: (t) => showToolInspectSheet(context, t),
+      onClose: onClose,
+    );
+  }
+
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -1065,6 +1383,166 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     }
   }
 
+  void _openComposerPlusSheet() {
+    HapticFeedback.selectionClick();
+    final p = PrismPalette.of(context);
+    final actions = [
+      (
+        icon: Icons.attach_file_rounded,
+        label: '图片与文件',
+        sub: '上传代码或截图',
+        onTap: _pickAttachments,
+      ),
+      (
+        icon: Icons.add_alarm_rounded,
+        label: '新建定时任务',
+        sub: '到点自动执行',
+        onTap: () => _openWorkbench(tab: 1),
+      ),
+      (
+        icon: Icons.bolt_rounded,
+        label: '快捷指令 /',
+        sub: '呼出斜杠命令',
+        onTap: () {
+          _promptCtrl.text = '/';
+          _promptCtrl.selection = TextSelection.fromPosition(
+            const TextPosition(offset: 1),
+          );
+          _promptFocus.requestFocus();
+          setState(() => _showSlashMenu = true);
+        },
+      ),
+      (
+        icon: Icons.science_outlined,
+        label: '配额与光学瓶',
+        sub: '512K 上下文视窗',
+        onTap: _openContextQuotaSheet,
+      ),
+      (
+        icon: Icons.folder_outlined,
+        label: '切换工作区',
+        sub: _workspace,
+        onTap: _promptChangeWorkspace,
+      ),
+      (
+        icon: Icons.tune_rounded,
+        label: '设置与环境',
+        sub: '主题 · Chroot · 认证',
+        onTap: _openSettings,
+      ),
+    ];
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      builder: (sheetCtx) => Container(
+        decoration: BoxDecoration(
+          color: p.surface,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          border: Border(top: BorderSide(color: p.border)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                    color: p.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                LayoutBuilder(
+                  builder: (ctx, c) {
+                    final cols = c.maxWidth >= 460 ? 3 : 2;
+                    final tileW = (c.maxWidth - 10 * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: actions.map((a) {
+                        return SizedBox(
+                          width: tileW,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: () {
+                              Navigator.pop(sheetCtx);
+                              a.onTap();
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: p.surfaceElevated,
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: p.borderEtched),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 32,
+                                    height: 32,
+                                    decoration: BoxDecoration(
+                                      color: p.accent.withAlpha(24),
+                                      borderRadius: BorderRadius.circular(11),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Icon(
+                                      a.icon,
+                                      size: 17,
+                                      color: p.accent,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 9),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Text(
+                                          a.label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                        Text(
+                                          a.sub,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textMuted,
+                                            fontSize: 10.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      }).toList(),
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   void _scrollToBottom() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scrollCtrl.hasClients) {
@@ -1078,153 +1556,148 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
-  String _resolveHeaderTitle() {
-    if (_currentSessionTitle != null && _currentSessionTitle!.isNotEmpty) {
-      return _currentSessionTitle!;
-    }
-    if (_meta.sessionId.isNotEmpty) {
-      final matched = _sessions
-          .where((s) => s.sessionId == _meta.sessionId)
-          .firstOrNull;
-      if (matched != null && matched.title.isNotEmpty) {
-        return matched.title;
-      }
-      return '新对话 · ${_meta.sessionId.substring(0, _meta.sessionId.length >= 6 ? 6 : _meta.sessionId.length)}';
-    }
-    return 'Antigravity 工作台';
-  }
-
   String _shortModeName(String raw) {
     final lower = raw.toLowerCase();
-    if (lower.contains('auto')) return '自动 auto';
-    if (lower.contains('plan')) return '规划 plan';
-    if (lower.contains('accept')) return '确认编辑';
+    if (lower.contains('auto')) return '自动';
+    if (lower.contains('plan')) return '规划';
+    if (lower.contains('accept')) return '确认';
     return raw.isEmpty ? '默认' : raw;
+  }
+
+  String? _compactQuotaSummary() {
+    final activeItem =
+        _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
+            _quota.where((q) => !q.disabled).firstOrNull;
+    if (activeItem == null || activeItem.percent == null) return null;
+    final pct = (activeItem.percent!.clamp(0.0, 1.0) * 100).round();
+    return '${activeItem.window == '5h' ? '5h ' : ''}$pct%';
   }
 
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
     final width = MediaQuery.of(context).size.width;
-    final showSidebar = width >= 760;
-    final showRightAux = width >= 960 && _showAuxPane;
+    final showRail = width >= 840;
+    final showFloatingWorkbench = showRail && _showAuxPane;
+    final activeModelName = _activeModelName();
+    final quotaBadge = _compactQuotaSummary();
 
-    final sidebar = DesktopSidebar(
-      status: _status,
-      meta: _meta,
-      sessions: _sessions,
-      loadingSessions: _loadingSessions,
-      collapsed: showSidebar ? _sidebarCollapsed : false,
-      activeTimers: _activeTimers,
-      onNewConversation: () {
-        if (!showSidebar) Navigator.of(context).maybePop();
-        _newConversation();
-      },
-      onRefreshSessions: _refreshSessions,
-      onSelectSession: (s) {
-        if (!showSidebar) Navigator.of(context).maybePop();
-        _loadConversation(s);
-      },
-      onChangeWorkspace: _promptChangeWorkspace,
-      onOpenSettings: () {
-        if (!showSidebar) Navigator.of(context).maybePop();
-        _openSettings();
-      },
-      onCancelTimer: (id) {
-        setState(() {
-          final idx = _activeTimers.indexWhere((t) => t.id == id);
-          if (idx >= 0) {
-            _activeTimers[idx].timer.cancel();
-            _activeTimers.removeAt(idx);
-          }
-        });
-      },
-      onToggleCollapse: showSidebar
-          ? () async {
-              final next = !_sidebarCollapsed;
-              setState(() => _sidebarCollapsed = next);
-              final prefs = await SharedPreferences.getInstance();
-              await prefs.setBool('sidebar_collapsed', next);
-            }
-          : null,
-    );
-
-    Widget buildAuxWidget({
-      required bool isFloating,
-      VoidCallback? onClose,
-      required VoidCallback onOpenVial,
-    }) {
-      final recentTools = _messages
-          .where((m) => m.role == 'agent' && m.toolCalls.isNotEmpty)
-          .expand((m) => m.toolCalls)
-          .toList()
-          .reversed
-          .toList();
-
-      return FloatingOverviewCard(
-        plan: _plan,
-        quotaItems: _quota,
-        recentTools: recentTools,
-        usageUsed: _usageUsed,
-        usageSize: _usageSize,
-        quotaLoading: _loadingQuota,
-        quotaError: _quotaError,
-        isFloating: isFloating,
-        onRefreshQuota: _refreshQuota,
-        onOpenVial: onOpenVial,
-        onInspectTool: (t) => showToolInspectSheet(context, t),
-        onClose: onClose,
+    Widget buildSidebarWidget({required bool isDrawer}) {
+      return DesktopSidebar(
+        status: _status,
+        meta: _meta,
+        sessions: _sessions,
+        loadingSessions: _loadingSessions,
+        collapsed: isDrawer ? false : _sidebarCollapsed,
+        isDrawer: isDrawer,
+        activeTimers: _activeTimers,
+        quotaBadgeText: quotaBadge,
+        onNewConversation: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _newConversation();
+        },
+        onRefreshSessions: _refreshSessions,
+        onSelectSession: (s) {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _loadConversation(s);
+        },
+        onChangeWorkspace: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _promptChangeWorkspace();
+        },
+        onOpenTimers: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _openWorkbench(tab: 1);
+        },
+        onOpenQuota: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _openContextQuotaSheet();
+        },
+        onOpenSettings: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _openSettings();
+        },
+        onCancelTimer: _cancelTimer,
+        onToggleCollapse: isDrawer
+            ? null
+            : () async {
+                final next = !_sidebarCollapsed;
+                setState(() => _sidebarCollapsed = next);
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('sidebar_collapsed', next);
+              },
       );
     }
 
     return Scaffold(
-      drawer: showSidebar ? null : Drawer(child: sidebar),
+      key: _scaffoldKey,
+      drawer: showRail ? null : Drawer(child: buildSidebarWidget(isDrawer: true)),
       appBar: AppBar(
-        toolbarHeight: 44,
+        toolbarHeight: 52,
         backgroundColor: p.bg,
         surfaceTintColor: Colors.transparent,
-        automaticallyImplyLeading: !showSidebar,
-        titleSpacing: showSidebar ? 14 : 0,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(1),
-          child: Divider(height: 1, color: p.borderEtched),
-        ),
+        automaticallyImplyLeading: false,
+        titleSpacing: showRail ? 14 : 6,
         title: Row(
           children: [
-            Flexible(
-              child: Text(
-                _resolveHeaderTitle(),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
+            if (!showRail)
+              IconButton(
+                icon: Icon(
+                  Icons.menu_rounded,
+                  size: 22,
                   color: p.textPrimary,
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w600,
                 ),
+                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+                tooltip: '导航菜单',
               ),
-            ),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-              decoration: BoxDecoration(
-                color: p.surface,
+            // Gemini 5.20 Top-Left Model & Thinking Effort Capsule
+            Flexible(
+              child: InkWell(
+                onTap: _openModelPicker,
                 borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: p.borderEtched),
-              ),
-              child: Text(
-                _workspace,
-                style: TextStyle(
-                  fontFamily: 'JetBrainsMono',
-                  color: p.textMuted,
-                  fontSize: 10,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(7, 5, 9, 5),
+                  decoration: BoxDecoration(
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: p.borderEtched),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MiniPeriodicKeycap(
+                        modelId: _meta.currentModel,
+                        modelName: activeModelName,
+                      ),
+                      const SizedBox(width: 7),
+                      Flexible(
+                        child: Text(
+                          activeModelName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 16,
+                        color: p.textMuted,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
             if (_loadingHistory) ...[
               const SizedBox(width: 10),
               SizedBox(
-                width: 13,
-                height: 13,
+                width: 14,
+                height: 14,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
                   color: p.accent,
@@ -1234,108 +1707,42 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           ],
         ),
         actions: [
-          _buildTopQuotaPill(p),
-          const SizedBox(width: 4),
-          if (_meta.tierName.isNotEmpty && width >= 720)
-            Container(
-              margin: const EdgeInsets.symmetric(vertical: 9),
-              padding: const EdgeInsets.symmetric(horizontal: 9),
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: p.borderEtched),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final c in kPrismSpectrum)
-                    Container(
-                      width: 4.5,
-                      height: 4.5,
-                      margin: const EdgeInsets.only(right: 3),
-                      decoration: BoxDecoration(
-                        color: c,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  const SizedBox(width: 2),
-                  Text(
-                    _meta.tierName,
-                    style: TextStyle(
-                      color: p.textSecondary,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ],
-              ),
-            ),
+          if (_activeTimers.isNotEmpty) ...[
+            _buildTopTimerPill(p),
+            const SizedBox(width: 5),
+          ],
+          _buildTopWorkbenchPill(p, quotaBadge, showFloatingWorkbench),
           if (!_status.sessionActive)
             Padding(
               padding: const EdgeInsets.only(left: 4),
               child: TextButton.icon(
                 onPressed: () => _startAcpSession(),
                 icon: const Icon(Icons.play_arrow_rounded, size: 17),
-                label: const Text('启动 ACP', style: TextStyle(fontSize: 12.5)),
+                label: const Text('启动', style: TextStyle(fontSize: 12.5)),
               ),
             ),
           IconButton(
             icon: Icon(
-              Icons.view_sidebar_outlined,
-              size: 19,
-              color: showRightAux ? p.accent : p.textSecondary,
+              Icons.add_comment_outlined,
+              size: 20,
+              color: p.textSecondary,
             ),
-            tooltip: '会话总览',
-            onPressed: () {
-              if (width >= 960) {
-                setState(() => _showAuxPane = !_showAuxPane);
-              } else {
-                if (_quota.isEmpty && !_loadingQuota) {
-                  unawaited(_refreshQuota());
-                }
-                showModalBottomSheet<void>(
-                  context: context,
-                  backgroundColor: Colors.transparent,
-                  isScrollControlled: true,
-                  builder: (sheetCtx) => SizedBox(
-                    height: MediaQuery.of(context).size.height * 0.78,
-                    child: ClipRRect(
-                      borderRadius: const BorderRadius.vertical(
-                        top: Radius.circular(18),
-                      ),
-                      child: ListenableBuilder(
-                        listenable: _auxRevision,
-                        builder: (_, __) => buildAuxWidget(
-                          isFloating: false,
-                          onClose: () => Navigator.pop(sheetCtx),
-                          onOpenVial: () {
-                            Navigator.pop(sheetCtx);
-                            _openContextQuotaSheet();
-                          },
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              }
-            },
+            onPressed: _newConversation,
+            tooltip: '新建对话',
           ),
-          IconButton(
-            icon: Icon(Icons.settings_outlined, size: 19, color: p.textSecondary),
-            onPressed: _openSettings,
-            tooltip: '设置与运行环境',
-          ),
+          const SizedBox(width: 4),
         ],
       ),
       body: Row(
         children: [
-          if (showSidebar) ...[
-            sidebar,
+          if (showRail) ...[
+            buildSidebarWidget(isDrawer: false),
             VerticalDivider(width: 1, color: p.borderEtched),
           ],
           Expanded(
             child: Stack(
               children: [
+                // Static optical ambient stage wash (zero CPU when idle)
                 Positioned.fill(
                   child: IgnorePointer(
                     child: DecoratedBox(
@@ -1360,6 +1767,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                 ),
                 Column(
                   children: [
+                    NeuralAuraBar(active: _isStreaming),
                     if (_hiddenHistoryCount != null && _hiddenHistoryCount! > 0)
                       Container(
                         width: double.infinity,
@@ -1386,9 +1794,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                               workspace: _workspace,
                               usageUsed: _usageUsed,
                               usageSize: _usageSize,
+                              activeTimerCount: _activeTimers.length,
                               useFlex: widget.appFont == AppFont.googleSansFlex,
                               onRefreshQuota: _refreshQuota,
                               onOpenVial: _openContextQuotaSheet,
+                              onOpenTimers: () => _openWorkbench(tab: 1),
                               onOpenModelPicker: _openModelPicker,
                               onSelectStarterPrompt: (prompt) {
                                 _promptCtrl.text = prompt;
@@ -1415,15 +1825,16 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                     if (_pendingPermission != null)
                       _buildPermissionBanner(p, _pendingPermission!),
                     if (_showSlashMenu) _buildSlashMenu(p),
-                    _buildComposer(p),
+                    _buildComposer(p, width),
                   ],
                 ),
-                if (showRightAux)
+                if (showFloatingWorkbench)
                   Positioned(
                     top: 10,
-                    right: 12,
+                    right: 14,
                     bottom: 16,
-                    child: buildAuxWidget(
+                    child: _buildWorkbenchWidget(
+                      initialTab: _auxTab,
                       isFloating: true,
                       onClose: () => setState(() => _showAuxPane = false),
                       onOpenVial: () {
@@ -1440,34 +1851,78 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     );
   }
 
-  Widget _buildTopQuotaPill(PrismPalette p) {
+  Widget _buildTopTimerPill(PrismPalette p) {
+    final first = _activeTimers.first;
+    final label = first.isCron
+        ? 'CRON'
+        : (first.triggered ? '触发中' : formatCountdown(first.remaining));
+    final countSuffix =
+        _activeTimers.length > 1 ? ' ·${_activeTimers.length}' : '';
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: InkWell(
+        onTap: () => _openWorkbench(tab: 1),
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: p.accent.withAlpha(24),
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: p.accent.withAlpha(90)),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PulseDot(color: p.accent, pulse: !first.triggered, size: 6),
+              const SizedBox(width: 5),
+              Text(
+                '$label$countSuffix',
+                style: TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  color: p.accent,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTopWorkbenchPill(
+    PrismPalette p,
+    String? quotaBadge,
+    bool active,
+  ) {
     final activeItem =
         _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
             _quota.where((q) => !q.disabled).firstOrNull;
-    final hasPct = activeItem != null && activeItem.percent != null;
-    final pct = hasPct ? activeItem.percent!.clamp(0.0, 1.0) : 0.0;
-    final Color dotColor = !hasPct
+    final pct = (activeItem?.percent ?? 1.0).clamp(0.0, 1.0);
+    final Color dotColor = activeItem == null
         ? p.textMuted
         : (pct <= 0.15
             ? p.danger
             : (pct <= 0.35 ? p.warning : p.success));
     final String label = _loadingQuota && _quota.isEmpty
         ? '查询中'
-        : (hasPct
-            ? '${activeItem.window == '5h' ? '5h ' : ''}${(pct * 100).round()}%'
-            : '配额');
+        : (quotaBadge ?? '工作台');
 
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.symmetric(vertical: 10),
       child: InkWell(
-        onTap: _openContextQuotaSheet,
+        onTap: () => _openWorkbench(tab: active ? null : 0),
         borderRadius: BorderRadius.circular(999),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
           decoration: BoxDecoration(
-            color: p.surface,
+            color: active ? p.accent.withAlpha(22) : p.surface,
             borderRadius: BorderRadius.circular(999),
-            border: Border.all(color: p.borderEtched),
+            border: Border.all(
+              color: active ? p.accent.withAlpha(95) : p.borderEtched,
+            ),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1495,7 +1950,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                 label,
                 style: TextStyle(
                   fontFamily: 'JetBrainsMono',
-                  color: hasPct ? p.textPrimary : p.textSecondary,
+                  color: active ? p.accent : p.textPrimary,
                   fontSize: 10.5,
                   fontWeight: FontWeight.w600,
                 ),
@@ -1514,10 +1969,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         constraints: const BoxConstraints(maxWidth: 790),
         child: Container(
           margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.all(13),
           decoration: BoxDecoration(
             color: p.surfaceElevated,
-            borderRadius: BorderRadius.circular(11),
+            borderRadius: BorderRadius.circular(18),
             border: Border.all(color: p.warning),
           ),
           child: Column(
@@ -1543,6 +1998,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
               Wrap(
                 spacing: 8,
                 runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   for (final opt in perm.options)
                     if (opt is Map)
@@ -1591,7 +2047,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         child: Container(
           margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
           constraints: const BoxConstraints(maxHeight: 220),
-          decoration: prismSurfaceDecoration(p, radius: 11, elevated: true),
+          decoration: prismSurfaceDecoration(p, radius: 18, elevated: true),
           child: ListView.builder(
             shrinkWrap: true,
             itemCount: matches.length,
@@ -1637,32 +2093,30 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     );
   }
 
-  Widget _buildComposer(PrismPalette p) {
-    final activeModelName = _activeModelName();
-    final wideToolbar = MediaQuery.of(context).size.width >= 420;
-
+  Widget _buildComposer(PrismPalette p, double viewportWidth) {
+    final wideToolbar = viewportWidth >= 400;
     final prismActive = _promptFocus.hasFocus || _isStreaming;
     final outerDecoration = prismActive
         ? BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(26),
             gradient: LinearGradient(
               colors: [
-                kPrismSpectrum[0].withAlpha(_isStreaming ? 170 : 120),
-                kPrismSpectrum[1].withAlpha(_isStreaming ? 170 : 120),
-                kPrismSpectrum[2].withAlpha(_isStreaming ? 150 : 95),
-                kPrismSpectrum[3].withAlpha(_isStreaming ? 150 : 95),
+                kPrismSpectrum[0].withAlpha(_isStreaming ? 175 : 120),
+                kPrismSpectrum[1].withAlpha(_isStreaming ? 175 : 120),
+                kPrismSpectrum[2].withAlpha(_isStreaming ? 155 : 95),
+                kPrismSpectrum[3].withAlpha(_isStreaming ? 155 : 95),
               ],
             ),
             boxShadow: [
               BoxShadow(
-                color: p.accent.withAlpha(_isStreaming ? 40 : 24),
-                blurRadius: 18,
+                color: p.accent.withAlpha(_isStreaming ? 45 : 24),
+                blurRadius: 20,
                 offset: const Offset(0, 6),
               ),
             ],
           )
         : BoxDecoration(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(26),
             color: p.border,
           );
 
@@ -1683,6 +2137,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                   activePhaseLabel: _activePhaseLabel,
                   phaseElapsed: _phaseElapsed,
                 ),
+                ActiveTimersStrip(
+                  timers: _activeTimers,
+                  onOpenPanel: () => _openWorkbench(tab: 1),
+                  onCancelTimer: _cancelTimer,
+                ),
                 Padding(
                   padding: EdgeInsets.only(top: _showMascots ? 12 : 0),
                   child: Stack(
@@ -1694,333 +2153,232 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                         decoration: outerDecoration,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: p.surface,
-                            borderRadius: BorderRadius.circular(13),
+                            color: p.surfaceElevated,
+                            borderRadius: BorderRadius.circular(25),
                           ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(13),
+                          child: Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 11, 10, 9),
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                PrismTopFilament(
-                                  leftFraction: 0.08,
-                                  widthFraction: 0.42,
-                                  opacity: prismActive ? 0.92 : 0.45,
-                                ),
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(12, 9, 10, 8),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (_attachments.isNotEmpty)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(bottom: 8),
-                                          child: SingleChildScrollView(
-                                            scrollDirection: Axis.horizontal,
+                                if (_attachments.isNotEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.only(bottom: 8),
+                                    child: SingleChildScrollView(
+                                      scrollDirection: Axis.horizontal,
+                                      child: Row(
+                                        children: _attachments
+                                            .asMap()
+                                            .entries
+                                            .map((entry) {
+                                          final idx = entry.key;
+                                          final att = entry.value;
+                                          return Container(
+                                            margin:
+                                                const EdgeInsets.only(right: 6),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 4,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: p.surface,
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border: Border.all(
+                                                  color: p.borderEtched),
+                                            ),
                                             child: Row(
-                                              children: _attachments
-                                                  .asMap()
-                                                  .entries
-                                                  .map((entry) {
-                                                final idx = entry.key;
-                                                final att = entry.value;
-                                                return Container(
-                                                  margin: const EdgeInsets.only(
-                                                    right: 6,
-                                                  ),
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 7,
-                                                    vertical: 4,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: p.surfaceElevated,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                if (att.isImage &&
+                                                    att.previewBytes != null)
+                                                  ClipRRect(
                                                     borderRadius:
                                                         BorderRadius.circular(
-                                                            8),
-                                                    border: Border.all(
-                                                        color: p.borderEtched),
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      if (att.isImage &&
-                                                          att.previewBytes !=
-                                                              null)
-                                                        ClipRRect(
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(4),
-                                                          child: Image.memory(
-                                                            att.previewBytes!,
-                                                            width: 22,
-                                                            height: 22,
-                                                            fit: BoxFit.cover,
-                                                          ),
-                                                        )
-                                                      else
-                                                        Icon(
-                                                          att.isBinary
-                                                              ? Icons
-                                                                  .insert_drive_file_outlined
-                                                              : Icons
-                                                                  .description_outlined,
-                                                          size: 15,
-                                                          color: p.accent,
-                                                        ),
-                                                      const SizedBox(width: 6),
-                                                      ConstrainedBox(
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                          maxWidth: 140,
-                                                        ),
-                                                        child: Text(
-                                                          att.name,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: TextStyle(
-                                                            color:
-                                                                p.textPrimary,
-                                                            fontSize: 11.5,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      GestureDetector(
-                                                        onTap: () => setState(
-                                                          () => _attachments
-                                                              .removeAt(idx),
-                                                        ),
-                                                        child: Icon(
-                                                          Icons.close_rounded,
-                                                          size: 14,
-                                                          color: p.textMuted,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                              }).toList(),
-                                            ),
-                                          ),
-                                        ),
-                                      TextField(
-                                        controller: _promptCtrl,
-                                        focusNode: _promptFocus,
-                                        minLines: 1,
-                                        maxLines: 6,
-                                        textInputAction:
-                                            TextInputAction.newline,
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 14.5,
-                                          height: 1.45,
-                                        ),
-                                        decoration: InputDecoration(
-                                          filled: false,
-                                          isDense: true,
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                            vertical: 4,
-                                          ),
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          hintText: _status.sessionActive
-                                              ? '向 Antigravity 提问，或输入 / 呼出指令…'
-                                              : '请先启动 ACP 或在设置页初始化环境…',
-                                          hintStyle: TextStyle(
-                                            color: p.placeholder,
-                                            fontSize: 14,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 8),
-                                      Row(
-                                        children: [
-                                          InkWell(
-                                            onTap: _openModelPicker,
-                                            borderRadius:
-                                                BorderRadius.circular(8),
-                                            child: Container(
-                                              height: 30,
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 7,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: p.surfaceElevated,
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                border: Border.all(
-                                                    color: p.borderEtched),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  MiniPeriodicKeycap(
-                                                    modelId:
-                                                        _meta.currentModel,
-                                                    modelName: activeModelName,
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  ConstrainedBox(
-                                                    constraints:
-                                                        const BoxConstraints(
-                                                      maxWidth: 120,
+                                                            6),
+                                                    child: Image.memory(
+                                                      att.previewBytes!,
+                                                      width: 22,
+                                                      height: 22,
+                                                      fit: BoxFit.cover,
                                                     ),
-                                                    child: Text(
-                                                      activeModelName,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: p.textPrimary,
-                                                        fontSize: 11.5,
-                                                        fontWeight:
-                                                            FontWeight.w500,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 2),
+                                                  )
+                                                else
                                                   Icon(
-                                                    Icons
-                                                        .keyboard_arrow_down_rounded,
+                                                    att.isBinary
+                                                        ? Icons
+                                                            .insert_drive_file_outlined
+                                                        : Icons
+                                                            .description_outlined,
                                                     size: 15,
+                                                    color: p.accent,
+                                                  ),
+                                                const SizedBox(width: 6),
+                                                ConstrainedBox(
+                                                  constraints:
+                                                      const BoxConstraints(
+                                                    maxWidth: 140,
+                                                  ),
+                                                  child: Text(
+                                                    att.name,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      color: p.textPrimary,
+                                                      fontSize: 11.5,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: 4),
+                                                GestureDetector(
+                                                  onTap: () => setState(
+                                                    () => _attachments
+                                                        .removeAt(idx),
+                                                  ),
+                                                  child: Icon(
+                                                    Icons.close_rounded,
+                                                    size: 14,
                                                     color: p.textMuted,
                                                   ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          if (_meta.modes.isNotEmpty &&
-                                              wideToolbar) ...[
-                                            InkWell(
-                                              onTap: _openModelPicker,
-                                              borderRadius:
-                                                  BorderRadius.circular(8),
-                                              child: Container(
-                                                height: 30,
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 8,
                                                 ),
-                                                decoration: BoxDecoration(
-                                                  color: p.surfaceElevated,
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                  border: Border.all(
-                                                      color: p.borderEtched),
-                                                ),
-                                                alignment: Alignment.center,
-                                                child: Text(
-                                                  _shortModeName(
-                                                      _meta.currentMode),
-                                                  style: TextStyle(
-                                                    color: p.textSecondary,
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w500,
-                                                  ),
-                                                ),
-                                              ),
+                                              ],
                                             ),
-                                            const SizedBox(width: 6),
-                                          ],
-                                          const Spacer(),
-                                          ContextRingButton(
-                                            usedTokens: _usageUsed,
-                                            maxTokens: _usageSize,
-                                            onTap: _openContextQuotaSheet,
-                                          ),
-                                          IconButton(
-                                            icon: Icon(
-                                              Icons.bolt_rounded,
-                                              size: 18,
-                                              color: _showSlashMenu
-                                                  ? p.accent
-                                                  : p.textMuted,
-                                            ),
-                                            onPressed: () {
-                                              if (_promptCtrl.text
-                                                  .startsWith('/')) {
-                                                _promptCtrl.clear();
-                                                setState(() =>
-                                                    _showSlashMenu = false);
-                                              } else {
-                                                _promptCtrl.text = '/';
-                                                _promptCtrl.selection =
-                                                    TextSelection.fromPosition(
-                                                  const TextPosition(offset: 1),
-                                                );
-                                                _promptFocus.requestFocus();
-                                                setState(
-                                                    () => _showSlashMenu = true);
-                                              }
-                                            },
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            tooltip: '快捷指令',
-                                          ),
-                                          IconButton(
-                                            icon: Icon(
-                                              Icons.attach_file_rounded,
-                                              size: 18,
-                                              color: p.textMuted,
-                                            ),
-                                            onPressed: _pickAttachments,
-                                            visualDensity:
-                                                VisualDensity.compact,
-                                            tooltip: '添加图片或文件',
-                                          ),
-                                          const SizedBox(width: 4),
-                                          GestureDetector(
-                                            onTap: _isStreaming
-                                                ? () {
-                                                    _client.cancelTurn();
-                                                    _stopPhaseTimer();
-                                                    setState(() =>
-                                                        _isStreaming = false);
-                                                  }
-                                                : () => _sendPrompt(),
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                  milliseconds: 180),
-                                              curve: Curves.easeOutCubic,
-                                              width: 34,
-                                              height: 34,
-                                              decoration: BoxDecoration(
-                                                color: _isStreaming
-                                                    ? p.danger
-                                                    : p.sendButtonBg,
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                  _isStreaming ? 10 : 17,
-                                                ),
-                                              ),
-                                              child: Icon(
-                                                _isStreaming
-                                                    ? Icons.stop_rounded
-                                                    : Icons.arrow_upward_rounded,
-                                                color: _isStreaming
-                                                    ? Colors.white
-                                                    : p.sendButtonFg,
-                                                size: 18,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
+                                          );
+                                        }).toList(),
                                       ),
-                                    ],
+                                    ),
                                   ),
+                                TextField(
+                                  controller: _promptCtrl,
+                                  focusNode: _promptFocus,
+                                  minLines: 1,
+                                  maxLines: 6,
+                                  textInputAction: TextInputAction.newline,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 15,
+                                    height: 1.45,
+                                  ),
+                                  decoration: InputDecoration(
+                                    filled: false,
+                                    isDense: true,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 4,
+                                      vertical: 4,
+                                    ),
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    hintText: _status.sessionActive
+                                        ? '向 Antigravity 提问，或输入 / 呼出指令…'
+                                        : '请先启动 ACP 或在设置页初始化环境…',
+                                    hintStyle: TextStyle(
+                                      color: p.placeholder,
+                                      fontSize: 14.5,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    // Gemini 5.20 `+` Expressive Action Sheet trigger
+                                    InkWell(
+                                      onTap: _openComposerPlusSheet,
+                                      borderRadius: BorderRadius.circular(999),
+                                      child: Container(
+                                        width: 34,
+                                        height: 34,
+                                        decoration: BoxDecoration(
+                                          color: p.selectionWash,
+                                          shape: BoxShape.circle,
+                                          border:
+                                              Border.all(color: p.borderEtched),
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Icon(
+                                          Icons.add_rounded,
+                                          size: 19,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    if (_meta.modes.isNotEmpty &&
+                                        wideToolbar) ...[
+                                      InkWell(
+                                        onTap: _openModelPicker,
+                                        borderRadius:
+                                            BorderRadius.circular(999),
+                                        child: Container(
+                                          height: 30,
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: p.surface,
+                                            borderRadius:
+                                                BorderRadius.circular(999),
+                                            border: Border.all(
+                                                color: p.borderEtched),
+                                          ),
+                                          alignment: Alignment.center,
+                                          child: Text(
+                                            _shortModeName(_meta.currentMode),
+                                            style: TextStyle(
+                                              color: p.textSecondary,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ],
+                                    ContextRingButton(
+                                      usedTokens: _usageUsed,
+                                      maxTokens: _usageSize,
+                                      onTap: _openContextQuotaSheet,
+                                    ),
+                                    const Spacer(),
+                                    GestureDetector(
+                                      onTap: () {
+                                        HapticFeedback.lightImpact();
+                                        if (_isStreaming) {
+                                          _client.cancelTurn();
+                                          _stopPhaseTimer();
+                                          setState(() => _isStreaming = false);
+                                        } else {
+                                          _sendPrompt();
+                                        }
+                                      },
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 180),
+                                        curve: Curves.easeOutCubic,
+                                        width: 38,
+                                        height: 38,
+                                        decoration: BoxDecoration(
+                                          color: _isStreaming
+                                              ? p.danger
+                                              : p.sendButtonBg,
+                                          borderRadius: BorderRadius.circular(
+                                            _isStreaming ? 12 : 19,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          _isStreaming
+                                              ? Icons.stop_rounded
+                                              : Icons.arrow_upward_rounded,
+                                          color: _isStreaming
+                                              ? Colors.white
+                                              : p.sendButtonFg,
+                                          size: 20,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ],
                             ),
@@ -2030,7 +2388,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       if (_showMascots)
                         const Positioned(
                           top: -15,
-                          right: 20,
+                          right: 22,
                           child: PixelCompanions(),
                         ),
                     ],
