@@ -87,7 +87,7 @@ extension AppFontMeta on AppFont {
 const List<Color> kPrismSpectrum = [
   Color(0xFF4C8DF6), // Cobalt
   Color(0xFF9B72CB), // Iris
-  Color(0xFFD96570), // Coral
+  Color(0xFFEA5A60), // Coral
   Color(0xFFF2B84B), // Amber
 ];
 
@@ -144,11 +144,17 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   final Color surfaceElevated;
   final Color surfaceHover;
   final Color codeBg;
+  final Color codeHeaderBg;
   final Color userBubble;
   final Color border;
   final Color borderEtched;
   final Color specular;
   final Color selectionWash;
+  final Color ambientGlowA;
+  final Color ambientGlowB;
+  final List<Color> heatLevels;
+  final Color sendButtonBg;
+  final Color sendButtonFg;
   final Color accent;
   final Color accentSecondary;
   final Color textPrimary;
@@ -170,11 +176,17 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     required this.surfaceElevated,
     required this.surfaceHover,
     required this.codeBg,
+    required this.codeHeaderBg,
     required this.userBubble,
     required this.border,
     required this.borderEtched,
     required this.specular,
     required this.selectionWash,
+    required this.ambientGlowA,
+    required this.ambientGlowB,
+    required this.heatLevels,
+    required this.sendButtonBg,
+    required this.sendButtonFg,
     required this.accent,
     required this.accentSecondary,
     required this.textPrimary,
@@ -202,11 +214,24 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     surfaceElevated: Color(0xFF1C1C21),
     surfaceHover: Color(0xFF24242B),
     codeBg: Color(0xFF09090B),
+    codeHeaderBg: Color(0x08FFFFFF),
     userBubble: Color(0xFF19191F),
     border: Color(0x1DFFFFFF),
     borderEtched: Color(0x13FFFFFF),
     specular: Color(0x18FFFFFF),
     selectionWash: Color(0x12FFFFFF),
+    ambientGlowA: Color(0xFF4C8DF6),
+    ambientGlowB: Color(0xFF9B72CB),
+    heatLevels: [
+      Color(0x0AFFFFFF),
+      Color(0x335B89D6),
+      Color(0x61668ED6),
+      Color(0x947686DA),
+      Color(0xC78A7EDE),
+      Color(0xF0B0A2F0),
+    ],
+    sendButtonBg: Color(0xFFF2F2F5),
+    sendButtonFg: Color(0xFF0E0E11),
     accent: Color(0xFF5B89D6),
     accentSecondary: Color(0xFF9B72CB),
     textPrimary: Color(0xFFF2F2F5),
@@ -230,11 +255,24 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     surfaceElevated: Color(0xFF22201D),
     surfaceHover: Color(0xFF2A2824),
     codeBg: Color(0xFF0F0F0E),
+    codeHeaderBg: Color(0x09F5F0E6),
     userBubble: Color(0xFF23211E),
     border: Color(0x1DF5F0E6),
     borderEtched: Color(0x13F5F0E6),
     specular: Color(0x17FFFAF2),
     selectionWash: Color(0x12F5F0E6),
+    ambientGlowA: Color(0xFFD97757),
+    ambientGlowB: Color(0xFFC28A52),
+    heatLevels: [
+      Color(0x0EF5F0E6),
+      Color(0x3DD97757),
+      Color(0x70D97757),
+      Color(0xA8D97757),
+      Color(0xFFD97757),
+      Color(0xFFEC9A7E),
+    ],
+    sendButtonBg: Color(0xFFF2EFE9),
+    sendButtonFg: Color(0xFF141413),
     accent: Color(0xFFD97757),
     accentSecondary: Color(0xFFC28A52),
     textPrimary: Color(0xFFF2EFE9),
@@ -258,11 +296,24 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     surfaceElevated: Color(0xFFEDF2F9),
     surfaceHover: Color(0xFFE1E9F4),
     codeBg: Color(0xFFEDF2F9),
+    codeHeaderBg: Color(0x090F172A),
     userBubble: Color(0xFFEAF1FB),
     border: Color(0x1D0F172A),
     borderEtched: Color(0x120F172A),
     specular: Color(0xF5FFFFFF),
     selectionWash: Color(0x100F172A),
+    ambientGlowA: Color(0xFF4C8DF6),
+    ambientGlowB: Color(0xFF9B72CB),
+    heatLevels: [
+      Color(0x0E0F172A),
+      Color(0x382563EB),
+      Color(0x6B2563EB),
+      Color(0x9E4F46E5),
+      Color(0xD17C3AED),
+      Color(0xFF6D28D9),
+    ],
+    sendButtonBg: Color(0xFF0F172A),
+    sendButtonFg: Color(0xFFFFFFFF),
     accent: Color(0xFF2563EB),
     accentSecondary: Color(0xFF7C3AED),
     textPrimary: Color(0xFF0F172A),
@@ -286,11 +337,24 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     surfaceElevated: Color(0xFFF1EEE5),
     surfaceHover: Color(0xFFE5E0D3),
     codeBg: Color(0xFFEFEAE0),
+    codeHeaderBg: Color(0x092A2014),
     userBubble: Color(0xFFEFECE2),
     border: Color(0x1F2A2014),
     borderEtched: Color(0x152A2014),
     specular: Color(0xF5FFFFFF),
     selectionWash: Color(0x102A2014),
+    ambientGlowA: Color(0xFFC96442),
+    ambientGlowB: Color(0xFFF2B84B),
+    heatLevels: [
+      Color(0x0E2A2014),
+      Color(0x38C96442),
+      Color(0x70C96442),
+      Color(0xADC96442),
+      Color(0xFFC96442),
+      Color(0xFFAB4E30),
+    ],
+    sendButtonBg: Color(0xFF181715),
+    sendButtonFg: Color(0xFFFFFFFF),
     accent: Color(0xFFC96442),
     accentSecondary: Color(0xFFB07428),
     textPrimary: Color(0xFF181715),
@@ -331,11 +395,17 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     Color? surfaceElevated,
     Color? surfaceHover,
     Color? codeBg,
+    Color? codeHeaderBg,
     Color? userBubble,
     Color? border,
     Color? borderEtched,
     Color? specular,
     Color? selectionWash,
+    Color? ambientGlowA,
+    Color? ambientGlowB,
+    List<Color>? heatLevels,
+    Color? sendButtonBg,
+    Color? sendButtonFg,
     Color? accent,
     Color? accentSecondary,
     Color? textPrimary,
@@ -357,11 +427,17 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       surfaceElevated: surfaceElevated ?? this.surfaceElevated,
       surfaceHover: surfaceHover ?? this.surfaceHover,
       codeBg: codeBg ?? this.codeBg,
+      codeHeaderBg: codeHeaderBg ?? this.codeHeaderBg,
       userBubble: userBubble ?? this.userBubble,
       border: border ?? this.border,
       borderEtched: borderEtched ?? this.borderEtched,
       specular: specular ?? this.specular,
       selectionWash: selectionWash ?? this.selectionWash,
+      ambientGlowA: ambientGlowA ?? this.ambientGlowA,
+      ambientGlowB: ambientGlowB ?? this.ambientGlowB,
+      heatLevels: heatLevels ?? this.heatLevels,
+      sendButtonBg: sendButtonBg ?? this.sendButtonBg,
+      sendButtonFg: sendButtonFg ?? this.sendButtonFg,
       accent: accent ?? this.accent,
       accentSecondary: accentSecondary ?? this.accentSecondary,
       textPrimary: textPrimary ?? this.textPrimary,
@@ -380,6 +456,9 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   @override
   PrismPalette lerp(covariant ThemeExtension<PrismPalette>? other, double t) {
     if (other is! PrismPalette) return this;
+    final nHeat = heatLevels.length < other.heatLevels.length
+        ? heatLevels.length
+        : other.heatLevels.length;
     return PrismPalette(
       brightness: t < 0.5 ? brightness : other.brightness,
       bg: Color.lerp(bg, other.bg, t)!,
@@ -388,11 +467,20 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       surfaceElevated: Color.lerp(surfaceElevated, other.surfaceElevated, t)!,
       surfaceHover: Color.lerp(surfaceHover, other.surfaceHover, t)!,
       codeBg: Color.lerp(codeBg, other.codeBg, t)!,
+      codeHeaderBg: Color.lerp(codeHeaderBg, other.codeHeaderBg, t)!,
       userBubble: Color.lerp(userBubble, other.userBubble, t)!,
       border: Color.lerp(border, other.border, t)!,
       borderEtched: Color.lerp(borderEtched, other.borderEtched, t)!,
       specular: Color.lerp(specular, other.specular, t)!,
       selectionWash: Color.lerp(selectionWash, other.selectionWash, t)!,
+      ambientGlowA: Color.lerp(ambientGlowA, other.ambientGlowA, t)!,
+      ambientGlowB: Color.lerp(ambientGlowB, other.ambientGlowB, t)!,
+      heatLevels: List<Color>.generate(
+        nHeat,
+        (i) => Color.lerp(heatLevels[i], other.heatLevels[i], t)!,
+      ),
+      sendButtonBg: Color.lerp(sendButtonBg, other.sendButtonBg, t)!,
+      sendButtonFg: Color.lerp(sendButtonFg, other.sendButtonFg, t)!,
       accent: Color.lerp(accent, other.accent, t)!,
       accentSecondary: Color.lerp(accentSecondary, other.accentSecondary, t)!,
       textPrimary: Color.lerp(textPrimary, other.textPrimary, t)!,
@@ -405,6 +493,175 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
       poolGemini: Color.lerp(poolGemini, other.poolGemini, t)!,
       poolPro: Color.lerp(poolPro, other.poolPro, t)!,
       poolClaude: Color.lerp(poolClaude, other.poolClaude, t)!,
+    );
+  }
+}
+
+/// Custom-painted faceted triangular Obsidian Prism A-mark (matched to `brand-mark-svg.js`).
+class ObsidianPrismLogo extends StatelessWidget {
+  final double size;
+
+  const ObsidianPrismLogo({super.key, this.size = 24});
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: Size.square(size),
+      painter: const _ObsidianPrismLogoPainter(),
+    );
+  }
+}
+
+class _ObsidianPrismLogoPainter extends CustomPainter {
+  const _ObsidianPrismLogoPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width;
+    final rrect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(0, 0, s, s),
+      Radius.circular(s * 0.24),
+    );
+
+    // Outer obsidian bezel
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF2D3A54), Color(0xFF12151E)],
+        ).createShader(Rect.fromLTWH(0, 0, s, s)),
+    );
+    canvas.drawRRect(
+      rrect.deflate(s * 0.04),
+      Paint()..color = const Color(0xFF12151E),
+    );
+
+    final cx = s * 0.50;
+    final topY = s * 0.20;
+    final botY = s * 0.76;
+    final leftX = s * 0.21;
+    final rightX = s * 0.79;
+    final coreY = s * 0.51;
+
+    // Dark obsidian core silhouette
+    final corePath = Path()
+      ..moveTo(cx, topY)
+      ..lineTo(rightX, botY)
+      ..lineTo(leftX, botY)
+      ..close();
+    canvas.drawPath(corePath, Paint()..color = const Color(0xFF1E293B));
+
+    // Ice-blue upper-left facet + white lower-left facet
+    final icePath = Path()
+      ..moveTo(cx, topY)
+      ..lineTo(s * 0.34, s * 0.56)
+      ..lineTo(s * 0.48, coreY * 0.82)
+      ..close();
+    canvas.drawPath(icePath, Paint()..color = const Color(0xFFDCEBFF));
+
+    final whiteLeft = Path()
+      ..moveTo(s * 0.34, s * 0.56)
+      ..lineTo(s * 0.40, botY)
+      ..lineTo(leftX, botY)
+      ..close();
+    canvas.drawPath(whiteLeft, Paint()..color = Colors.white);
+
+    // Cobalt upper-right refraction beam
+    final blueFacet = Path()
+      ..moveTo(cx, topY)
+      ..lineTo(s * 0.68, s * 0.46)
+      ..lineTo(cx, coreY)
+      ..close();
+    canvas.drawPath(blueFacet, Paint()..color = const Color(0xFF4285F4));
+
+    // Iris prism transition wedge
+    final irisFacet = Path()
+      ..moveTo(s * 0.62, s * 0.36)
+      ..lineTo(s * 0.68, s * 0.46)
+      ..lineTo(cx, coreY)
+      ..close();
+    canvas.drawPath(irisFacet, Paint()..color = const Color(0xFF9B72CB));
+
+    // Coral spectrum slice
+    final redFacet = Path()
+      ..moveTo(cx, coreY)
+      ..lineTo(s * 0.68, s * 0.46)
+      ..lineTo(rightX, botY * 0.90)
+      ..close();
+    canvas.drawPath(redFacet, Paint()..color = const Color(0xFFEA4335));
+
+    // Amber bottom-right dispersion wedge
+    final amberFacet = Path()
+      ..moveTo(cx, coreY)
+      ..lineTo(rightX, botY * 0.90)
+      ..lineTo(rightX, botY)
+      ..lineTo(s * 0.63, botY)
+      ..close();
+    canvas.drawPath(amberFacet, Paint()..color = const Color(0xFFFBBC04));
+
+    // Central white 4-point spark
+    final starR = s * 0.055;
+    final star = Path()
+      ..moveTo(cx, coreY - starR * 1.4)
+      ..quadraticBezierTo(cx, coreY, cx + starR * 1.4, coreY)
+      ..quadraticBezierTo(cx, coreY, cx, coreY + starR * 1.4)
+      ..quadraticBezierTo(cx, coreY, cx - starR * 1.4, coreY)
+      ..quadraticBezierTo(cx, coreY, cx, coreY - starR * 1.4)
+      ..close();
+    canvas.drawPath(star, Paint()..color = Colors.white);
+  }
+
+  @override
+  bool shouldRepaint(covariant _ObsidianPrismLogoPainter oldDelegate) => false;
+}
+
+/// Obsidian Prism razor-thin 1px Google 4-stop top edge specular filament.
+class PrismTopFilament extends StatelessWidget {
+  final double leftFraction;
+  final double widthFraction;
+  final double opacity;
+
+  const PrismTopFilament({
+    super.key,
+    this.leftFraction = 0.08,
+    this.widthFraction = 0.40,
+    this.opacity = 0.72,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final a = (opacity.clamp(0.0, 1.0) * 255).round();
+    return IgnorePointer(
+      child: LayoutBuilder(
+        builder: (ctx, constraints) {
+          final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 400.0;
+          final left = maxW * leftFraction;
+          final width = maxW * widthFraction;
+          return Align(
+            alignment: Alignment.topLeft,
+            child: Container(
+              margin: EdgeInsets.only(left: left),
+              width: width,
+              height: 1.2,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    Colors.transparent,
+                    const Color(0xFF4C8DF6).withAlpha(a),
+                    const Color(0xFF9B72CB).withAlpha(a),
+                    const Color(0xFFEA5A60).withAlpha(a),
+                    const Color(0xFFF2B84B).withAlpha(a),
+                    Colors.transparent,
+                  ],
+                  stops: const [0.0, 0.22, 0.48, 0.72, 0.88, 1.0],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }
@@ -470,7 +727,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
     displaySmall: flexStyle(
       useFlex: useFlex,
       fontSize: 28,
-      wght: 560,
+      wght: 540,
       rond: 80,
       wdth: 102,
       color: p.textPrimary,
@@ -499,7 +756,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
     bodyLarge: TextStyle(
       fontFamily: font.fontFamily,
       fontSize: 15,
-      height: 1.6,
+      height: 1.65,
       color: p.textPrimary,
     ),
     bodyMedium: TextStyle(
@@ -536,7 +793,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       foregroundColor: p.textPrimary,
       elevation: 0,
       scrolledUnderElevation: 0,
-      toolbarHeight: 46,
+      toolbarHeight: 42,
       surfaceTintColor: Colors.transparent,
     ),
     cardTheme: CardThemeData(

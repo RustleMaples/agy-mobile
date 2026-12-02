@@ -11,10 +11,12 @@ class SettingsPage extends StatefulWidget {
   final bool skipPermissions;
   final PrismThemeId themeId;
   final AppFont appFont;
+  final bool showMascots;
   final List<String> logs;
   final String? loginUrl;
   final ValueChanged<PrismThemeId> onThemeChanged;
   final ValueChanged<AppFont> onFontChanged;
+  final ValueChanged<bool> onShowMascotsChanged;
   final ValueChanged<String> onWorkspaceChanged;
   final ValueChanged<bool> onSkipPermissionsChanged;
   final VoidCallback onRefreshStatus;
@@ -28,10 +30,12 @@ class SettingsPage extends StatefulWidget {
     required this.skipPermissions,
     required this.themeId,
     required this.appFont,
+    required this.showMascots,
     required this.logs,
     required this.loginUrl,
     required this.onThemeChanged,
     required this.onFontChanged,
+    required this.onShowMascotsChanged,
     required this.onWorkspaceChanged,
     required this.onSkipPermissionsChanged,
     required this.onRefreshStatus,
@@ -47,11 +51,19 @@ class _SettingsPageState extends State<SettingsPage> {
   final _authCodeCtrl = TextEditingController();
   final _cmdCtrl = TextEditingController();
   bool _busy = false;
+  late PrismThemeId _themeId;
+  late AppFont _appFont;
+  late bool _showMascots;
+  late bool _skipPermissions;
 
   @override
   void initState() {
     super.initState();
     _wsCtrl = TextEditingController(text: widget.workspace);
+    _themeId = widget.themeId;
+    _appFont = widget.appFont;
+    _showMascots = widget.showMascots;
+    _skipPermissions = widget.skipPermissions;
   }
 
   @override
@@ -83,7 +95,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
-    final useFlex = widget.appFont == AppFont.googleSansFlex;
+    final useFlex = _appFont == AppFont.googleSansFlex;
 
     return Scaffold(
       appBar: AppBar(
@@ -103,20 +115,29 @@ class _SettingsPageState extends State<SettingsPage> {
           child: ListView(
             padding: const EdgeInsets.all(16),
             children: [
-              _sectionTitle(p, '外观风格 · OBSIDIAN PRISM'),
+              Row(
+                children: [
+                  const ObsidianPrismLogo(size: 18),
+                  const SizedBox(width: 8),
+                  _sectionTitle(p, '外观风格 · OBSIDIAN PRISM v1.2'),
+                ],
+              ),
               const SizedBox(height: 10),
               Wrap(
                 spacing: 10,
                 runSpacing: 10,
                 children: PrismThemeId.values.map((id) {
-                  final selected = id == widget.themeId;
+                  final selected = id == _themeId;
                   final preview = PrismPalette.resolve(
                     id,
                     MediaQuery.of(context).platformBrightness,
                   );
                   return InkWell(
                     borderRadius: BorderRadius.circular(11),
-                    onTap: () => widget.onThemeChanged(id),
+                    onTap: () {
+                      setState(() => _themeId = id);
+                      widget.onThemeChanged(id);
+                    },
                     child: Container(
                       width: 172,
                       padding: const EdgeInsets.all(11),
@@ -218,11 +239,14 @@ class _SettingsPageState extends State<SettingsPage> {
                 spacing: 8,
                 runSpacing: 8,
                 children: AppFont.values.map((f) {
-                  final selected = f == widget.appFont;
+                  final selected = f == _appFont;
                   return ChoiceChip(
                     label: Text(f.label),
                     selected: selected,
-                    onSelected: (_) => widget.onFontChanged(f),
+                    onSelected: (_) {
+                      setState(() => _appFont = f);
+                      widget.onFontChanged(f);
+                    },
                     selectedColor: p.accent.withAlpha(36),
                     backgroundColor: p.surface,
                     side: BorderSide(
@@ -243,14 +267,14 @@ class _SettingsPageState extends State<SettingsPage> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      widget.appFont.subtitle,
+                      _appFont.subtitle,
                       style: TextStyle(color: p.textMuted, fontSize: 11.5),
                     ),
                     const SizedBox(height: 4),
                     RichText(
                       text: TextSpan(
                         style: TextStyle(
-                          fontFamily: widget.appFont.fontFamily,
+                          fontFamily: _appFont.fontFamily,
                           color: p.textPrimary,
                           fontSize: 13.5,
                         ),
@@ -270,6 +294,27 @@ class _SettingsPageState extends State<SettingsPage> {
                       ),
                     ),
                   ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                decoration: prismSurfaceDecoration(p, radius: 10),
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    '输入框像素桌宠伴侣',
+                    style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+                  ),
+                  subtitle: Text(
+                    '在输入框右上缘展示静态 8-bit 像素伙伴（零后台动画开销）',
+                    style: TextStyle(color: p.textMuted, fontSize: 11.5),
+                  ),
+                  value: _showMascots,
+                  onChanged: (v) {
+                    setState(() => _showMascots = v);
+                    widget.onShowMascotsChanged(v);
+                  },
                 ),
               ),
               const SizedBox(height: 22),
@@ -300,8 +345,11 @@ class _SettingsPageState extends State<SettingsPage> {
                         '启动 agy acp 时附加 --dangerously-skip-permissions',
                         style: TextStyle(color: p.textMuted, fontSize: 12),
                       ),
-                      value: widget.skipPermissions,
-                      onChanged: widget.onSkipPermissionsChanged,
+                      value: _skipPermissions,
+                      onChanged: (v) {
+                        setState(() => _skipPermissions = v);
+                        widget.onSkipPermissionsChanged(v);
+                      },
                     ),
                     const SizedBox(height: 8),
                     Row(

@@ -17,6 +17,7 @@ import 'widgets/context_vial.dart';
 import 'widgets/desktop_sidebar.dart';
 import 'widgets/periodic_model_picker.dart';
 import 'widgets/step_tracker_bar.dart';
+import 'widgets/studio_home.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -162,7 +163,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   bool _loadingHistory = false;
   bool _loadingQuota = false;
   bool _sidebarCollapsed = false;
-  bool _showAuxPane = true;
+  bool _showAuxPane = false;
+  bool _showMascots = true;
   bool _showSlashMenu = false;
 
   DateTime? _phaseStartedAt;
@@ -218,6 +220,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     _savedModel = prefs.getString('saved_model');
     _savedMode = prefs.getString('saved_mode');
     _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
+    _showMascots = prefs.getBool('show_mascots') ?? true;
 
     _sub = _client.events.listen(_handleEvent);
     await _client.startDaemon();
@@ -928,6 +931,47 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     );
   }
 
+  String _activeModelName() {
+    return _meta.models
+            .where((m) => m.id == _meta.currentModel)
+            .map((m) => m.name)
+            .firstOrNull ??
+        (_meta.currentModel.isNotEmpty ? _meta.currentModel : '选择模型');
+  }
+
+  Future<void> _confirmAndCompact() async {
+    if (_isStreaming) {
+      _showSnack('当前正在生成回复，请等待本轮完成后再压缩上下文');
+      return;
+    }
+    if (_messages.isEmpty) {
+      _showSnack('当前暂无可压缩的对话内容');
+      return;
+    }
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('确认压缩上下文？'),
+        content: const Text(
+          '将向当前会话发送 /compact，把较早对话归档为摘要以释放上下文空间。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确认压缩'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await _sendPrompt('/compact');
+    }
+  }
+
   void _openContextQuotaSheet() {
     if (_quota.isEmpty && !_loadingQuota) {
       unawaited(_refreshQuota());
@@ -938,11 +982,15 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       getUsedTokens: () => _usageUsed,
       getMaxTokens: () => _usageSize,
       getTierName: () => _meta.tierName,
+      getModelName: _activeModelName,
+      getModelId: () => _meta.currentModel,
+      getWorkspace: () => _workspace,
+      isStreaming: () => _isStreaming,
       getQuotaItems: () => _quota,
       isQuotaLoading: () => _loadingQuota,
       getQuotaError: () => _quotaError,
       onRefreshQuota: _refreshQuota,
-      onCompact: () => _sendPrompt('/compact'),
+      onCompact: _confirmAndCompact,
     );
   }
 
@@ -956,10 +1004,16 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           skipPermissions: _skipPermissions,
           themeId: widget.themeId,
           appFont: widget.appFont,
+          showMascots: _showMascots,
           logs: _logs,
           loginUrl: _loginUrl,
           onThemeChanged: widget.onThemeChanged,
           onFontChanged: widget.onFontChanged,
+          onShowMascotsChanged: (v) async {
+            setState(() => _showMascots = v);
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool('show_mascots', v);
+          },
           onWorkspaceChanged: (ws) async {
             if (ws.isEmpty) return;
             setState(() => _workspace = ws);
@@ -1095,7 +1149,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           : null,
     );
 
-    Widget buildAuxWidget() {
+    Widget buildAuxWidget({
+      required bool isFloating,
+      VoidCallback? onClose,
+      required VoidCallback onOpenVial,
+    }) {
       final recentTools = _messages
           .where((m) => m.role == 'agent' && m.toolCalls.isNotEmpty)
           .expand((m) => m.toolCalls)
@@ -1103,7 +1161,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           .reversed
           .toList();
 
-      return AuxiliaryPane(
+      return FloatingOverviewCard(
         plan: _plan,
         quotaItems: _quota,
         recentTools: recentTools,
@@ -1111,15 +1169,20 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         usageSize: _usageSize,
         quotaLoading: _loadingQuota,
         quotaError: _quotaError,
+        isFloating: isFloating,
         onRefreshQuota: _refreshQuota,
-        onCompact: () => _sendPrompt('/compact'),
+        onOpenVial: onOpenVial,
         onInspectTool: (t) => showToolInspectSheet(context, t),
+        onClose: onClose,
       );
     }
 
     return Scaffold(
       drawer: showSidebar ? null : Drawer(child: sidebar),
       appBar: AppBar(
+        toolbarHeight: 44,
+        backgroundColor: p.bg,
+        surfaceTintColor: Colors.transparent,
         automaticallyImplyLeading: !showSidebar,
         titleSpacing: showSidebar ? 14 : 0,
         bottom: PreferredSize(
@@ -1135,7 +1198,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   color: p.textPrimary,
-                  fontSize: 14,
+                  fontSize: 13.5,
                   fontWeight: FontWeight.w600,
                 ),
               ),
@@ -1171,9 +1234,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           ],
         ),
         actions: [
-          if (_meta.tierName.isNotEmpty && width >= 600)
+          _buildTopQuotaPill(p),
+          const SizedBox(width: 4),
+          if (_meta.tierName.isNotEmpty && width >= 720)
             Container(
-              margin: const EdgeInsets.symmetric(vertical: 10),
+              margin: const EdgeInsets.symmetric(vertical: 9),
               padding: const EdgeInsets.symmetric(horizontal: 9),
               decoration: BoxDecoration(
                 color: p.surface,
@@ -1220,7 +1285,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
               size: 19,
               color: showRightAux ? p.accent : p.textSecondary,
             ),
-            tooltip: '配额与计划面板',
+            tooltip: '会话总览',
             onPressed: () {
               if (width >= 960) {
                 setState(() => _showAuxPane = !_showAuxPane);
@@ -1232,7 +1297,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                   context: context,
                   backgroundColor: Colors.transparent,
                   isScrollControlled: true,
-                  builder: (_) => SizedBox(
+                  builder: (sheetCtx) => SizedBox(
                     height: MediaQuery.of(context).size.height * 0.78,
                     child: ClipRRect(
                       borderRadius: const BorderRadius.vertical(
@@ -1240,9 +1305,13 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       ),
                       child: ListenableBuilder(
                         listenable: _auxRevision,
-                        builder: (_, __) => SizedBox(
-                          width: double.infinity,
-                          child: buildAuxWidget(),
+                        builder: (_, __) => buildAuxWidget(
+                          isFloating: false,
+                          onClose: () => Navigator.pop(sheetCtx),
+                          onOpenVial: () {
+                            Navigator.pop(sheetCtx);
+                            _openContextQuotaSheet();
+                          },
                         ),
                       ),
                     ),
@@ -1265,212 +1334,170 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             VerticalDivider(width: 1, color: p.borderEtched),
           ],
           Expanded(
-            child: Column(
+            child: Stack(
               children: [
-                if (_hiddenHistoryCount != null && _hiddenHistoryCount! > 0)
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 5,
-                    ),
-                    color: p.surface,
-                    child: Text(
-                      '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
-                      style: TextStyle(color: p.textMuted, fontSize: 11),
-                      textAlign: TextAlign.center,
-                    ),
-                  ),
-                Expanded(
-                  child: _messages.isEmpty
-                      ? _buildStudioHome(p)
-                      : SelectionArea(
-                          child: ListView.builder(
-                            controller: _scrollCtrl,
-                            cacheExtent: 600,
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                            itemCount: _messages.length,
-                            itemBuilder: (ctx, i) => MessageBubble(
-                              key: ValueKey(_messages[i].id),
-                              message: _messages[i],
-                              onInspectTool: (t) =>
-                                  showToolInspectSheet(context, t),
-                            ),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: RadialGradient(
+                          center: const Alignment(-0.75, -0.82),
+                          radius: 1.15,
+                          colors: [p.ambientGlowA, Colors.transparent],
+                        ),
+                      ),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: RadialGradient(
+                            center: const Alignment(0.85, 0.78),
+                            radius: 1.05,
+                            colors: [p.ambientGlowB, Colors.transparent],
                           ),
                         ),
+                      ),
+                    ),
+                  ),
                 ),
-                if (_pendingPermission != null)
-                  _buildPermissionBanner(p, _pendingPermission!),
-                if (_showSlashMenu) _buildSlashMenu(p),
-                _buildComposer(p),
+                Column(
+                  children: [
+                    if (_hiddenHistoryCount != null && _hiddenHistoryCount! > 0)
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 5,
+                        ),
+                        color: p.surface,
+                        child: Text(
+                          '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
+                          style: TextStyle(color: p.textMuted, fontSize: 11),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    Expanded(
+                      child: _messages.isEmpty
+                          ? StudioHome(
+                              status: _status,
+                              meta: _meta,
+                              sessions: _sessions,
+                              quotaItems: _quota,
+                              quotaLoading: _loadingQuota,
+                              quotaError: _quotaError,
+                              workspace: _workspace,
+                              usageUsed: _usageUsed,
+                              usageSize: _usageSize,
+                              useFlex: widget.appFont == AppFont.googleSansFlex,
+                              onRefreshQuota: _refreshQuota,
+                              onOpenVial: _openContextQuotaSheet,
+                              onOpenModelPicker: _openModelPicker,
+                              onSelectStarterPrompt: (prompt) {
+                                _promptCtrl.text = prompt;
+                                _promptFocus.requestFocus();
+                              },
+                              onOpenSettings: _openSettings,
+                            )
+                          : SelectionArea(
+                              child: ListView.builder(
+                                controller: _scrollCtrl,
+                                cacheExtent: 600,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 14),
+                                itemCount: _messages.length,
+                                itemBuilder: (ctx, i) => MessageBubble(
+                                  key: ValueKey(_messages[i].id),
+                                  message: _messages[i],
+                                  onInspectTool: (t) =>
+                                      showToolInspectSheet(context, t),
+                                ),
+                              ),
+                            ),
+                    ),
+                    if (_pendingPermission != null)
+                      _buildPermissionBanner(p, _pendingPermission!),
+                    if (_showSlashMenu) _buildSlashMenu(p),
+                    _buildComposer(p),
+                  ],
+                ),
+                if (showRightAux)
+                  Positioned(
+                    top: 10,
+                    right: 12,
+                    bottom: 16,
+                    child: buildAuxWidget(
+                      isFloating: true,
+                      onClose: () => setState(() => _showAuxPane = false),
+                      onOpenVial: () {
+                        setState(() => _showAuxPane = false);
+                        _openContextQuotaSheet();
+                      },
+                    ),
+                  ),
               ],
             ),
           ),
-          if (showRightAux) ...[
-            VerticalDivider(width: 1, color: p.borderEtched),
-            buildAuxWidget(),
-          ],
         ],
       ),
     );
   }
 
-  Widget _buildStudioHome(PrismPalette p) {
-    final useFlex = widget.appFont == AppFont.googleSansFlex;
-    final quickPrompts = const [
-      (
-        icon: Icons.architecture_rounded,
-        title: '项目结构梳理',
-        subtitle: '浏览工作区代码架构并总结核心模块',
-        prompt: '请帮我分析当前工作区的文件结构与核心架构',
-      ),
-      (
-        icon: Icons.checklist_rtl_rounded,
-        title: '分步实现计划',
-        subtitle: '拆解开发需求并开启实时分步进度追踪',
-        prompt: '请为接下来的开发任务制定分步计划并逐步执行',
-      ),
-      (
-        icon: Icons.bug_report_outlined,
-        title: '诊断日志排查',
-        subtitle: '快速检查编译报错、崩溃日志或性能瓶颈',
-        prompt: '请检查最近的报错与日志，定位问题并给出修复方案',
-      ),
-      (
-        icon: Icons.terminal_rounded,
-        title: '运行检查命令',
-        subtitle: '在 Chroot 环境中运行构建、Git 或状态诊断',
-        prompt: '检查当前 git 状态并运行基础环境测试',
-      ),
-    ];
+  Widget _buildTopQuotaPill(PrismPalette p) {
+    final activeItem =
+        _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
+            _quota.where((q) => !q.disabled).firstOrNull;
+    final hasPct = activeItem != null && activeItem.percent != null;
+    final pct = hasPct ? activeItem.percent!.clamp(0.0, 1.0) : 0.0;
+    final Color dotColor = !hasPct
+        ? p.textMuted
+        : (pct <= 0.15
+            ? p.danger
+            : (pct <= 0.35 ? p.warning : p.success));
+    final String label = _loadingQuota && _quota.isEmpty
+        ? '查询中'
+        : (hasPct
+            ? '${activeItem.window == '5h' ? '5h ' : ''}${(pct * 100).round()}%'
+            : '配额');
 
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 680),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: InkWell(
+        onTap: _openContextQuotaSheet,
+        borderRadius: BorderRadius.circular(999),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(999),
+            border: Border.all(color: p.borderEtched),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 40,
-                    height: 40,
-                    decoration: BoxDecoration(
-                      gradient: const LinearGradient(
-                        colors: [Color(0xFF4C8DF6), Color(0xFF9B72CB)],
-                        begin: Alignment.topLeft,
-                        end: Alignment.bottomRight,
-                      ),
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    child: const Icon(
-                      Icons.auto_awesome,
-                      color: Colors.white,
-                      size: 20,
-                    ),
+              if (_loadingQuota && _quota.isEmpty)
+                SizedBox(
+                  width: 9,
+                  height: 9,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 1.5,
+                    color: p.accent,
                   ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: Text(
-                      _status.sessionActive
-                          ? '准备好开始新任务了'
-                          : '欢迎使用 AGY Mobile',
-                      style: flexStyle(
-                        useFlex: useFlex,
-                        fontSize: 24,
-                        wght: 580,
-                        rond: 80,
-                        wdth: 102,
-                        color: p.textPrimary,
-                      ),
-                    ),
+                )
+              else
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: dotColor,
+                    shape: BoxShape.circle,
                   ),
-                ],
-              ),
-              const SizedBox(height: 10),
-              Text(
-                _status.sessionActive
-                    ? '当前工作区 $_workspace 已通过 ACP 连接，选择下方快捷场景或直接输入指令。'
-                    : '请前往设置页挂载 Ubuntu Chroot、登录 Google 账号并启动 ACP 会话。',
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 13.5,
-                  height: 1.5,
                 ),
-              ),
-              const SizedBox(height: 18),
-              // Monolithic Etched Glass Bento Grid
-              Container(
-                decoration: prismSurfaceDecoration(p, radius: 12),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    IntrinsicHeight(
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _BentoQuickTile(
-                              icon: quickPrompts[0].icon,
-                              title: quickPrompts[0].title,
-                              subtitle: quickPrompts[0].subtitle,
-                              onTap: () {
-                                _promptCtrl.text = quickPrompts[0].prompt;
-                                _promptFocus.requestFocus();
-                              },
-                            ),
-                          ),
-                          VerticalDivider(width: 1, color: p.borderEtched),
-                          Expanded(
-                            child: _BentoQuickTile(
-                              icon: quickPrompts[1].icon,
-                              title: quickPrompts[1].title,
-                              subtitle: quickPrompts[1].subtitle,
-                              onTap: () {
-                                _promptCtrl.text = quickPrompts[1].prompt;
-                                _promptFocus.requestFocus();
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Divider(height: 1, color: p.borderEtched),
-                    IntrinsicHeight(
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: _BentoQuickTile(
-                              icon: quickPrompts[2].icon,
-                              title: quickPrompts[2].title,
-                              subtitle: quickPrompts[2].subtitle,
-                              onTap: () {
-                                _promptCtrl.text = quickPrompts[2].prompt;
-                                _promptFocus.requestFocus();
-                              },
-                            ),
-                          ),
-                          VerticalDivider(width: 1, color: p.borderEtched),
-                          Expanded(
-                            child: _BentoQuickTile(
-                              icon: quickPrompts[3].icon,
-                              title: quickPrompts[3].title,
-                              subtitle: quickPrompts[3].subtitle,
-                              onTap: () {
-                                if (_status.sessionActive) {
-                                  _promptCtrl.text = quickPrompts[3].prompt;
-                                  _promptFocus.requestFocus();
-                                } else {
-                                  _openSettings();
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  color: hasPct ? p.textPrimary : p.textSecondary,
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ],
@@ -1593,6 +1620,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       TextPosition(offset: _promptCtrl.text.length),
                     );
                     setState(() => _showSlashMenu = false);
+                  } else if (item.command == '/compact') {
+                    _promptCtrl.clear();
+                    setState(() => _showSlashMenu = false);
+                    _confirmAndCompact();
                   } else {
                     _promptCtrl.text = item.command;
                     _sendPrompt();
@@ -1607,11 +1638,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   }
 
   Widget _buildComposer(PrismPalette p) {
-    final activeModelName = _meta.models
-            .where((m) => m.id == _meta.currentModel)
-            .map((m) => m.name)
-            .firstOrNull ??
-        (_meta.currentModel.isNotEmpty ? _meta.currentModel : '选择模型');
+    final activeModelName = _activeModelName();
+    final wideToolbar = MediaQuery.of(context).size.width >= 420;
 
     final prismActive = _promptFocus.hasFocus || _isStreaming;
     final outerDecoration = prismActive
@@ -1655,336 +1683,362 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                   activePhaseLabel: _activePhaseLabel,
                   phaseElapsed: _phaseElapsed,
                 ),
-                AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.all(1.1),
-                  decoration: outerDecoration,
-                  child: Container(
-                    padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
-                    decoration: BoxDecoration(
-                      color: p.surface,
-                      borderRadius: BorderRadius.circular(13),
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_attachments.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: SingleChildScrollView(
-                              scrollDirection: Axis.horizontal,
-                              child: Row(
-                                children:
-                                    _attachments.asMap().entries.map((entry) {
-                                  final idx = entry.key;
-                                  final att = entry.value;
-                                  return Container(
-                                    margin: const EdgeInsets.only(right: 6),
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 7,
-                                      vertical: 4,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: p.surfaceElevated,
-                                      borderRadius: BorderRadius.circular(8),
-                                      border: Border.all(color: p.borderEtched),
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        if (att.isImage &&
-                                            att.previewBytes != null)
-                                          ClipRRect(
-                                            borderRadius:
-                                                BorderRadius.circular(4),
-                                            child: Image.memory(
-                                              att.previewBytes!,
-                                              width: 22,
-                                              height: 22,
-                                              fit: BoxFit.cover,
-                                            ),
-                                          )
-                                        else
-                                          Icon(
-                                            att.isBinary
-                                                ? Icons.insert_drive_file_outlined
-                                                : Icons.description_outlined,
-                                            size: 15,
-                                            color: p.accent,
-                                          ),
-                                        const SizedBox(width: 6),
-                                        ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 140,
-                                          ),
-                                          child: Text(
-                                            att.name,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: p.textPrimary,
-                                              fontSize: 11.5,
+                Padding(
+                  padding: EdgeInsets.only(top: _showMascots ? 12 : 0),
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      AnimatedContainer(
+                        duration: const Duration(milliseconds: 200),
+                        padding: const EdgeInsets.all(1.1),
+                        decoration: outerDecoration,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: p.surface,
+                            borderRadius: BorderRadius.circular(13),
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(13),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                PrismTopFilament(
+                                  leftFraction: 0.08,
+                                  widthFraction: 0.42,
+                                  opacity: prismActive ? 0.92 : 0.45,
+                                ),
+                                Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(12, 9, 10, 8),
+                                  child: Column(
+                                    mainAxisSize: MainAxisSize.min,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                                      if (_attachments.isNotEmpty)
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(bottom: 8),
+                                          child: SingleChildScrollView(
+                                            scrollDirection: Axis.horizontal,
+                                            child: Row(
+                                              children: _attachments
+                                                  .asMap()
+                                                  .entries
+                                                  .map((entry) {
+                                                final idx = entry.key;
+                                                final att = entry.value;
+                                                return Container(
+                                                  margin: const EdgeInsets.only(
+                                                    right: 6,
+                                                  ),
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 7,
+                                                    vertical: 4,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: p.surfaceElevated,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                    border: Border.all(
+                                                        color: p.borderEtched),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      if (att.isImage &&
+                                                          att.previewBytes !=
+                                                              null)
+                                                        ClipRRect(
+                                                          borderRadius:
+                                                              BorderRadius
+                                                                  .circular(4),
+                                                          child: Image.memory(
+                                                            att.previewBytes!,
+                                                            width: 22,
+                                                            height: 22,
+                                                            fit: BoxFit.cover,
+                                                          ),
+                                                        )
+                                                      else
+                                                        Icon(
+                                                          att.isBinary
+                                                              ? Icons
+                                                                  .insert_drive_file_outlined
+                                                              : Icons
+                                                                  .description_outlined,
+                                                          size: 15,
+                                                          color: p.accent,
+                                                        ),
+                                                      const SizedBox(width: 6),
+                                                      ConstrainedBox(
+                                                        constraints:
+                                                            const BoxConstraints(
+                                                          maxWidth: 140,
+                                                        ),
+                                                        child: Text(
+                                                          att.name,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style: TextStyle(
+                                                            color:
+                                                                p.textPrimary,
+                                                            fontSize: 11.5,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 4),
+                                                      GestureDetector(
+                                                        onTap: () => setState(
+                                                          () => _attachments
+                                                              .removeAt(idx),
+                                                        ),
+                                                        child: Icon(
+                                                          Icons.close_rounded,
+                                                          size: 14,
+                                                          color: p.textMuted,
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                );
+                                              }).toList(),
                                             ),
                                           ),
                                         ),
-                                        const SizedBox(width: 4),
-                                        GestureDetector(
-                                          onTap: () => setState(
-                                            () => _attachments.removeAt(idx),
-                                          ),
-                                          child: Icon(
-                                            Icons.close_rounded,
-                                            size: 14,
-                                            color: p.textMuted,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  );
-                                }).toList(),
-                              ),
-                            ),
-                          ),
-                        TextField(
-                          controller: _promptCtrl,
-                          focusNode: _promptFocus,
-                          minLines: 1,
-                          maxLines: 6,
-                          textInputAction: TextInputAction.newline,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 14.5,
-                            height: 1.45,
-                          ),
-                          decoration: InputDecoration(
-                            filled: false,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 4,
-                              vertical: 4,
-                            ),
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            hintText: _status.sessionActive
-                                ? '向 Antigravity 提问，或输入 / 呼出指令…'
-                                : '请先启动 ACP 或在设置页初始化环境…',
-                            hintStyle: TextStyle(
-                              color: p.placeholder,
-                              fontSize: 14,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            InkWell(
-                              onTap: _openModelPicker,
-                              borderRadius: BorderRadius.circular(8),
-                              child: Container(
-                                height: 30,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 7,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: p.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(8),
-                                  border: Border.all(color: p.borderEtched),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    MiniPeriodicKeycap(
-                                      modelId: _meta.currentModel,
-                                      modelName: activeModelName,
-                                    ),
-                                    const SizedBox(width: 6),
-                                    ConstrainedBox(
-                                      constraints: const BoxConstraints(
-                                        maxWidth: 140,
-                                      ),
-                                      child: Text(
-                                        activeModelName,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
+                                      TextField(
+                                        controller: _promptCtrl,
+                                        focusNode: _promptFocus,
+                                        minLines: 1,
+                                        maxLines: 6,
+                                        textInputAction:
+                                            TextInputAction.newline,
                                         style: TextStyle(
                                           color: p.textPrimary,
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w500,
+                                          fontSize: 14.5,
+                                          height: 1.45,
+                                        ),
+                                        decoration: InputDecoration(
+                                          filled: false,
+                                          isDense: true,
+                                          contentPadding:
+                                              const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 4,
+                                          ),
+                                          border: InputBorder.none,
+                                          enabledBorder: InputBorder.none,
+                                          focusedBorder: InputBorder.none,
+                                          hintText: _status.sessionActive
+                                              ? '向 Antigravity 提问，或输入 / 呼出指令…'
+                                              : '请先启动 ACP 或在设置页初始化环境…',
+                                          hintStyle: TextStyle(
+                                            color: p.placeholder,
+                                            fontSize: 14,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    Icon(
-                                      Icons.keyboard_arrow_down_rounded,
-                                      size: 15,
-                                      color: p.textMuted,
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            if (_meta.modes.isNotEmpty) ...[
-                              InkWell(
-                                onTap: _openModelPicker,
-                                borderRadius: BorderRadius.circular(8),
-                                child: Container(
-                                  height: 30,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
+                                      const SizedBox(height: 8),
+                                      Row(
+                                        children: [
+                                          InkWell(
+                                            onTap: _openModelPicker,
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                            child: Container(
+                                              height: 30,
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 7,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: p.surfaceElevated,
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                                border: Border.all(
+                                                    color: p.borderEtched),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  MiniPeriodicKeycap(
+                                                    modelId:
+                                                        _meta.currentModel,
+                                                    modelName: activeModelName,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  ConstrainedBox(
+                                                    constraints:
+                                                        const BoxConstraints(
+                                                      maxWidth: 120,
+                                                    ),
+                                                    child: Text(
+                                                      activeModelName,
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        color: p.textPrimary,
+                                                        fontSize: 11.5,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 2),
+                                                  Icon(
+                                                    Icons
+                                                        .keyboard_arrow_down_rounded,
+                                                    size: 15,
+                                                    color: p.textMuted,
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          if (_meta.modes.isNotEmpty &&
+                                              wideToolbar) ...[
+                                            InkWell(
+                                              onTap: _openModelPicker,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              child: Container(
+                                                height: 30,
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 8,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: p.surfaceElevated,
+                                                  borderRadius:
+                                                      BorderRadius.circular(8),
+                                                  border: Border.all(
+                                                      color: p.borderEtched),
+                                                ),
+                                                alignment: Alignment.center,
+                                                child: Text(
+                                                  _shortModeName(
+                                                      _meta.currentMode),
+                                                  style: TextStyle(
+                                                    color: p.textSecondary,
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                          ],
+                                          const Spacer(),
+                                          ContextRingButton(
+                                            usedTokens: _usageUsed,
+                                            maxTokens: _usageSize,
+                                            onTap: _openContextQuotaSheet,
+                                          ),
+                                          IconButton(
+                                            icon: Icon(
+                                              Icons.bolt_rounded,
+                                              size: 18,
+                                              color: _showSlashMenu
+                                                  ? p.accent
+                                                  : p.textMuted,
+                                            ),
+                                            onPressed: () {
+                                              if (_promptCtrl.text
+                                                  .startsWith('/')) {
+                                                _promptCtrl.clear();
+                                                setState(() =>
+                                                    _showSlashMenu = false);
+                                              } else {
+                                                _promptCtrl.text = '/';
+                                                _promptCtrl.selection =
+                                                    TextSelection.fromPosition(
+                                                  const TextPosition(offset: 1),
+                                                );
+                                                _promptFocus.requestFocus();
+                                                setState(
+                                                    () => _showSlashMenu = true);
+                                              }
+                                            },
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            tooltip: '快捷指令',
+                                          ),
+                                          IconButton(
+                                            icon: Icon(
+                                              Icons.attach_file_rounded,
+                                              size: 18,
+                                              color: p.textMuted,
+                                            ),
+                                            onPressed: _pickAttachments,
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            tooltip: '添加图片或文件',
+                                          ),
+                                          const SizedBox(width: 4),
+                                          GestureDetector(
+                                            onTap: _isStreaming
+                                                ? () {
+                                                    _client.cancelTurn();
+                                                    _stopPhaseTimer();
+                                                    setState(() =>
+                                                        _isStreaming = false);
+                                                  }
+                                                : () => _sendPrompt(),
+                                            child: AnimatedContainer(
+                                              duration: const Duration(
+                                                  milliseconds: 180),
+                                              curve: Curves.easeOutCubic,
+                                              width: 34,
+                                              height: 34,
+                                              decoration: BoxDecoration(
+                                                color: _isStreaming
+                                                    ? p.danger
+                                                    : p.sendButtonBg,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                  _isStreaming ? 10 : 17,
+                                                ),
+                                              ),
+                                              child: Icon(
+                                                _isStreaming
+                                                    ? Icons.stop_rounded
+                                                    : Icons.arrow_upward_rounded,
+                                                color: _isStreaming
+                                                    ? Colors.white
+                                                    : p.sendButtonFg,
+                                                size: 18,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
                                   ),
-                                  decoration: BoxDecoration(
-                                    color: p.surfaceElevated,
-                                    borderRadius: BorderRadius.circular(8),
-                                    border: Border.all(color: p.borderEtched),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    _shortModeName(_meta.currentMode),
-                                    style: TextStyle(
-                                      color: p.textSecondary,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
-                            ],
-                            ContextVialButton(
-                              usedTokens: _usageUsed,
-                              maxTokens: _usageSize,
-                              onTap: _openContextQuotaSheet,
+                              ],
                             ),
-                            const Spacer(),
-                            IconButton(
-                              icon: Icon(
-                                Icons.bolt_rounded,
-                                size: 18,
-                                color: _showSlashMenu ? p.accent : p.textMuted,
-                              ),
-                              onPressed: () {
-                                if (_promptCtrl.text.startsWith('/')) {
-                                  _promptCtrl.clear();
-                                  setState(() => _showSlashMenu = false);
-                                } else {
-                                  _promptCtrl.text = '/';
-                                  _promptCtrl.selection =
-                                      TextSelection.fromPosition(
-                                    const TextPosition(offset: 1),
-                                  );
-                                  _promptFocus.requestFocus();
-                                  setState(() => _showSlashMenu = true);
-                                }
-                              },
-                              visualDensity: VisualDensity.compact,
-                              tooltip: '快捷指令',
-                            ),
-                            IconButton(
-                              icon: Icon(
-                                Icons.attach_file_rounded,
-                                size: 18,
-                                color: p.textMuted,
-                              ),
-                              onPressed: _pickAttachments,
-                              visualDensity: VisualDensity.compact,
-                              tooltip: '添加图片或文件',
-                            ),
-                            const SizedBox(width: 4),
-                            GestureDetector(
-                              onTap: _isStreaming
-                                  ? () {
-                                      _client.cancelTurn();
-                                      _stopPhaseTimer();
-                                      setState(() => _isStreaming = false);
-                                    }
-                                  : () => _sendPrompt(),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 180),
-                                curve: Curves.easeOutCubic,
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: _isStreaming ? p.danger : p.accent,
-                                  borderRadius: BorderRadius.circular(
-                                    _isStreaming ? 10 : 17,
-                                  ),
-                                ),
-                                child: Icon(
-                                  _isStreaming
-                                      ? Icons.stop_rounded
-                                      : Icons.arrow_upward_rounded,
-                                  color: Colors.white,
-                                  size: 18,
-                                ),
-                              ),
-                            ),
-                          ],
+                          ),
                         ),
-                      ],
-                    ),
+                      ),
+                      if (_showMascots)
+                        const Positioned(
+                          top: -15,
+                          right: 20,
+                          child: PixelCompanions(),
+                        ),
+                    ],
                   ),
                 ),
               ],
             ),
           ),
-        ),
-      ),
-    );
-  }
-}
-
-class _BentoQuickTile extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String subtitle;
-  final VoidCallback onTap;
-
-  const _BentoQuickTile({
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = PrismPalette.of(context);
-    return InkWell(
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(icon, size: 16, color: p.accent),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    title,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 5),
-            Text(
-              subtitle,
-              style: TextStyle(
-                color: p.textMuted,
-                fontSize: 11.5,
-                height: 1.4,
-              ),
-            ),
-          ],
         ),
       ),
     );

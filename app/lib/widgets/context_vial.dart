@@ -7,8 +7,121 @@ import '../core_client.dart';
 import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
 
-/// Custom-painted Borosilicate optical test tube inspired by Obsidian Prism's
-/// 512K Context Vial (`vial-core.js`). Uses zero idle AnimationControllers.
+/// Composer bottom-right circular progress ring + percentage (`◯ 47%`)
+/// matching `social-preview.png` & `companions.webp`.
+class ContextRingButton extends StatelessWidget {
+  final int? usedTokens;
+  final int? maxTokens;
+  final VoidCallback onTap;
+
+  const ContextRingButton({
+    super.key,
+    required this.usedTokens,
+    required this.maxTokens,
+    required this.onTap,
+  });
+
+  double get _ratio {
+    if (usedTokens == null || maxTokens == null || maxTokens! <= 0) return 0.0;
+    return (usedTokens! / maxTokens!).clamp(0.0, 1.0);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final r = _ratio;
+    final hasUsage = usedTokens != null && maxTokens != null && maxTokens! > 0;
+    final ringColor = r >= 0.85
+        ? p.danger
+        : (r >= 0.62 ? p.warning : const Color(0xFF38BDF8));
+
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(999),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TweenAnimationBuilder<double>(
+              tween: Tween(begin: 0.0, end: hasUsage ? r : 0.0),
+              duration: const Duration(milliseconds: 360),
+              curve: Curves.easeOutCubic,
+              builder: (_, val, __) => CustomPaint(
+                size: const Size.square(15),
+                painter: _ContextRingPainter(
+                  ratio: val,
+                  trackColor: p.border,
+                  activeColor: hasUsage ? ringColor : p.textMuted,
+                ),
+              ),
+            ),
+            const SizedBox(width: 5),
+            Text(
+              hasUsage ? '${(r * 100).round()}%' : '--',
+              style: TextStyle(
+                fontFamily: 'JetBrainsMono',
+                color: hasUsage ? p.textSecondary : p.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ContextRingPainter extends CustomPainter {
+  final double ratio;
+  final Color trackColor;
+  final Color activeColor;
+
+  const _ContextRingPainter({
+    required this.ratio,
+    required this.trackColor,
+    required this.activeColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final c = Offset(size.width / 2, size.height / 2);
+    final radius = (size.width / 2) - 1.5;
+    const stroke = 2.0;
+
+    canvas.drawCircle(
+      c,
+      radius,
+      Paint()
+        ..color = trackColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke,
+    );
+
+    if (ratio > 0) {
+      canvas.drawArc(
+        Rect.fromCircle(center: c, radius: radius),
+        -math.pi / 2,
+        2 * math.pi * ratio.clamp(0.02, 1.0),
+        false,
+        Paint()
+          ..color = activeColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ContextRingPainter oldDelegate) =>
+      oldDelegate.ratio != ratio ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.activeColor != activeColor;
+}
+
+/// Custom-painted Deep-Space Ionization Borosilicate Test Tube (`optics.webp` & `vial-core.js`).
 class BorosilicateVial extends StatelessWidget {
   final double ratio;
   final double width;
@@ -63,46 +176,51 @@ class _BorosilicateVialPainter extends CustomPainter {
     final bodyLeft = w * 0.14;
     final bodyRight = w * 0.86;
     final bodyWidth = bodyRight - bodyLeft;
-    final topY = h * 0.08;
+    final topY = h * 0.07;
     final bottomRadius = Radius.circular(bodyWidth * 0.48);
 
     final outerRect = Rect.fromLTRB(bodyLeft, topY, bodyRight, h - 1);
     final glassRRect = RRect.fromRectAndCorners(
       outerRect,
-      topLeft: Radius.circular(bodyWidth * 0.12),
-      topRight: Radius.circular(bodyWidth * 0.12),
+      topLeft: Radius.circular(bodyWidth * 0.14),
+      topRight: Radius.circular(bodyWidth * 0.14),
       bottomLeft: bottomRadius,
       bottomRight: bottomRadius,
     );
 
-    // Subtle glass well interior.
-    final glassFillPaint = Paint()
-      ..color = isDark
-          ? Colors.white.withAlpha(10)
-          : const Color(0xFF0F172A).withAlpha(12);
-    canvas.drawRRect(glassRRect, glassFillPaint);
+    // Sunken glass well interior
+    canvas.drawRRect(
+      glassRRect,
+      Paint()
+        ..color = isDark
+            ? const Color(0xFF0A0D18)
+            : const Color(0xFF0F172A).withAlpha(14),
+    );
 
-    // Determine liquid color ramp from healthy sapphire/cobalt -> amber -> red.
+    // Ionized liquid spectrum colors (deep-space sapphire -> amber -> coral)
     final Color liquidTop;
+    final Color liquidMid;
     final Color liquidBottom;
     if (ratio >= 0.85) {
       liquidTop = palette.danger;
-      liquidBottom = Color.lerp(palette.danger, Colors.black, 0.25)!;
+      liquidMid = Color.lerp(palette.danger, const Color(0xFFEA5A60), 0.5)!;
+      liquidBottom = const Color(0xFF7F1D1D);
     } else if (ratio >= 0.62) {
       liquidTop = palette.warning;
-      liquidBottom = palette.accent;
+      liquidMid = const Color(0xFF4C8DF6);
+      liquidBottom = const Color(0xFF1D4ED8);
     } else {
-      liquidTop = palette.accent;
-      liquidBottom = palette.accentSecondary;
+      liquidTop = isDark ? const Color(0xFF56CCF2) : const Color(0xFF38BDF8);
+      liquidMid = isDark ? const Color(0xFF2F80ED) : const Color(0xFF2563EB);
+      liquidBottom = isDark ? const Color(0xFF102A6B) : const Color(0xFF1E40AF);
     }
 
-    // Clip liquid strictly inside inner chamber.
-    final innerRRect = glassRRect.deflate(1.2);
+    final innerRRect = glassRRect.deflate(1.3);
     canvas.save();
     canvas.clipRRect(innerRRect);
 
-    final effectiveRatio = ratio <= 0.01 ? 0.04 : ratio;
-    final liquidHeight = (innerRRect.height) * effectiveRatio;
+    final effectiveRatio = ratio <= 0.01 ? 0.05 : ratio;
+    final liquidHeight = innerRRect.height * effectiveRatio;
     final liquidTopY = innerRRect.bottom - liquidHeight;
     final liquidRect = Rect.fromLTRB(
       innerRRect.left,
@@ -111,45 +229,68 @@ class _BorosilicateVialPainter extends CustomPainter {
       innerRRect.bottom + 1,
     );
 
-    final liquidPaint = Paint()
-      ..shader = LinearGradient(
-        begin: Alignment.topCenter,
-        end: Alignment.bottomCenter,
-        colors: [
-          liquidTop.withAlpha(isDark ? 215 : 205),
-          liquidBottom.withAlpha(isDark ? 235 : 225),
-        ],
-      ).createShader(liquidRect);
-    canvas.drawRect(liquidRect, liquidPaint);
+    canvas.drawRect(
+      liquidRect,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            liquidTop.withAlpha(isDark ? 235 : 210),
+            liquidMid.withAlpha(isDark ? 235 : 220),
+            liquidBottom.withAlpha(245),
+          ],
+          stops: const [0.0, 0.45, 1.0],
+        ).createShader(liquidRect),
+    );
 
-    // Bright optical meniscus highlight line on top of liquid surface.
+    // Static ionized micro-sparkle particles suspended in the liquid chamber
+    if (showTicks && liquidHeight > 16) {
+      final sparklePaint = Paint()..color = Colors.white.withAlpha(140);
+      const pts = [
+        (0.28, 0.22, 1.1),
+        (0.68, 0.35, 0.9),
+        (0.45, 0.54, 1.3),
+        (0.25, 0.72, 1.0),
+        (0.72, 0.80, 1.1),
+        (0.55, 0.16, 0.8),
+      ];
+      for (final pt in pts) {
+        final px = innerRRect.left + innerRRect.width * pt.$1;
+        final py = liquidTopY + liquidHeight * pt.$2;
+        if (py > liquidTopY + 3 && py < innerRRect.bottom - 3) {
+          canvas.drawCircle(Offset(px, py), pt.$3, sparklePaint);
+        }
+      }
+    }
+
+    // Luminous meniscus rim on top of the liquid
     if (effectiveRatio > 0.03) {
-      final meniscusPaint = Paint()
-        ..color = Colors.white.withAlpha(isDark ? 160 : 200)
-        ..strokeWidth = math.max(1.0, h * 0.028);
       canvas.drawLine(
         Offset(innerRRect.left + 1, liquidTopY),
         Offset(innerRRect.right - 1, liquidTopY),
-        meniscusPaint,
+        Paint()
+          ..color = (isDark ? const Color(0xFFB6EEFF) : Colors.white)
+              .withAlpha(220)
+          ..strokeWidth = math.max(1.2, h * 0.024),
       );
     }
     canvas.restore();
 
-    // Left glass vertical specular streak.
-    final specPaint = Paint()
-      ..color = Colors.white.withAlpha(isDark ? 48 : 185)
-      ..strokeWidth = math.max(1.0, w * 0.06)
-      ..strokeCap = StrokeCap.round;
+    // Left glass vertical specular streak
     canvas.drawLine(
-      Offset(innerRRect.left + bodyWidth * 0.16, topY + h * 0.08),
-      Offset(innerRRect.left + bodyWidth * 0.16, h * 0.78),
-      specPaint,
+      Offset(innerRRect.left + bodyWidth * 0.17, topY + h * 0.08),
+      Offset(innerRRect.left + bodyWidth * 0.17, h * 0.82),
+      Paint()
+        ..color = Colors.white.withAlpha(isDark ? 55 : 190)
+        ..strokeWidth = math.max(1.0, w * 0.055)
+        ..strokeCap = StrokeCap.round,
     );
 
-    // Borosilicate graduation ticks (for large vial showcase).
+    // Borosilicate graduation ticks
     if (showTicks) {
       final tickPaint = Paint()
-        ..color = palette.textMuted.withAlpha(110)
+        ..color = palette.textMuted.withAlpha(130)
         ..strokeWidth = 1.0;
       for (final frac in const [0.25, 0.50, 0.75]) {
         final ty = innerRRect.bottom - innerRRect.height * frac;
@@ -162,25 +303,25 @@ class _BorosilicateVialPainter extends CustomPainter {
       }
     }
 
-    // Etched borosilicate outer wall border & flared lip.
-    final borderPaint = Paint()
-      ..color = isDark
-          ? Colors.white.withAlpha(62)
-          : const Color(0xFF0F172A).withAlpha(64)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
-    canvas.drawRRect(glassRRect, borderPaint);
-
-    final lipPaint = Paint()
-      ..color = isDark
-          ? Colors.white.withAlpha(90)
-          : const Color(0xFF0F172A).withAlpha(88)
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
+    // Etched borosilicate wall & top flared lip
+    canvas.drawRRect(
+      glassRRect,
+      Paint()
+        ..color = isDark
+            ? Colors.white.withAlpha(65)
+            : const Color(0xFF0F172A).withAlpha(68)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.1,
+    );
     canvas.drawLine(
       Offset(bodyLeft - w * 0.08, topY),
       Offset(bodyRight + w * 0.08, topY),
-      lipPaint,
+      Paint()
+        ..color = isDark
+            ? Colors.white.withAlpha(105)
+            : const Color(0xFF0F172A).withAlpha(95)
+        ..strokeWidth = 1.7
+        ..strokeCap = StrokeCap.round,
     );
   }
 
@@ -219,7 +360,7 @@ class ContextVialButton extends StatelessWidget {
       onTap: onTap,
       borderRadius: BorderRadius.circular(8),
       child: Container(
-        height: 30,
+        height: 28,
         padding: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
           color: p.surfaceElevated,
@@ -229,14 +370,14 @@ class ContextVialButton extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            BorosilicateVial(ratio: r, width: 12, height: 18),
-            const SizedBox(width: 6),
+            BorosilicateVial(ratio: r, width: 11, height: 17),
+            const SizedBox(width: 5),
             Text(
               pctText,
               style: TextStyle(
                 fontFamily: 'JetBrainsMono',
                 color: hasUsage ? p.textPrimary : p.textMuted,
-                fontSize: 11,
+                fontSize: 10.5,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -247,12 +388,17 @@ class ContextVialButton extends StatelessWidget {
   }
 }
 
+/// Two-Column 512K Deep-Space Ionization Borosilicate Vial Popover (`optics.webp`).
 Future<void> showContextQuotaPopover({
   required BuildContext context,
   required ValueListenable<int> revision,
   required int? Function() getUsedTokens,
   required int? Function() getMaxTokens,
   required String Function() getTierName,
+  required String Function() getModelName,
+  required String Function() getModelId,
+  required String Function() getWorkspace,
+  required bool Function() isStreaming,
   required List<QuotaItem> Function() getQuotaItems,
   required bool Function() isQuotaLoading,
   required String? Function() getQuotaError,
@@ -263,226 +409,320 @@ Future<void> showContextQuotaPopover({
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
-    builder: (ctx) => ListenableBuilder(
-      listenable: revision,
-      builder: (ctx, _) {
-        final p = PrismPalette.of(ctx);
-        final usedTokens = getUsedTokens();
-        final maxTokens = getMaxTokens();
-        final tierName = getTierName();
-        final quotaItems = getQuotaItems();
-        final quotaLoading = isQuotaLoading();
-        final quotaError = getQuotaError();
+    builder: (ctx) => Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 700,
+          maxHeight: MediaQuery.of(ctx).size.height * 0.84,
+        ),
+        child: ListenableBuilder(
+          listenable: revision,
+          builder: (ctx, _) {
+            final p = PrismPalette.of(ctx);
+            final width = MediaQuery.of(ctx).size.width;
+            final twoCol = width >= 480;
 
-        final ratio = (usedTokens != null && maxTokens != null && maxTokens > 0)
-            ? (usedTokens / maxTokens).clamp(0.0, 1.0)
-            : 0.0;
-        final fillColor = ratio >= 0.85
-            ? p.danger
-            : (ratio >= 0.62 ? p.warning : p.accent);
+            final usedTokens = getUsedTokens();
+            final maxTokens = getMaxTokens();
+            final tierName = getTierName();
+            final modelName = getModelName();
+            final modelId = getModelId();
+            final workspace = getWorkspace();
+            final streaming = isStreaming();
+            final quotaItems = getQuotaItems();
+            final quotaLoading = isQuotaLoading();
+            final quotaError = getQuotaError();
 
-        return Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(ctx).size.height * 0.80,
-          ),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-            border: Border(top: BorderSide(color: p.border)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(18, 10, 18, 22),
+            final ratio =
+                (usedTokens != null && maxTokens != null && maxTokens > 0)
+                    ? (usedTokens / maxTokens).clamp(0.0, 1.0)
+                    : 0.0;
+            final hasUsage =
+                usedTokens != null && maxTokens != null && maxTokens > 0;
+            final effectiveCap = (maxTokens != null && maxTokens > 0)
+                ? maxTokens
+                : 524288;
+
+            final leftVialPane = Container(
+              width: twoCol ? 118 : double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
+              decoration: BoxDecoration(
+                border: twoCol
+                    ? Border(right: BorderSide(color: p.borderEtched))
+                    : Border(bottom: BorderSide(color: p.borderEtched)),
+              ),
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: p.border,
-                        borderRadius: BorderRadius.circular(2),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        _fmtCap(effectiveCap),
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          color: p.textMuted,
+                          fontSize: 10.5,
+                        ),
                       ),
+                      Text(
+                        hasUsage
+                            ? '${(ratio * 100).toStringAsFixed(1)}%'
+                            : '0.0%',
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          color: p.textPrimary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      BorosilicateVial(
+                        ratio: ratio,
+                        width: 40,
+                        height: 136,
+                        showTicks: true,
+                      ),
+                      const SizedBox(width: 6),
+                      SizedBox(
+                        height: 120,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '- ${_fmtTokens((effectiveCap * 0.75).round())}',
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                color: p.placeholder,
+                                fontSize: 9.5,
+                              ),
+                            ),
+                            Text(
+                              '- ${_fmtTokens((effectiveCap * 0.50).round())}',
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                color: p.placeholder,
+                                fontSize: 9.5,
+                              ),
+                            ),
+                            Text(
+                              '- ${_fmtTokens((effectiveCap * 0.25).round())}',
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                color: p.placeholder,
+                                fontSize: 9.5,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  Text(
+                    streaming ? 'STREAMING' : 'IDLE',
+                    style: TextStyle(
+                      fontFamily: 'JetBrainsMono',
+                      color: streaming ? p.accent : p.textMuted,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0.8,
                     ),
                   ),
+                ],
+              ),
+            );
+
+            final rightTelemetryPane = Padding(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Model Telemetry card (matches optics.webp right top)
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: p.surfaceElevated,
+                      borderRadius: BorderRadius.circular(9),
+                      border: Border.all(color: p.borderEtched),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              '当前模型与工作区',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                            const Spacer(),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 7,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: p.success.withAlpha(24),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(
+                                  color: p.success.withAlpha(90),
+                                ),
+                              ),
+                              child: Text(
+                                tierName.isNotEmpty ? tierName : 'VERIFIED',
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: p.success,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 5),
+                        Text(
+                          modelId.isNotEmpty
+                              ? '$modelName · $modelId'
+                              : modelName,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            color: p.textPrimary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          '工作区 $workspace',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.textMuted, fontSize: 10.5),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  const SizedBox(height: 12),
+
+                  // Deep-Space Ionization Spectrum Row + /compact
                   Row(
                     children: [
-                      Icon(Icons.science_outlined, size: 18, color: p.accent),
-                      const SizedBox(width: 8),
                       Text(
-                        '上下文与配额光学瓶',
+                        '深海电离光谱',
                         style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 15.5,
+                          color: p.textSecondary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          hasUsage
+                              ? '${_fmtTokens(usedTokens)} / ${_fmtTokens(maxTokens)}'
+                              : '等待会话首轮回报',
+                          textAlign: TextAlign.right,
+                          style: TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            color: p.textPrimary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 14),
+
+                  // Dual-Window Quota Pools Header
+                  Row(
+                    children: [
+                      Text(
+                        '5h 与每周模型配额池',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
                       const Spacer(),
-                      if (tierName.isNotEmpty)
-                        Container(
+                      InkWell(
+                        onTap: quotaLoading ? null : onRefreshQuota,
+                        borderRadius: BorderRadius.circular(6),
+                        child: Padding(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 3,
+                            horizontal: 4,
+                            vertical: 2,
                           ),
-                          decoration: BoxDecoration(
-                            color: p.accent.withAlpha(24),
-                            borderRadius: BorderRadius.circular(999),
-                            border: Border.all(color: p.accent.withAlpha(70)),
-                          ),
-                          child: Text(
-                            tierName,
-                            style: TextStyle(
-                              color: p.accent,
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: p.borderEtched),
-                    ),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        BorosilicateVial(
-                          ratio: ratio,
-                          width: 32,
-                          height: 66,
-                          showTicks: true,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
-                              Row(
-                                children: [
-                                  Text(
-                                    '上下文窗口',
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontWeight: FontWeight.w600,
-                                      fontSize: 13.5,
-                                    ),
+                              if (quotaLoading)
+                                SizedBox(
+                                  width: 12,
+                                  height: 12,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.8,
+                                    color: p.accent,
                                   ),
-                                  const Spacer(),
-                                  Text(
-                                    (usedTokens != null && maxTokens != null)
-                                        ? '${_fmtTokens(usedTokens)} / ${_fmtTokens(maxTokens)} (${(ratio * 100).round()}%)'
-                                        : '暂无用量',
-                                    style: TextStyle(
-                                      fontFamily: 'JetBrainsMono',
-                                      color: p.textSecondary,
-                                      fontSize: 11.5,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 8),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(4),
-                                child: LinearProgressIndicator(
-                                  value: ratio,
-                                  minHeight: 7,
-                                  backgroundColor: p.bg,
-                                  valueColor:
-                                      AlwaysStoppedAnimation<Color>(fillColor),
+                                )
+                              else
+                                Icon(
+                                  Icons.refresh_rounded,
+                                  size: 14,
+                                  color: p.accent,
                                 ),
-                              ),
-                              const SizedBox(height: 10),
-                              Align(
-                                alignment: Alignment.centerRight,
-                                child: OutlinedButton.icon(
-                                  onPressed: () {
-                                    Navigator.pop(ctx);
-                                    onCompact();
-                                  },
-                                  icon: const Icon(
-                                    Icons.compress_rounded,
-                                    size: 15,
-                                  ),
-                                  label: const Text('压缩上下文 (/compact)'),
-                                  style: OutlinedButton.styleFrom(
-                                    foregroundColor: p.accent,
-                                    side: BorderSide(color: p.border),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
+                              const SizedBox(width: 4),
+                              Text(
+                                quotaLoading ? '查询中…' : '刷新',
+                                style: TextStyle(
+                                  color: p.accent,
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Row(
-                    children: [
-                      Text(
-                        '模型配额监控 (QUOTA)',
-                        style: TextStyle(
-                          fontFamily: 'JetBrainsMono',
-                          color: p.textMuted,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: 0.6,
-                        ),
-                      ),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: quotaLoading ? null : onRefreshQuota,
-                        icon: quotaLoading
-                            ? SizedBox(
-                                width: 13,
-                                height: 13,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: p.accent,
-                                ),
-                              )
-                            : const Icon(Icons.refresh_rounded, size: 15),
-                        label: Text(quotaLoading ? '查询中…' : '刷新配额'),
-                        style: TextButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                        ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 6),
+                  const SizedBox(height: 8),
+
                   if (quotaLoading && quotaItems.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: p.surfaceElevated,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: p.borderEtched),
-                      ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
                       child: Row(
                         children: [
                           SizedBox(
-                            width: 15,
-                            height: 15,
+                            width: 14,
+                            height: 14,
                             child: CircularProgressIndicator(
                               strokeWidth: 2,
                               color: p.accent,
                             ),
                           ),
-                          const SizedBox(width: 10),
+                          const SizedBox(width: 9),
                           Text(
-                            '正在查询账户 5 小时 / 每周配额…',
+                            '正在获取账户配额…',
                             style: TextStyle(
                               color: p.textSecondary,
-                              fontSize: 12.5,
+                              fontSize: 12,
                             ),
                           ),
                         ],
@@ -490,134 +730,94 @@ Future<void> showContextQuotaPopover({
                     )
                   else if (quotaError != null && quotaItems.isEmpty)
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(10),
                       decoration: BoxDecoration(
                         color: p.danger.withAlpha(18),
-                        borderRadius: BorderRadius.circular(10),
+                        borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: p.danger.withAlpha(80)),
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '配额获取失败',
-                            style: TextStyle(
-                              color: p.danger,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
-                          Text(
-                            quotaError,
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ],
+                      child: Text(
+                        '配额获取失败: $quotaError',
+                        style: TextStyle(color: p.danger, fontSize: 11.5),
                       ),
                     )
                   else if (quotaItems.isEmpty)
-                    Container(
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: p.surfaceElevated,
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: p.borderEtched),
-                      ),
-                      child: Text(
-                        '点击上方「刷新配额」获取 5 小时和每周模型配额剩余情况。',
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 12.5,
-                        ),
-                      ),
+                    Text(
+                      '点击右上角「刷新」以拉取实时配额数据。',
+                      style: TextStyle(color: p.textMuted, fontSize: 12),
                     )
                   else
                     ...quotaItems.map((q) {
                       final pct = (q.percent ?? 0.0).clamp(0.0, 1.0);
-                      final Color barColor;
-                      if (q.disabled) {
-                        barColor = p.textMuted;
-                      } else if (pct <= 0.15) {
-                        barColor = p.danger;
-                      } else if (pct <= 0.35) {
-                        barColor = p.warning;
-                      } else {
-                        barColor = q.group.toLowerCase().contains('claude')
-                            ? p.poolClaude
-                            : p.poolGemini;
-                      }
+                      final isClaude =
+                          q.group.toLowerCase().contains('claude');
+                      final barColor = q.disabled
+                          ? p.textMuted
+                          : (pct <= 0.15
+                              ? p.danger
+                              : (pct <= 0.35
+                                  ? p.warning
+                                  : (isClaude
+                                      ? p.poolClaude
+                                      : p.poolGemini)));
                       final windowLabel = q.window == '5h'
-                          ? '5 小时窗口'
-                          : (q.window == 'weekly' ? '每周限额' : q.limitName);
+                          ? '5h'
+                          : (q.window == 'weekly' ? '每周' : q.limitName);
                       final resetText = formatQuotaResetTime(q.resetAt);
 
-                      return Container(
-                        margin: const EdgeInsets.only(bottom: 8),
-                        padding: const EdgeInsets.all(12),
-                        decoration: BoxDecoration(
-                          color: p.surfaceElevated,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: p.borderEtched),
-                        ),
+                      return Padding(
+                        padding: const EdgeInsets.only(bottom: 10),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(
                               children: [
+                                Text(
+                                  isClaude ? '✳ ' : '✦ ',
+                                  style:
+                                      TextStyle(color: barColor, fontSize: 11),
+                                ),
                                 Expanded(
                                   child: Text(
                                     '${q.group} · $windowLabel',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
                                       color: p.textPrimary,
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w600,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w500,
                                     ),
                                   ),
                                 ),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 7,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: barColor.withAlpha(24),
-                                    borderRadius: BorderRadius.circular(5),
-                                  ),
-                                  child: Text(
-                                    q.disabled ? '已暂停' : q.remaining,
-                                    style: TextStyle(
-                                      fontFamily: 'JetBrainsMono',
-                                      color: barColor,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
+                                Text(
+                                  q.disabled ? '已暂停' : q.remaining,
+                                  style: TextStyle(
+                                    fontFamily: 'JetBrainsMono',
+                                    color: p.textPrimary,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
                                   ),
                                 ),
                               ],
                             ),
-                            if (!q.disabled) ...[
-                              const SizedBox(height: 6),
-                              ClipRRect(
-                                borderRadius: BorderRadius.circular(3),
-                                child: LinearProgressIndicator(
-                                  value: pct,
-                                  minHeight: 5,
-                                  backgroundColor: p.bg,
-                                  valueColor:
-                                      AlwaysStoppedAnimation<Color>(barColor),
-                                ),
+                            const SizedBox(height: 4),
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(2),
+                              child: LinearProgressIndicator(
+                                value: q.disabled ? 0.0 : pct,
+                                minHeight: 3.5,
+                                backgroundColor: p.selectionWash,
+                                valueColor:
+                                    AlwaysStoppedAnimation<Color>(barColor),
                               ),
-                            ],
+                            ),
                             if (resetText.isNotEmpty) ...[
-                              const SizedBox(height: 5),
+                              const SizedBox(height: 3),
                               Text(
                                 resetText,
                                 style: TextStyle(
                                   color: p.textMuted,
-                                  fontSize: 11,
+                                  fontSize: 10.5,
                                 ),
                               ),
                             ],
@@ -627,10 +827,109 @@ Future<void> showContextQuotaPopover({
                     }),
                 ],
               ),
-            ),
-          ),
-        );
-      },
+            );
+
+            return Container(
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius:
+                    const BorderRadius.vertical(top: Radius.circular(18)),
+                border: Border(top: BorderSide(color: p.border)),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SafeArea(
+                top: false,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const PrismTopFilament(
+                      leftFraction: 0.08,
+                      widthFraction: 0.40,
+                      opacity: 0.72,
+                    ),
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: twoCol
+                            ? IntrinsicHeight(
+                                child: Row(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    leftVialPane,
+                                    Expanded(child: rightTelemetryPane),
+                                  ],
+                                ),
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  leftVialPane,
+                                  rightTelemetryPane,
+                                ],
+                              ),
+                      ),
+                    ),
+                    Divider(height: 1, color: p.borderEtched),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+                      child: Row(
+                        children: [
+                          Icon(
+                            Icons.compress_rounded,
+                            size: 16,
+                            color: p.textMuted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  '压缩当前会话上下文',
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                Text(
+                                  '归档早期对话为摘要以释放 Token 空间 (/compact)',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textMuted,
+                                    fontSize: 10.5,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          OutlinedButton(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              onCompact();
+                            },
+                            style: OutlinedButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              side: BorderSide(color: p.border),
+                            ),
+                            child: const Text(
+                              '压缩…',
+                              style: TextStyle(fontSize: 11.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      ),
     ),
   );
 }
@@ -639,4 +938,9 @@ String _fmtTokens(int n) {
   if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
   if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}k';
   return '$n';
+}
+
+String _fmtCap(int n) {
+  if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(0)}M';
+  return '${(n / 1024).round()}K';
 }

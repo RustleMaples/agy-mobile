@@ -6,7 +6,7 @@ import '../theme/prism_theme.dart';
 import 'context_vial.dart';
 import 'step_tracker_bar.dart';
 
-class AuxiliaryPane extends StatelessWidget {
+class FloatingOverviewCard extends StatelessWidget {
   final List<PlanStep> plan;
   final List<QuotaItem> quotaItems;
   final List<ToolCallItem> recentTools;
@@ -14,11 +14,13 @@ class AuxiliaryPane extends StatelessWidget {
   final int? usageSize;
   final bool quotaLoading;
   final String? quotaError;
+  final bool isFloating;
   final VoidCallback onRefreshQuota;
-  final VoidCallback onCompact;
+  final VoidCallback onOpenVial;
   final ValueChanged<ToolCallItem> onInspectTool;
+  final VoidCallback? onClose;
 
-  const AuxiliaryPane({
+  const FloatingOverviewCard({
     super.key,
     required this.plan,
     required this.quotaItems,
@@ -27,14 +29,17 @@ class AuxiliaryPane extends StatelessWidget {
     required this.usageSize,
     required this.quotaLoading,
     this.quotaError,
+    this.isFloating = true,
     required this.onRefreshQuota,
-    required this.onCompact,
+    required this.onOpenVial,
     required this.onInspectTool,
+    this.onClose,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
+    final isDark = p.brightness == Brightness.dark;
     final ctxRatio = (usageUsed != null && usageSize != null && usageSize! > 0)
         ? (usageUsed! / usageSize!).clamp(0.0, 1.0)
         : 0.0;
@@ -45,156 +50,237 @@ class AuxiliaryPane extends StatelessWidget {
       if (st == 'done' || st == 'completed') doneSteps++;
     }
 
-    return Container(
-      width: 288,
-      color: p.sidebar,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
-        children: [
-          _SectionCard(
-            title: '配额监控',
-            icon: Icons.speed_rounded,
-            trailing: IconButton(
-              icon: quotaLoading
-                  ? SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: p.accent,
-                      ),
-                    )
-                  : Icon(
-                      Icons.refresh_rounded,
-                      size: 16,
-                      color: p.textSecondary,
-                    ),
-              onPressed: quotaLoading ? null : onRefreshQuota,
-              visualDensity: VisualDensity.compact,
-              tooltip: '刷新配额',
-            ),
-            child: _buildQuotaBody(p),
-          ),
-          const SizedBox(height: 10),
-          _SectionCard(
-            title: '上下文窗口',
-            icon: Icons.science_outlined,
-            trailing: TextButton(
-              onPressed: onCompact,
-              style: TextButton.styleFrom(
-                visualDensity: VisualDensity.compact,
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                minimumSize: Size.zero,
+    final BoxDecoration containerDecoration = isFloating
+        ? BoxDecoration(
+            color: p.surfaceElevated,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: p.border, width: 1),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withAlpha(isDark ? 105 : 32),
+                blurRadius: 24,
+                offset: const Offset(0, 10),
               ),
-              child: const Text('压缩', style: TextStyle(fontSize: 11.5)),
+            ],
+          )
+        : BoxDecoration(color: p.surface);
+
+    return Container(
+      width: isFloating ? 300 : double.infinity,
+      decoration: containerDecoration,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(isFloating ? 14 : 0),
+        child: Column(
+          children: [
+            const PrismTopFilament(
+              leftFraction: 0.10,
+              widthFraction: 0.45,
+              opacity: 0.72,
             ),
-            child: Row(
-              children: [
-                BorosilicateVial(
-                  ratio: ctxRatio,
-                  width: 22,
-                  height: 46,
-                  showTicks: true,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        (usageUsed != null && usageSize != null && usageSize! > 0)
-                            ? '${_fmtTokens(usageUsed!)} / ${_fmtTokens(usageSize!)}'
-                            : '暂无用量统计',
-                        style: TextStyle(
-                          fontFamily: 'JetBrainsMono',
-                          color: p.textPrimary,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
+            Container(
+              height: 40,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(
+                children: [
+                  const ObsidianPrismLogo(size: 16),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      '会话总览',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
                       ),
-                      const SizedBox(height: 5),
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(3),
-                        child: LinearProgressIndicator(
-                          value: ctxRatio,
-                          minHeight: 5,
-                          backgroundColor: p.surfaceElevated,
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            ctxRatio >= 0.85
-                                ? p.danger
-                                : (ctxRatio >= 0.62 ? p.warning : p.accent),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        (usageUsed != null && usageSize != null && usageSize! > 0)
-                            ? '已占用 ${(ctxRatio * 100).round()}%'
-                            : '发送消息后自动同步',
-                        style: TextStyle(color: p.textMuted, fontSize: 11),
-                      ),
-                    ],
+                    ),
                   ),
-                ),
-              ],
+                  if (onClose != null)
+                    IconButton(
+                      icon: Icon(
+                        Icons.close_rounded,
+                        size: 17,
+                        color: p.textSecondary,
+                      ),
+                      onPressed: onClose,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '收起总览',
+                    ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: 10),
-          _SectionCard(
-            title: plan.isEmpty ? '分步任务' : '分步任务 ($doneSteps/${plan.length})',
-            icon: Icons.checklist_rounded,
-            child: plan.isEmpty
-                ? Text(
-                    '当前无进行中的分步计划',
-                    style: TextStyle(color: p.textMuted, fontSize: 12),
-                  )
-                : StepChecklistList(steps: plan, dense: true),
-          ),
-          const SizedBox(height: 10),
-          _SectionCard(
-            title: '最近工具 (${recentTools.length})',
-            icon: Icons.build_circle_outlined,
-            child: recentTools.isEmpty
-                ? Text(
-                    '本轮调用的工具记录将显示在此处',
-                    style: TextStyle(color: p.textMuted, fontSize: 12),
-                  )
-                : Column(
-                    children: recentTools.take(8).map((t) {
-                      return InkWell(
-                        borderRadius: BorderRadius.circular(7),
-                        onTap: () => onInspectTool(t),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 4.5),
-                          child: Row(
-                            children: [
-                              Icon(
-                                t.icon,
-                                size: 13.5,
-                                color: t.isCompleted
-                                    ? p.success
-                                    : (t.isFailed ? p.danger : p.accent),
+            Divider(height: 1, color: p.borderEtched),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 16),
+                children: [
+                  _SectionCard(
+                    title: '配额监控',
+                    icon: Icons.speed_rounded,
+                    trailing: IconButton(
+                      icon: quotaLoading
+                          ? SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: p.accent,
                               ),
-                              const SizedBox(width: 7),
-                              Expanded(
-                                child: Text(
-                                  t.title,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.textPrimary,
-                                    fontSize: 12,
+                            )
+                          : Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: p.textSecondary,
+                            ),
+                      onPressed: quotaLoading ? null : onRefreshQuota,
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '刷新配额',
+                    ),
+                    child: _buildQuotaBody(p),
+                  ),
+                  const SizedBox(height: 10),
+                  _SectionCard(
+                    title: '上下文窗口',
+                    icon: Icons.science_outlined,
+                    trailing: TextButton(
+                      onPressed: onOpenVial,
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        minimumSize: Size.zero,
+                      ),
+                      child: const Text(
+                        '光学瓶 ›',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        BorosilicateVial(
+                          ratio: ctxRatio,
+                          width: 22,
+                          height: 46,
+                          showTicks: true,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                (usageUsed != null &&
+                                        usageSize != null &&
+                                        usageSize! > 0)
+                                    ? '${_fmtTokens(usageUsed!)} / ${_fmtTokens(usageSize!)}'
+                                    : '暂无用量统计',
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: p.textPrimary,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 5),
+                              ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  value: ctxRatio,
+                                  minHeight: 5,
+                                  backgroundColor: p.surface,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    ctxRatio >= 0.85
+                                        ? p.danger
+                                        : (ctxRatio >= 0.62
+                                            ? p.warning
+                                            : p.accent),
                                   ),
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                (usageUsed != null &&
+                                        usageSize != null &&
+                                        usageSize! > 0)
+                                    ? '已占用 ${(ctxRatio * 100).round()}% · 点击「光学瓶」查看详情'
+                                    : '发送消息后自动同步',
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: 11,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      );
-                    }).toList(),
+                      ],
+                    ),
                   ),
-          ),
-        ],
+                  const SizedBox(height: 10),
+                  _SectionCard(
+                    title: plan.isEmpty
+                        ? '分步任务'
+                        : '分步任务 ($doneSteps/${plan.length})',
+                    icon: Icons.checklist_rounded,
+                    child: plan.isEmpty
+                        ? Text(
+                            '当前无进行中的分步计划',
+                            style: TextStyle(color: p.textMuted, fontSize: 12),
+                          )
+                        : StepChecklistList(steps: plan, dense: true),
+                  ),
+                  const SizedBox(height: 10),
+                  _SectionCard(
+                    title: '最近工具 (${recentTools.length})',
+                    icon: Icons.build_circle_outlined,
+                    child: recentTools.isEmpty
+                        ? Text(
+                            '本轮调用的工具记录将显示在此处',
+                            style: TextStyle(color: p.textMuted, fontSize: 12),
+                          )
+                        : Column(
+                            children: recentTools.take(8).map((t) {
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(7),
+                                onTap: () => onInspectTool(t),
+                                child: Padding(
+                                  padding:
+                                      const EdgeInsets.symmetric(vertical: 4.5),
+                                  child: Row(
+                                    children: [
+                                      Icon(
+                                        t.icon,
+                                        size: 13.5,
+                                        color: t.isCompleted
+                                            ? p.success
+                                            : (t.isFailed
+                                                ? p.danger
+                                                : p.accent),
+                                      ),
+                                      const SizedBox(width: 7),
+                                      Expanded(
+                                        child: Text(
+                                          t.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textPrimary,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -311,7 +397,7 @@ class AuxiliaryPane extends StatelessWidget {
                   child: LinearProgressIndicator(
                     value: pct,
                     minHeight: 4.5,
-                    backgroundColor: p.surfaceElevated,
+                    backgroundColor: p.surface,
                     valueColor: AlwaysStoppedAnimation<Color>(barColor),
                   ),
                 ),

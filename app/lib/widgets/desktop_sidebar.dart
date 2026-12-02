@@ -43,6 +43,20 @@ class DesktopSidebar extends StatefulWidget {
   State<DesktopSidebar> createState() => _DesktopSidebarState();
 }
 
+sealed class _SidebarEntry {
+  const _SidebarEntry();
+}
+
+class _GroupHeaderEntry extends _SidebarEntry {
+  final String label;
+  const _GroupHeaderEntry(this.label);
+}
+
+class _SessionEntry extends _SidebarEntry {
+  final SessionSummary session;
+  const _SessionEntry(this.session);
+}
+
 class _DesktopSidebarState extends State<DesktopSidebar> {
   String _query = '';
   bool _searchOpen = false;
@@ -81,14 +95,51 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     final trimmed = raw.trim();
     if (trimmed.isEmpty || trimmed == '/') return '/';
     final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
-    if (parts.isEmpty) return trimmed;
-    return parts.last;
+    return parts.isEmpty ? trimmed : parts.last;
   }
 
   String _formatCountdown(DateTime endsAt) {
     final diff = endsAt.difference(DateTime.now());
     if (diff.isNegative) return '0s';
     return formatElapsedShort(diff);
+  }
+
+  List<_SidebarEntry> _buildGroupedEntries(List<SessionSummary> list) {
+    final now = DateTime.now();
+    final todayStart = DateTime(now.year, now.month, now.day);
+    final weekStart = todayStart.subtract(const Duration(days: 7));
+
+    final todayList = <SessionSummary>[];
+    final weekList = <SessionSummary>[];
+    final earlierList = <SessionSummary>[];
+
+    for (final s in list) {
+      final dt = DateTime.tryParse(s.updatedAt)?.toLocal();
+      if (dt == null) {
+        earlierList.add(s);
+      } else if (!dt.isBefore(todayStart)) {
+        todayList.add(s);
+      } else if (!dt.isBefore(weekStart)) {
+        weekList.add(s);
+      } else {
+        earlierList.add(s);
+      }
+    }
+
+    final entries = <_SidebarEntry>[];
+    if (todayList.isNotEmpty) {
+      entries.add(const _GroupHeaderEntry('今天'));
+      entries.addAll(todayList.map(_SessionEntry.new));
+    }
+    if (weekList.isNotEmpty) {
+      entries.add(const _GroupHeaderEntry('过去 7 天'));
+      entries.addAll(weekList.map(_SessionEntry.new));
+    }
+    if (earlierList.isNotEmpty) {
+      entries.add(const _GroupHeaderEntry('更早'));
+      entries.addAll(earlierList.map(_SessionEntry.new));
+    }
+    return entries;
   }
 
   @override
@@ -109,38 +160,33 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                 s.sessionId.toLowerCase().contains(_query.toLowerCase()) ||
                 s.cwd.toLowerCase().contains(_query.toLowerCase()))
             .toList();
+    final entries = _buildGroupedEntries(filtered);
 
     return Container(
-      width: 248,
+      width: 232,
       color: p.sidebar,
       child: SafeArea(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Layer 1: Borderless workspace header + quiet action triggers
+            // Layer 1: Borderless pure typographic workspace header + icon triggers
             Padding(
-              padding: const EdgeInsets.fromLTRB(10, 10, 8, 4),
+              padding: const EdgeInsets.fromLTRB(10, 10, 8, 2),
               child: Row(
                 children: [
                   Expanded(
                     child: InkWell(
                       onTap: widget.onChangeWorkspace,
-                      borderRadius: BorderRadius.circular(7),
+                      borderRadius: BorderRadius.circular(6),
                       child: Padding(
                         padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
+                          horizontal: 8,
                           vertical: 5,
                         ),
                         child: Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(
-                              Icons.folder_outlined,
-                              size: 15,
-                              color: p.accent,
-                            ),
-                            const SizedBox(width: 7),
-                            Expanded(
+                            Flexible(
                               child: Text(
                                 _shortWorkspace(workspacePath),
                                 maxLines: 1,
@@ -149,13 +195,15 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                                   color: p.textPrimary,
                                   fontSize: 13,
                                   fontWeight: FontWeight.w600,
+                                  letterSpacing: -0.2,
                                 ),
                               ),
                             ),
+                            const SizedBox(width: 3),
                             Icon(
-                              Icons.unfold_more_rounded,
+                              Icons.keyboard_arrow_down_rounded,
                               size: 14,
-                              color: p.textMuted,
+                              color: p.placeholder,
                             ),
                           ],
                         ),
@@ -164,7 +212,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   ),
                   _RailIconButton(
                     icon: Icons.search_rounded,
-                    tooltip: '搜索对话',
+                    tooltip: '搜索历史对话',
                     active: _searchOpen,
                     onTap: () => setState(() {
                       _searchOpen = !_searchOpen;
@@ -173,53 +221,43 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   ),
                   _RailIconButton(
                     icon: Icons.refresh_rounded,
-                    tooltip: '刷新列表',
+                    tooltip: '刷新会话列表',
                     active: widget.loadingSessions,
                     onTap: widget.loadingSessions ? null : widget.onRefreshSessions,
                   ),
                   if (widget.onToggleCollapse != null)
                     _RailIconButton(
-                      icon: Icons.keyboard_double_arrow_left_rounded,
-                      tooltip: '收起侧边栏',
+                      icon: Icons.dock_to_left_outlined,
+                      tooltip: '收起为极简图标轨',
                       onTap: widget.onToggleCollapse,
                     ),
                 ],
               ),
             ),
 
-            // Layer 2: Borderless flat "+ 新建对话" row
+            // Layer 2: Borderless flat New Chat row
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
               child: InkWell(
                 onTap: widget.onNewConversation,
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  height: 34,
-                  padding: const EdgeInsets.symmetric(horizontal: 9),
-                  decoration: BoxDecoration(
-                    color: p.selectionWash,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: p.borderEtched),
-                  ),
+                borderRadius: BorderRadius.circular(6),
+                hoverColor: p.selectionWash,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
                   child: Row(
                     children: [
-                      Icon(Icons.edit_square, size: 15, color: p.accent),
+                      Icon(
+                        Icons.edit_square,
+                        size: 14.5,
+                        color: p.textMuted,
+                      ),
                       const SizedBox(width: 8),
                       Text(
                         '新建对话',
                         style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 12.5,
+                          color: p.textSecondary,
+                          fontSize: 13,
                           fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                      const Spacer(),
-                      Text(
-                        '/new',
-                        style: TextStyle(
-                          fontFamily: 'JetBrainsMono',
-                          color: p.placeholder,
-                          fontSize: 10,
                         ),
                       ),
                     ],
@@ -228,30 +266,30 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
               ),
             ),
 
-            // Smooth collapsible search field
+            // Hidden-by-default collapsible Search drawer
             AnimatedSize(
               duration: const Duration(milliseconds: 180),
               curve: Curves.easeOutCubic,
               child: _searchOpen
                   ? Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 2),
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
                       child: TextField(
                         onChanged: (v) => setState(() => _query = v),
                         style: TextStyle(color: p.textPrimary, fontSize: 12.5),
                         decoration: InputDecoration(
-                          hintText: '筛选对话标题或路径…',
+                          hintText: '搜索标题或工作区…',
                           hintStyle: TextStyle(
                             color: p.placeholder,
                             fontSize: 12,
                           ),
                           prefixIcon: Icon(
                             Icons.search_rounded,
-                            size: 16,
+                            size: 15,
                             color: p.textMuted,
                           ),
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(
-                            vertical: 8,
+                            vertical: 7,
                           ),
                         ),
                       ),
@@ -259,35 +297,9 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   : const SizedBox.shrink(),
             ),
 
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 12, 6),
-              child: Row(
-                children: [
-                  Text(
-                    '历史对话',
-                    style: TextStyle(
-                      color: p.textMuted,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.4,
-                    ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '${filtered.length}',
-                    style: TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      color: p.placeholder,
-                      fontSize: 10.5,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-
-            // Layer 3: Conversation list
+            // Layer 3: Time-grouped conversation list
             Expanded(
-              child: filtered.isEmpty
+              child: entries.isEmpty
                   ? Center(
                       child: Padding(
                         padding: const EdgeInsets.all(16),
@@ -295,42 +307,57 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                           widget.status.sessionActive
                               ? (_query.isNotEmpty
                                   ? '没有匹配的对话'
-                                  : '暂无历史记录\n发送消息即可开始')
-                              : '启动 ACP 后将自动加载对话列表',
+                                  : '暂无历史记录\n发送消息即可开启对话')
+                              : '启动 ACP 后将自动加载列表',
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            color: p.textMuted,
+                            color: p.placeholder,
                             fontSize: 12,
-                            height: 1.45,
+                            height: 1.5,
                           ),
                         ),
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 8,
-                        vertical: 2,
-                      ),
-                      itemCount: filtered.length,
+                      padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
+                      itemCount: entries.length,
                       itemBuilder: (ctx, i) {
-                        final s = filtered[i];
+                        final entry = entries[i];
+                        if (entry is _GroupHeaderEntry) {
+                          return Padding(
+                            padding: EdgeInsets.fromLTRB(
+                              10,
+                              i == 0 ? 4 : 12,
+                              8,
+                              4,
+                            ),
+                            child: Text(
+                              entry.label,
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          );
+                        }
+                        final s = (entry as _SessionEntry).session;
                         final active = s.sessionId == widget.meta.sessionId;
-                        final timeStr = formatRelativeTime(s.updatedAt);
-                        final cwdShort = _shortWorkspace(s.cwd);
                         return InkWell(
-                          borderRadius: BorderRadius.circular(8),
+                          borderRadius: BorderRadius.circular(7),
+                          hoverColor: p.selectionWash,
                           onTap: () => widget.onSelectSession(s),
                           child: Container(
-                            margin: const EdgeInsets.only(bottom: 2),
+                            margin: const EdgeInsets.only(bottom: 1.5),
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 9,
-                              vertical: 8,
+                              horizontal: 10,
+                              vertical: 7.5,
                             ),
                             decoration: BoxDecoration(
                               color: active
                                   ? p.selectionWash
                                   : Colors.transparent,
-                              borderRadius: BorderRadius.circular(8),
+                              borderRadius: BorderRadius.circular(7),
                               border: active
                                   ? Border(
                                       top: BorderSide(
@@ -340,61 +367,42 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                                     )
                                   : null,
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
+                            child: Row(
                               children: [
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 5,
-                                      height: 5,
-                                      decoration: BoxDecoration(
-                                        shape: BoxShape.circle,
-                                        color: active
-                                            ? p.accent
-                                            : Colors.transparent,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 6),
-                                    Expanded(
-                                      child: Text(
-                                        s.title.isNotEmpty
-                                            ? s.title
-                                            : s.sessionId,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: active
-                                              ? p.textPrimary
-                                              : p.textSecondary,
-                                          fontSize: 12.5,
-                                          fontWeight: active
-                                              ? FontWeight.w600
-                                              : FontWeight.w400,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                if (cwdShort.isNotEmpty || timeStr.isNotEmpty)
-                                  Padding(
-                                    padding: const EdgeInsets.only(
-                                      left: 11,
-                                      top: 2,
-                                    ),
-                                    child: Text(
-                                      [
-                                        if (cwdShort.isNotEmpty) cwdShort,
-                                        if (timeStr.isNotEmpty) timeStr,
-                                      ].join(' · '),
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        color: p.textMuted,
-                                        fontSize: 10.5,
-                                      ),
+                                Expanded(
+                                  child: Text(
+                                    s.title.isNotEmpty ? s.title : s.sessionId,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: active
+                                          ? p.textPrimary
+                                          : p.textSecondary,
+                                      fontSize: 12.5,
+                                      fontWeight: active
+                                          ? FontWeight.w500
+                                          : FontWeight.w400,
                                     ),
                                   ),
+                                ),
+                                if (active) ...[
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    width: 6,
+                                    height: 6,
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: p.accent,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: p.accent.withAlpha(110),
+                                          blurRadius: 5,
+                                          spreadRadius: 1,
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -403,14 +411,15 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                     ),
             ),
 
-            // Active scheduled timers
-            if (widget.activeTimers.isNotEmpty) ...[
-              Divider(height: 1, color: p.borderEtched),
+            // Active scheduled timers (when present)
+            if (widget.activeTimers.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 8, 6),
+                padding: const EdgeInsets.fromLTRB(12, 4, 8, 6),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Divider(height: 1, color: p.borderEtched),
+                    const SizedBox(height: 6),
                     Text(
                       '定时任务 (${widget.activeTimers.length})',
                       style: TextStyle(
@@ -466,50 +475,53 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
                   ],
                 ),
               ),
-            ],
 
             // Layer 4: Quiet borderless footer
-            Divider(height: 1, color: p.borderEtched),
-            InkWell(
-              onTap: widget.onOpenSettings,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.tune_rounded,
-                      size: 16,
-                      color: p.textSecondary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        '设置与环境',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w500,
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 2, 10, 8),
+              child: InkWell(
+                onTap: widget.onOpenSettings,
+                borderRadius: BorderRadius.circular(6),
+                hoverColor: p.selectionWash,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.tune_rounded,
+                        size: 15,
+                        color: p.textMuted,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '外观与偏好设置',
+                          style: TextStyle(
+                            color: p.textMuted,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
-                    ),
-                    PulseDot(
-                      color: widget.status.sessionActive
-                          ? p.success
-                          : (widget.status.agyInstalled
-                              ? p.warning
-                              : p.textMuted),
-                      pulse: widget.status.sessionActive,
-                      size: 6,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      widget.status.sessionActive ? '已连接' : '待连接',
-                      style: TextStyle(
-                        color: p.textMuted,
-                        fontSize: 11,
+                      PulseDot(
+                        color: widget.status.sessionActive
+                            ? p.success
+                            : (widget.status.agyInstalled
+                                ? p.warning
+                                : p.placeholder),
+                        pulse: widget.status.sessionActive,
+                        size: 5.5,
                       ),
-                    ),
-                  ],
+                      const SizedBox(width: 5),
+                      Text(
+                        widget.status.sessionActive ? '已连接' : '待连接',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 10.5,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -527,18 +539,18 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
       child: SafeArea(
         child: Column(
           children: [
-            const SizedBox(height: 8),
+            const SizedBox(height: 10),
             _RailIconButton(
-              icon: Icons.keyboard_double_arrow_right_rounded,
+              icon: Icons.dock_to_right_outlined,
               tooltip: '展开侧边栏',
-              size: 19,
+              size: 18,
               onTap: widget.onToggleCollapse,
             ),
             const SizedBox(height: 8),
             _RailIconButton(
               icon: Icons.edit_square,
               tooltip: '新建对话',
-              size: 18,
+              size: 17,
               active: true,
               onTap: widget.onNewConversation,
             ),
@@ -546,14 +558,14 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
             _RailIconButton(
               icon: Icons.folder_outlined,
               tooltip: '切换工作区',
-              size: 18,
+              size: 17,
               onTap: widget.onChangeWorkspace,
             ),
             const SizedBox(height: 6),
             _RailIconButton(
               icon: Icons.search_rounded,
               tooltip: '搜索对话',
-              size: 18,
+              size: 17,
               onTap: () {
                 widget.onToggleCollapse?.call();
                 setState(() => _searchOpen = true);
@@ -561,17 +573,17 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
             ),
             const Spacer(),
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: PulseDot(
                 color: widget.status.sessionActive ? p.success : p.warning,
                 pulse: widget.status.sessionActive,
-                size: 7,
+                size: 6.5,
               ),
             ),
             _RailIconButton(
               icon: Icons.tune_rounded,
-              tooltip: '设置与环境',
-              size: 18,
+              tooltip: '外观与偏好设置',
+              size: 17,
               onTap: widget.onOpenSettings,
             ),
             const SizedBox(height: 10),
@@ -594,7 +606,7 @@ class _RailIconButton extends StatelessWidget {
     required this.tooltip,
     required this.onTap,
     this.active = false,
-    this.size = 16,
+    this.size = 15,
   });
 
   @override
@@ -604,13 +616,13 @@ class _RailIconButton extends StatelessWidget {
       message: tooltip,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(6),
         child: Container(
-          width: 30,
-          height: 30,
+          width: 28,
+          height: 28,
           decoration: BoxDecoration(
             color: active ? p.selectionWash : Colors.transparent,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(6),
           ),
           alignment: Alignment.center,
           child: Icon(
