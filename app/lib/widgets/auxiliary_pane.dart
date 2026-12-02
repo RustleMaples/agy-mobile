@@ -493,6 +493,7 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                 )
               : Column(
                   children: widget.recentTools.take(24).map((t) {
+                    final preview = extractToolPreviewLine(t);
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: () => widget.onInspectTool(t),
@@ -512,14 +513,34 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                             ),
                             const SizedBox(width: 8),
                             Expanded(
-                              child: Text(
-                                t.title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: p.textPrimary,
-                                  fontSize: 12.5,
-                                ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    t.title,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: p.textPrimary,
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  if (preview != null) ...[
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      preview,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontFamily: 'JetBrainsMono',
+                                        color: p.textMuted,
+                                        fontSize: 10.5,
+                                      ),
+                                    ),
+                                  ],
+                                ],
                               ),
                             ),
                             const SizedBox(width: 6),

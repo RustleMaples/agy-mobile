@@ -122,11 +122,12 @@ class _ContextRingPainter extends CustomPainter {
 }
 
 /// Custom-painted Deep-Space Ionization Borosilicate Test Tube (`optics.webp` & `vial-core.js`).
-class BorosilicateVial extends StatelessWidget {
+class BorosilicateVial extends StatefulWidget {
   final double ratio;
   final double width;
   final double height;
   final bool showTicks;
+  final bool animate;
 
   const BorosilicateVial({
     super.key,
@@ -134,24 +135,81 @@ class BorosilicateVial extends StatelessWidget {
     this.width = 14,
     this.height = 22,
     this.showTicks = false,
+    this.animate = false,
   });
+
+  @override
+  State<BorosilicateVial> createState() => _BorosilicateVialState();
+}
+
+class _BorosilicateVialState extends State<BorosilicateVial>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) {
+      _ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 3600),
+      )..repeat();
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant BorosilicateVial oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.animate && _ctrl == null) {
+      _ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 3600),
+      )..repeat();
+    } else if (!widget.animate && _ctrl != null) {
+      _ctrl!.dispose();
+      _ctrl = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
-    final target = ratio.clamp(0.0, 1.0);
+    final target = widget.ratio.clamp(0.0, 1.0);
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0.0, end: target),
       duration: const Duration(milliseconds: 420),
       curve: Curves.easeOutCubic,
-      builder: (_, animatedRatio, __) => CustomPaint(
-        size: Size(width, height),
-        painter: _BorosilicateVialPainter(
-          ratio: animatedRatio,
-          palette: p,
-          showTicks: showTicks,
-        ),
-      ),
+      builder: (_, animatedRatio, __) {
+        if (_ctrl != null && widget.animate) {
+          return AnimatedBuilder(
+            animation: _ctrl!,
+            builder: (_, __) => CustomPaint(
+              size: Size(widget.width, widget.height),
+              painter: _BorosilicateVialPainter(
+                ratio: animatedRatio,
+                palette: p,
+                showTicks: widget.showTicks,
+                animate: true,
+                phase: _ctrl!.value,
+              ),
+            ),
+          );
+        }
+        return CustomPaint(
+          size: Size(widget.width, widget.height),
+          painter: _BorosilicateVialPainter(
+            ratio: animatedRatio,
+            palette: p,
+            showTicks: widget.showTicks,
+          ),
+        );
+      },
     );
   }
 }
@@ -160,11 +218,15 @@ class _BorosilicateVialPainter extends CustomPainter {
   final double ratio;
   final PrismPalette palette;
   final bool showTicks;
+  final bool animate;
+  final double phase;
 
   const _BorosilicateVialPainter({
     required this.ratio,
     required this.palette,
     required this.showTicks,
+    this.animate = false,
+    this.phase = 0.0,
   });
 
   @override
@@ -224,56 +286,104 @@ class _BorosilicateVialPainter extends CustomPainter {
     final liquidTopY = innerRRect.bottom - liquidHeight;
     final liquidRect = Rect.fromLTRB(
       innerRRect.left,
-      liquidTopY,
+      liquidTopY - 2,
       innerRRect.right,
       innerRRect.bottom + 1,
     );
 
-    canvas.drawRect(
-      liquidRect,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [
-            liquidTop.withAlpha(isDark ? 235 : 210),
-            liquidMid.withAlpha(isDark ? 235 : 220),
-            liquidBottom.withAlpha(245),
-          ],
-          stops: const [0.0, 0.45, 1.0],
-        ).createShader(liquidRect),
-    );
+    final liquidPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        colors: [
+          liquidTop.withAlpha(isDark ? 235 : 210),
+          liquidMid.withAlpha(isDark ? 235 : 220),
+          liquidBottom.withAlpha(245),
+        ],
+        stops: const [0.0, 0.45, 1.0],
+      ).createShader(liquidRect);
 
-    // Static ionized micro-sparkle particles suspended in the liquid chamber
-    if (showTicks && liquidHeight > 16) {
-      final sparklePaint = Paint()..color = Colors.white.withAlpha(140);
-      const pts = [
-        (0.28, 0.22, 1.1),
-        (0.68, 0.35, 0.9),
-        (0.45, 0.54, 1.3),
-        (0.25, 0.72, 1.0),
-        (0.72, 0.80, 1.1),
-        (0.55, 0.16, 0.8),
-      ];
-      for (final pt in pts) {
-        final px = innerRRect.left + innerRRect.width * pt.$1;
-        final py = liquidTopY + liquidHeight * pt.$2;
-        if (py > liquidTopY + 3 && py < innerRRect.bottom - 3) {
-          canvas.drawCircle(Offset(px, py), pt.$3, sparklePaint);
+    if (animate && effectiveRatio > 0.04) {
+      final theta = phase * 2 * math.pi;
+      const steps = 12;
+      final wavePath = Path();
+      final crestPath = Path();
+      for (var s = 0; s <= steps; s++) {
+        final t = s / steps;
+        final wx = innerRRect.left + innerRRect.width * t;
+        final wy = liquidTopY + math.sin(t * 2.2 * math.pi + theta) * 1.6;
+        if (s == 0) {
+          wavePath.moveTo(wx, wy);
+          crestPath.moveTo(wx, wy);
+        } else {
+          wavePath.lineTo(wx, wy);
+          crestPath.lineTo(wx, wy);
         }
+      }
+      wavePath
+        ..lineTo(innerRRect.right, innerRRect.bottom + 1)
+        ..lineTo(innerRRect.left, innerRRect.bottom + 1)
+        ..close();
+      canvas.drawPath(wavePath, liquidPaint);
+
+      canvas.drawPath(
+        crestPath,
+        Paint()
+          ..color = (isDark ? const Color(0xFFB6EEFF) : Colors.white)
+              .withAlpha(225)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, h * 0.024)
+          ..strokeCap = StrokeCap.round,
+      );
+    } else {
+      canvas.drawRect(
+        Rect.fromLTRB(
+          innerRRect.left,
+          liquidTopY,
+          innerRRect.right,
+          innerRRect.bottom + 1,
+        ),
+        liquidPaint,
+      );
+      if (effectiveRatio > 0.03) {
+        canvas.drawLine(
+          Offset(innerRRect.left + 1, liquidTopY),
+          Offset(innerRRect.right - 1, liquidTopY),
+          Paint()
+            ..color = (isDark ? const Color(0xFFB6EEFF) : Colors.white)
+                .withAlpha(220)
+            ..strokeWidth = math.max(1.2, h * 0.024),
+        );
       }
     }
 
-    // Luminous meniscus rim on top of the liquid
-    if (effectiveRatio > 0.03) {
-      canvas.drawLine(
-        Offset(innerRRect.left + 1, liquidTopY),
-        Offset(innerRRect.right - 1, liquidTopY),
-        Paint()
-          ..color = (isDark ? const Color(0xFFB6EEFF) : Colors.white)
-              .withAlpha(220)
-          ..strokeWidth = math.max(1.2, h * 0.024),
-      );
+    // Ionized micro-bubbles suspended in the liquid chamber (rising smoothly when animate == true)
+    if (showTicks && liquidHeight > 16) {
+      const pts = [
+        (0.28, 0.22, 1.1, 1.0),
+        (0.68, 0.35, 0.9, 1.3),
+        (0.45, 0.54, 1.3, 0.8),
+        (0.25, 0.72, 1.0, 1.1),
+        (0.72, 0.80, 1.1, 1.5),
+        (0.55, 0.16, 0.8, 1.2),
+      ];
+      final sparklePaint = Paint();
+      for (final pt in pts) {
+        final rawY = animate ? ((pt.$2 - phase * pt.$4) % 1.0) : pt.$2;
+        final normY = rawY < 0 ? rawY + 1.0 : rawY;
+        final driftX = animate
+            ? math.sin((normY * 2 + phase) * 2 * math.pi) * 0.04
+            : 0.0;
+        final px = innerRRect.left +
+            innerRRect.width * (pt.$1 + driftX).clamp(0.14, 0.86);
+        final py = liquidTopY + liquidHeight * normY;
+        final fadeTop = normY < 0.12 ? (normY / 0.12) : 1.0;
+        if (py > liquidTopY + 3 && py < innerRRect.bottom - 3) {
+          sparklePaint.color =
+              Colors.white.withAlpha((145 * fadeTop).round().clamp(0, 255));
+          canvas.drawCircle(Offset(px, py), pt.$3, sparklePaint);
+        }
+      }
     }
     canvas.restore();
 
@@ -329,7 +439,9 @@ class _BorosilicateVialPainter extends CustomPainter {
   bool shouldRepaint(covariant _BorosilicateVialPainter oldDelegate) =>
       oldDelegate.ratio != ratio ||
       oldDelegate.palette != palette ||
-      oldDelegate.showTicks != showTicks;
+      oldDelegate.showTicks != showTicks ||
+      oldDelegate.animate != animate ||
+      oldDelegate.phase != phase;
 }
 
 class ContextVialButton extends StatelessWidget {
@@ -487,6 +599,7 @@ Future<void> showContextQuotaPopover({
                         width: 40,
                         height: 136,
                         showTicks: true,
+                        animate: true,
                       ),
                       const SizedBox(width: 6),
                       SizedBox(

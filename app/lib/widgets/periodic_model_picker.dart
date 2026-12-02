@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../core_client.dart';
@@ -480,8 +483,17 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
             borderRadius: BorderRadius.circular(26),
             child: SafeArea(
               top: false,
-              child: SingleChildScrollView(
-                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const PrismTopFilament(
+                    leftFraction: 0.12,
+                    widthFraction: 0.48,
+                    opacity: 0.78,
+                  ),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -610,12 +622,24 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                       focused: focused,
                       focusedSpec: focusedSpec,
                     ),
-                    if (focused != null && focused.variants.length > 1) ...[
+                    if (focused != null) ...[
                       const SizedBox(height: 12),
-                      _buildCosmicEffortCard(
+                      _CosmicEffortCard(
                         p: p,
                         focused: focused,
                         spec: focusedSpec,
+                        effortIndex: _effortIndex,
+                        onEffortChanged: (idx) =>
+                            setState(() => _effortIndex = idx),
+                        onApply: () {
+                          HapticFeedback.lightImpact();
+                          final variants = focused.variants;
+                          final idx = variants.isEmpty
+                              ? 0
+                              : _effortIndex.clamp(0, variants.length - 1);
+                          Navigator.pop(context);
+                          widget.onSelectModel(variants[idx].$2);
+                        },
                       ),
                     ],
                   ] else ...[
@@ -659,14 +683,24 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
 
                     const SizedBox(height: 10),
 
-                    // Cosmic Ionization Effort Track (optics.webp right panel)
-                    if (_inspectedBlindSlot == null &&
-                        focused != null &&
-                        focused.variants.length > 1)
-                      _buildCosmicEffortCard(
+                    // Cosmic Ionization Effort Track (obsidian-prism optics)
+                    if (_inspectedBlindSlot == null && focused != null)
+                      _CosmicEffortCard(
                         p: p,
                         focused: focused,
                         spec: focusedSpec,
+                        effortIndex: _effortIndex,
+                        onEffortChanged: (idx) =>
+                            setState(() => _effortIndex = idx),
+                        onApply: () {
+                          HapticFeedback.lightImpact();
+                          final variants = focused.variants;
+                          final idx = variants.isEmpty
+                              ? 0
+                              : _effortIndex.clamp(0, variants.length - 1);
+                          Navigator.pop(context);
+                          widget.onSelectModel(variants[idx].$2);
+                        },
                       ),
 
                     // Lanthanide-Style Docked Extension Rail (#0 ORCH / Claude 5.5 / Flash)
@@ -863,6 +897,10 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                       ),
                     ),
                   ],
+                ],
+              ),
+            ),
+                  ),
                 ],
               ),
             ),
@@ -1292,187 +1330,6 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
     );
   }
 
-  /// Cosmic Ionization Effort Track inspired by `optics.webp` (tap + horizontal drag).
-  Widget _buildCosmicEffortCard({
-    required PrismPalette p,
-    required ModelFamily focused,
-    required PeriodicElementSpec spec,
-  }) {
-    final variants = focused.variants;
-    final currentKey = variants[_effortIndex].$1;
-    final effFull = kEffortFullLabels[currentKey] ?? currentKey;
-    final frac = variants.length <= 1
-        ? 0.5
-        : (_effortIndex / (variants.length - 1)).clamp(0.0, 1.0);
-
-    void updateFromDx(double dx, double usableW, double knobSize) {
-      final raw =
-          ((dx - knobSize / 2) / (usableW <= 0 ? 1 : usableW)).clamp(0.0, 1.0);
-      final idx =
-          (raw * (variants.length - 1)).round().clamp(0, variants.length - 1);
-      if (idx != _effortIndex) {
-        HapticFeedback.selectionClick();
-        setState(() => _effortIndex = idx);
-      }
-    }
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
-      decoration: BoxDecoration(
-        color: p.surfaceElevated,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: p.borderEtched),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(
-            children: [
-              Text(
-                '推理等级',
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                effFull,
-                style: const TextStyle(
-                  fontFamily: 'JetBrainsMono',
-                  color: Color(0xFF9B72CB),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const Spacer(),
-              ElevatedButton(
-                onPressed: () {
-                  HapticFeedback.lightImpact();
-                  Navigator.pop(context);
-                  widget.onSelectModel(variants[_effortIndex].$2);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: spec.color,
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 6,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                child: const Text(
-                  '应用模型',
-                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 9),
-          LayoutBuilder(
-            builder: (ctx, c) {
-              const double knobSize = 22;
-              final trackW = c.maxWidth;
-              final usableW = (trackW - knobSize).clamp(0.0, trackW);
-              final knobLeft = usableW * frac;
-              return GestureDetector(
-                onTapDown: (d) =>
-                    updateFromDx(d.localPosition.dx, usableW, knobSize),
-                onHorizontalDragUpdate: (d) =>
-                    updateFromDx(d.localPosition.dx, usableW, knobSize),
-                child: Container(
-                  height: 28,
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(999),
-                    gradient: LinearGradient(
-                      colors: [
-                        const Color(0xFF28204B),
-                        Color.lerp(const Color(0xFF6D28D9), spec.color, 0.38)!,
-                        const Color(0xFF9B72CB),
-                      ],
-                    ),
-                    border: Border.all(
-                      color: const Color(0xFF9B72CB).withAlpha(120),
-                    ),
-                  ),
-                  child: Stack(
-                    alignment: Alignment.centerLeft,
-                    children: [
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: List.generate(
-                          variants.length,
-                          (i) => Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 11),
-                            width: 3.5,
-                            height: 3.5,
-                            decoration: BoxDecoration(
-                              shape: BoxShape.circle,
-                              color: Colors.white.withAlpha(
-                                  i == _effortIndex ? 235 : 115),
-                            ),
-                          ),
-                        ),
-                      ),
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 160),
-                        curve: Curves.easeOutCubic,
-                        left: knobLeft + 2,
-                        top: 2.5,
-                        child: Container(
-                          width: knobSize - 1,
-                          height: knobSize - 1,
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            shape: BoxShape.circle,
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.white.withAlpha(165),
-                                blurRadius: 8,
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
-          const SizedBox(height: 6),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: List.generate(variants.length, (i) {
-              final sel = i == _effortIndex;
-              final label = kEffortShortLabels[variants[i].$1] ?? variants[i].$1;
-              return GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _effortIndex = i);
-                },
-                child: Padding(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                  child: Text(
-                    label,
-                    style: TextStyle(
-                      color: sel ? p.textPrimary : p.textMuted,
-                      fontSize: 10.5,
-                      fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
-                    ),
-                  ),
-                ),
-              );
-            }),
-          ),
-        ],
-      ),
-    );
-  }
-
   Widget _buildExpressiveCardsView({
     required PrismPalette p,
     required ModelFamily? focused,
@@ -1636,6 +1493,843 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
       ],
     );
   }
+}
+
+class _CosmicParticle {
+  final int id;
+  final double yFrac;
+  final double phase;
+  final double brightness;
+  final double speedMult;
+  final bool isMeteorCandidate;
+
+  const _CosmicParticle({
+    required this.id,
+    required this.yFrac,
+    required this.phase,
+    required this.brightness,
+    required this.speedMult,
+    required this.isMeteorCandidate,
+  });
+}
+
+double _starHash01(int index, int salt) {
+  final value = ((index + 1) * salt * 2654435761) & 0xFFFFFFFF;
+  return ((value >> 8) % 1000) / 1000.0;
+}
+
+final List<_CosmicParticle> _kCosmicParticles = (() {
+  const count = 22;
+  const goldenRatio = 0.6180339887498949;
+  const slots = [
+    10, 21, 1, 8, 19, 6, 17, 4, 15, 2, 13, 20, 0, 11, 18, 9, 16, 7, 14, 5, 12,
+    3,
+  ];
+  final phases = List<double>.generate(
+    count,
+    (i) => ((i + 1) * goldenRatio) % 1.0,
+  );
+  final byPhase = List<int>.generate(count, (i) => i)
+    ..sort((a, b) => phases[a].compareTo(phases[b]));
+  final yById = List<double>.filled(count, 0.5);
+  for (var r = 0; r < count; r++) {
+    yById[byPhase[r]] = (8.0 + (slots[r] / (count - 1)) * 84.0) / 100.0;
+  }
+  return List<_CosmicParticle>.generate(count, (i) {
+    final brightness = 0.5 + 0.5 * _starHash01(i, 61);
+    final speedMult = 0.92 + 0.16 * _starHash01(i, 29);
+    return _CosmicParticle(
+      id: i,
+      yFrac: yById[i],
+      phase: phases[i],
+      brightness: brightness,
+      speedMult: speedMult,
+      isMeteorCandidate: (i % 3 == 0) || brightness > 0.78,
+    );
+  });
+})();
+
+class _TickNotifier extends ChangeNotifier {
+  void notify() => notifyListeners();
+}
+
+/// Authentic Obsidian Prism Cosmic Ionization Effort Track (with stars & shooting
+/// meteors scaling by tier, Claude Ultracode matrix, and Liquid-Silver Auto bar).
+class _CosmicEffortCard extends StatefulWidget {
+  final PrismPalette p;
+  final ModelFamily focused;
+  final PeriodicElementSpec spec;
+  final int effortIndex;
+  final ValueChanged<int> onEffortChanged;
+  final VoidCallback onApply;
+
+  const _CosmicEffortCard({
+    required this.p,
+    required this.focused,
+    required this.spec,
+    required this.effortIndex,
+    required this.onEffortChanged,
+    required this.onApply,
+  });
+
+  @override
+  State<_CosmicEffortCard> createState() => _CosmicEffortCardState();
+}
+
+class _CosmicEffortCardState extends State<_CosmicEffortCard>
+    with SingleTickerProviderStateMixin {
+  late final Ticker _ticker;
+  final _TickNotifier _repaint = _TickNotifier();
+
+  Duration _lastElapsed = Duration.zero;
+  double _flowTime = 0.0;
+  double _sweepPhase = 0.0;
+  double _visualFrac = 0.0;
+  double _targetFrac = 0.0;
+  bool _dragging = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _targetFrac = _computeTargetFrac();
+    _visualFrac = _targetFrac;
+    _ticker = createTicker(_onTick)..start();
+  }
+
+  double _computeTargetFrac() {
+    final n = widget.focused.variants.length;
+    if (n <= 1) return 0.5;
+    final safeIdx = widget.effortIndex.clamp(0, n - 1);
+    return (safeIdx / (n - 1)).clamp(0.0, 1.0);
+  }
+
+  bool get _isClaude {
+    final hay =
+        '${widget.focused.baseId} ${widget.focused.displayName}'.toLowerCase();
+    return hay.contains('claude') ||
+        hay.contains('opus') ||
+        hay.contains('sonnet') ||
+        hay.contains('haiku');
+  }
+
+  bool get _isOffKey {
+    final variants = widget.focused.variants;
+    if (variants.isEmpty) return false;
+    final idx = widget.effortIndex.clamp(0, variants.length - 1);
+    final k = variants[idx].$1.toLowerCase().trim();
+    return k == 'off' || k == 'none' || k == 'disabled';
+  }
+
+  double _currentEnergy() {
+    if (widget.focused.variants.length <= 1) return 0.35;
+    if (_isOffKey) return 0.0;
+    return (0.22 + 0.78 * _visualFrac).clamp(0.0, 1.0);
+  }
+
+  void _onTick(Duration elapsed) {
+    final dt = ((elapsed - _lastElapsed).inMicroseconds / 1000000.0)
+        .clamp(0.0, 0.05);
+    _lastElapsed = elapsed;
+
+    if (!_dragging && (_visualFrac - _targetFrac).abs() > 0.0008) {
+      _visualFrac +=
+          (_targetFrac - _visualFrac) * (1.0 - math.exp(-18.0 * dt));
+    } else if (!_dragging) {
+      _visualFrac = _targetFrac;
+    }
+
+    final energy = _currentEnergy();
+    final n = widget.focused.variants.length;
+    if (n <= 1) {
+      _sweepPhase = (_sweepPhase + dt * 0.38) % 1.0;
+      _flowTime += dt * 0.45;
+    } else if (_isClaude) {
+      final claudeSpeed = _isOffKey ? 0.0 : (0.25 + 0.95 * energy);
+      _flowTime += dt * claudeSpeed;
+    } else {
+      final speed = _isOffKey ? 0.0 : (0.36 + 1.85 * energy * energy);
+      _flowTime += dt * speed;
+      _sweepPhase = (_sweepPhase + dt * (0.24 + 0.65 * energy)) % 1.0;
+    }
+
+    _repaint.notify();
+  }
+
+  @override
+  void didUpdateWidget(covariant _CosmicEffortCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _targetFrac = _computeTargetFrac();
+    if (oldWidget.focused.baseId != widget.focused.baseId &&
+        widget.focused.variants.length <= 1) {
+      _visualFrac = 0.5;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    _repaint.dispose();
+    super.dispose();
+  }
+
+  void _handlePointer(double dx, double trackWidth, {required bool commit}) {
+    final variants = widget.focused.variants;
+    if (variants.length <= 1) return;
+    const double pad = 15.0;
+    final usableW = math.max(1.0, trackWidth - pad * 2);
+    final rawFrac = ((dx - pad) / usableW).clamp(0.0, 1.0);
+    final idx =
+        (rawFrac * (variants.length - 1)).round().clamp(0, variants.length - 1);
+    _visualFrac = _dragging ? rawFrac : (idx / (variants.length - 1));
+    _targetFrac = (idx / (variants.length - 1)).clamp(0.0, 1.0);
+    if (idx != widget.effortIndex || commit) {
+      if (idx != widget.effortIndex) {
+        HapticFeedback.selectionClick();
+        widget.onEffortChanged(idx);
+      }
+    }
+  }
+
+  Color _valueColor(int idx, int count, PrismPalette p) {
+    if (_isOffKey) return p.textMuted;
+    if (count <= 1) return p.textSecondary;
+    final frac = (idx / (count - 1)).clamp(0.0, 1.0);
+    if (_isClaude) {
+      return Color.lerp(
+        const Color(0xFF94A3B8),
+        const Color(0xFFC4B5FD),
+        frac,
+      )!;
+    }
+    if (frac <= 0.5) {
+      return Color.lerp(
+        const Color(0xFF4D93F8),
+        const Color(0xFF9333EA),
+        frac * 2.0,
+      )!;
+    }
+    return Color.lerp(
+      const Color(0xFF9333EA),
+      const Color(0xFFC084FC),
+      (frac - 0.5) * 2.0,
+    )!;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = widget.p;
+    final variants = widget.focused.variants;
+    final isSingle = variants.length <= 1;
+    final safeIdx = isSingle ? 0 : widget.effortIndex.clamp(0, variants.length - 1);
+    final currentKey = variants.isEmpty ? 'default' : variants[safeIdx].$1;
+    final effFull = isSingle
+        ? (currentKey == 'default'
+            ? '自动 / 自适应 Auto'
+            : (kEffortFullLabels[currentKey] ?? currentKey))
+        : (kEffortFullLabels[currentKey] ?? currentKey);
+
+    final isMax = !isSingle && safeIdx == variants.length - 1 && !_isOffKey;
+    final isClaude = _isClaude;
+    final valColor = _valueColor(safeIdx, variants.length, p);
+
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+      decoration: BoxDecoration(
+        color: isMax
+            ? (isClaude
+                ? const Color(0x188B5CF6)
+                : const Color(0x148B5CF6))
+            : p.surfaceElevated,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isMax
+              ? const Color(0xFF8B5CF6).withAlpha(140)
+              : p.borderEtched,
+        ),
+        boxShadow: isMax
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF8B5CF6).withAlpha(55),
+                  blurRadius: 14,
+                  spreadRadius: 0,
+                ),
+              ]
+            : null,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                '推理等级',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 8),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                transitionBuilder: (child, anim) => FadeTransition(
+                  opacity: anim,
+                  child: SlideTransition(
+                    position: Tween<Offset>(
+                      begin: const Offset(0, 0.25),
+                      end: Offset.zero,
+                    ).animate(anim),
+                    child: child,
+                  ),
+                ),
+                child: Text(
+                  effFull,
+                  key: ValueKey(effFull),
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: valColor,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              ElevatedButton(
+                onPressed: widget.onApply,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: widget.spec.color,
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 6,
+                  ),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                child: const Text(
+                  '应用模型',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w600),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 9),
+          LayoutBuilder(
+            builder: (ctx, c) {
+              final trackW = c.maxWidth;
+              final tierEnergy = isSingle
+                  ? 0.0
+                  : (_isOffKey
+                      ? 0.0
+                      : (0.22 + 0.78 * (safeIdx / (variants.length - 1))));
+              final glowColor = isClaude
+                  ? const Color(0xFFA78BFA)
+                  : const Color(0xFFA855F7);
+
+              return GestureDetector(
+                onTapDown: isSingle
+                    ? null
+                    : (d) {
+                        _dragging = false;
+                        _handlePointer(d.localPosition.dx, trackW, commit: true);
+                      },
+                onHorizontalDragStart: isSingle
+                    ? null
+                    : (d) {
+                        _dragging = true;
+                        _handlePointer(
+                          d.localPosition.dx,
+                          trackW,
+                          commit: false,
+                        );
+                      },
+                onHorizontalDragUpdate: isSingle
+                    ? null
+                    : (d) => _handlePointer(
+                          d.localPosition.dx,
+                          trackW,
+                          commit: false,
+                        ),
+                onHorizontalDragEnd: isSingle
+                    ? null
+                    : (_) {
+                        _dragging = false;
+                        _targetFrac = _computeTargetFrac();
+                      },
+                onHorizontalDragCancel: isSingle
+                    ? null
+                    : () {
+                        _dragging = false;
+                        _targetFrac = _computeTargetFrac();
+                      },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  height: 30,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(999),
+                    boxShadow: tierEnergy > 0
+                        ? [
+                            BoxShadow(
+                              color: glowColor.withAlpha(
+                                (tierEnergy * 125).round().clamp(0, 255),
+                              ),
+                              blurRadius: 4 + tierEnergy * 14,
+                            ),
+                          ]
+                        : null,
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      CustomPaint(
+                        painter: _CosmicTrackPainter(
+                          repaint: _repaint,
+                          palette: p,
+                          isSingle: isSingle,
+                          isClaude: isClaude,
+                          isOff: _isOffKey,
+                          variantCount: variants.length,
+                          getVisualFrac: () => _visualFrac,
+                          getFlowTime: () => _flowTime,
+                          getSweepPhase: () => _sweepPhase,
+                          getEnergy: _currentEnergy,
+                        ),
+                      ),
+                      if (isSingle)
+                        IgnorePointer(
+                          child: Center(
+                            child: Text(
+                              'AUTO · 自适应推理',
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing: 0.4,
+                                color: p.brightness == Brightness.dark
+                                    ? const Color(0xFFE2E8F0)
+                                    : const Color(0xFF1E293B),
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+          if (!isSingle) ...[
+            const SizedBox(height: 6),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: List.generate(variants.length, (i) {
+                final sel = i == safeIdx;
+                final label =
+                    kEffortShortLabels[variants[i].$1] ?? variants[i].$1;
+                return GestureDetector(
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    widget.onEffortChanged(i);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 4,
+                      vertical: 2,
+                    ),
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: sel ? p.textPrimary : p.textMuted,
+                        fontSize: 10.5,
+                        fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CosmicTrackPainter extends CustomPainter {
+  final PrismPalette palette;
+  final bool isSingle;
+  final bool isClaude;
+  final bool isOff;
+  final int variantCount;
+  final double Function() getVisualFrac;
+  final double Function() getFlowTime;
+  final double Function() getSweepPhase;
+  final double Function() getEnergy;
+
+  _CosmicTrackPainter({
+    required Listenable repaint,
+    required this.palette,
+    required this.isSingle,
+    required this.isClaude,
+    required this.isOff,
+    required this.variantCount,
+    required this.getVisualFrac,
+    required this.getFlowTime,
+    required this.getSweepPhase,
+    required this.getEnergy,
+  }) : super(repaint: repaint);
+
+  double _cellHash(int col, int row) {
+    var h = (col * 374761393 + row * 668265263 + 1274126177) & 0xFFFFFFFF;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0xFFFFFFFF;
+    h = (h ^ (h >> 16)) & 0xFFFFFFFF;
+    return (h % 10000) / 10000.0;
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final isDark = palette.brightness == Brightness.dark;
+    final trackRect = Offset.zero & size;
+    final trackRRect =
+        RRect.fromRectAndRadius(trackRect, Radius.circular(h / 2));
+    final flowTime = getFlowTime();
+    final sweepPhase = getSweepPhase();
+
+    if (isSingle) {
+      // Liquid-Silver / Metallic Auto Track
+      canvas.save();
+      canvas.clipRRect(trackRRect);
+      canvas.drawRect(
+        trackRect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: isDark
+                ? const [
+                    Color(0xFF28303D),
+                    Color(0xFF475569),
+                    Color(0xFF64748B),
+                    Color(0xFF334155),
+                  ]
+                : const [
+                    Color(0xFFCBD5E1),
+                    Color(0xFFE2E8F0),
+                    Color(0xFFF8FAFC),
+                    Color(0xFFCBD5E1),
+                  ],
+          ).createShader(trackRect),
+      );
+      final sweepX = -w * 0.4 + w * 1.8 * sweepPhase;
+      final sheenRect = Rect.fromLTWH(sweepX - w * 0.25, 0, w * 0.5, h);
+      canvas.drawRect(
+        sheenRect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.centerLeft,
+            end: Alignment.centerRight,
+            colors: [
+              Colors.transparent,
+              Colors.white.withAlpha(isDark ? 72 : 175),
+              Colors.transparent,
+            ],
+          ).createShader(sheenRect),
+      );
+      canvas.restore();
+      canvas.drawRRect(
+        trackRRect,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0
+          ..color = isDark
+              ? const Color(0x40E2E8F0)
+              : const Color(0x40475569),
+      );
+      return;
+    }
+
+    final visualFrac = getVisualFrac();
+    final energy = getEnergy();
+
+    // Recessed track trough
+    canvas.drawRRect(
+      trackRRect,
+      Paint()
+        ..color = isDark
+            ? const Color(0x30808091)
+            : const Color(0x2464748B),
+    );
+
+    const double pad = 15.0;
+    final usableW = math.max(1.0, w - pad * 2);
+    final knobX = pad + usableW * visualFrac;
+    final fillW = (knobX + h * 0.42).clamp(h, w);
+    final fillRect = Rect.fromLTWH(0, 0, fillW, h);
+
+    canvas.save();
+    canvas.clipRRect(trackRRect);
+
+    // Dynamic Filled Chamber (clipped left-to-right up to knob edge)
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(fillRect, Radius.circular(h / 2)));
+
+    if (isClaude) {
+      // Claude Ultracode 6-row Pixel-Dither Matrix
+      final endColor = Color.lerp(
+        isDark ? const Color(0x557454AA) : const Color(0x668E76C0),
+        isDark ? const Color(0xFF7454AA) : const Color(0xFF8E76C0),
+        energy,
+      )!;
+      canvas.drawRect(
+        fillRect,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              isDark ? const Color(0x28704EA2) : const Color(0x368E76C0),
+              endColor,
+            ],
+          ).createShader(fillRect),
+      );
+
+      if (!isOff && energy > 0.01) {
+        final cell = h / 6.0;
+        final cols = (fillW / cell).ceil();
+        final cellSize = cell * 0.72;
+        final keepRatio = 0.28 + 0.72 * energy;
+        final basePaint = Paint();
+        final glowPaint = Paint();
+
+        for (var col = 0; col < cols; col++) {
+          final x = col * cell;
+          final t = (x / math.max(1.0, fillW)).clamp(0.0, 1.0);
+          for (var row = 0; row < 6; row++) {
+            final h01 = _cellHash(col, row);
+            if (h01 > keepRatio) continue;
+            final wave = 0.5 +
+                0.5 *
+                    math.sin(
+                      flowTime * 5.2 + col * 0.62 + row * 1.18 + h01 * 4.0,
+                    );
+            final fade = (0.15 + 0.85 * t) * (0.45 + 0.55 * energy);
+            final a = (fade * (0.35 + 0.65 * wave)).clamp(0.0, 1.0);
+            basePaint.color = (isDark
+                    ? const Color(0xFFD0C0F6)
+                    : const Color(0xFFF3EEFF))
+                .withAlpha((a * 165).round());
+            final rect =
+                Rect.fromLTWH(x + 0.5, row * cell + 0.5, cellSize, cellSize);
+            canvas.drawRect(rect, basePaint);
+            if (wave > 0.72) {
+              glowPaint.color = const Color(0xFFEBDFFF)
+                  .withAlpha(((wave - 0.72) * 3.5 * a * 200).round().clamp(0, 255));
+              canvas.drawRect(rect.deflate(cellSize * 0.16), glowPaint);
+            }
+          }
+        }
+      }
+    } else {
+      // Cosmic Ionization Fill + Sweep + Stars & Shooting Meteors
+      final endBaseColor = visualFrac <= 0.5
+          ? Color.lerp(
+              const Color(0xFF4D93F8),
+              const Color(0xFF9333EA),
+              visualFrac * 2.0,
+            )!
+          : Color.lerp(
+              const Color(0xFF9333EA),
+              const Color(0xFF4C1D95),
+              (visualFrac - 0.5) * 2.0,
+            )!;
+      canvas.drawRect(
+        fillRect,
+        Paint()
+          ..shader = LinearGradient(
+            colors: [
+              const Color(0xFF4D93F8),
+              if (visualFrac > 0.5) const Color(0xFF9333EA),
+              endBaseColor,
+            ],
+            stops: visualFrac > 0.5 ? const [0.0, 0.5, 1.0] : const [0.0, 1.0],
+          ).createShader(fillRect),
+      );
+
+      if (energy > 0.02) {
+        final energyAlpha = (energy * 230).round().clamp(0, 255);
+        canvas.drawRect(
+          fillRect,
+          Paint()
+            ..shader = LinearGradient(
+              colors: [
+                const Color(0xFF3B1178).withAlpha(energyAlpha),
+                const Color(0xFF6D28D9).withAlpha(energyAlpha),
+                const Color(0xFF9333EA).withAlpha(energyAlpha),
+                const Color(0xFFC084FC).withAlpha(energyAlpha),
+              ],
+              stops: const [0.0, 0.30, 0.62, 1.0],
+            ).createShader(fillRect),
+        );
+
+        // Continuous diagonal energy sheen (ces-energy__sweep)
+        final sweepX = fillW * (1.2 - 1.5 * sweepPhase);
+        final sweepRect = Rect.fromLTWH(sweepX - 38, 0, 76, h);
+        canvas.drawRect(
+          sweepRect,
+          Paint()
+            ..shader = LinearGradient(
+              begin: const Alignment(-1.0, -0.3),
+              end: const Alignment(1.0, 0.3),
+              colors: [
+                Colors.transparent,
+                Colors.white.withAlpha((28 + 54 * energy).round()),
+                Colors.transparent,
+              ],
+            ).createShader(sweepRect),
+        );
+
+        // 22 Deterministic Stars & Shooting Meteors scaling in count, speed & tail
+        final visibleCount = (energy * _kCosmicParticles.length).round().clamp(4, 22);
+        final meteorPaint = Paint()..strokeCap = StrokeCap.round;
+        final haloPaint = Paint();
+        final corePaint = Paint();
+
+        for (var i = 0; i < visibleCount; i++) {
+          final pt = _kCosmicParticles[i];
+          final u = (pt.phase + flowTime * 0.42 * pt.speedMult) % 1.0;
+          final x = fillW * (1.0 - u);
+          final y = h * pt.yFrac;
+
+          final edgeAlpha =
+              u < 0.08 ? (u / 0.08) : (u > 0.90 ? ((1.0 - u) / 0.10) : 1.0);
+          final twinkle =
+              0.72 + 0.28 * math.sin(flowTime * 5.4 + i * 1.73);
+          final alpha = (edgeAlpha *
+                  pt.brightness *
+                  twinkle *
+                  (0.62 + 0.38 * energy))
+              .clamp(0.0, 1.0);
+          if (alpha <= 0.02) continue;
+
+          if (energy > 0.30 && pt.isMeteorCandidate) {
+            final tailLen = (3.5 + 22.0 * energy * energy) * pt.brightness;
+            final tailEnd = Offset(x + tailLen, y - tailLen * 0.10);
+            meteorPaint.strokeWidth = 1.2 + 0.8 * energy;
+            meteorPaint.shader = LinearGradient(
+              colors: [
+                const Color(0xFFF5F3FF).withAlpha((alpha * 235).round()),
+                const Color(0xFFD8B4FE).withAlpha((alpha * 145).round()),
+                Colors.transparent,
+              ],
+              stops: const [0.0, 0.38, 1.0],
+            ).createShader(Rect.fromPoints(Offset(x, y), tailEnd));
+            canvas.drawLine(Offset(x, y), tailEnd, meteorPaint);
+          }
+
+          final haloR = (1.5 + 1.9 * energy) * pt.brightness;
+          haloPaint.color = const Color(0xFFD8B4FE)
+              .withAlpha((alpha * 125).round().clamp(0, 255));
+          canvas.drawCircle(Offset(x, y), haloR, haloPaint);
+
+          final coreR = (0.85 + 0.65 * energy) * pt.brightness;
+          corePaint.color = const Color(0xFFF5F3FF)
+              .withAlpha((alpha * 255).round().clamp(0, 255));
+          canvas.drawCircle(Offset(x, y), coreR, corePaint);
+
+          if (energy > 0.62 && pt.brightness > 0.80) {
+            final ray = 2.6 + 1.6 * energy;
+            final rayPaint = Paint()
+              ..color = Colors.white.withAlpha((alpha * 175).round())
+              ..strokeWidth = 0.8;
+            canvas.drawLine(Offset(x - ray, y), Offset(x + ray, y), rayPaint);
+            canvas.drawLine(Offset(x, y - ray), Offset(x, y + ray), rayPaint);
+          }
+        }
+      }
+    }
+
+    canvas.restore(); // end fillW clip
+
+    // Detent tick marks
+    if (variantCount > 1) {
+      for (var i = 0; i < variantCount; i++) {
+        final tp = (i / (variantCount - 1)).clamp(0.0, 1.0);
+        final tx = pad + usableW * tp;
+        final reached = visualFrac + 0.01 >= tp;
+        canvas.drawCircle(
+          Offset(tx, h / 2),
+          1.7,
+          Paint()
+            ..color = Colors.white.withAlpha(reached ? 195 : 75),
+        );
+      }
+    }
+
+    // Track inner rim highlight
+    canvas.restore(); // end trackRRect clip
+    canvas.drawRRect(
+      trackRRect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.9
+        ..color = isDark
+            ? Colors.white.withAlpha(24)
+            : Colors.black.withAlpha(18),
+    );
+
+    // Knob (Rectangular notched grip for Claude, glowing circular orb for Cosmic)
+    if (isClaude) {
+      final knobRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(knobX, h / 2), width: 21, height: 26),
+        const Radius.circular(7),
+      );
+      canvas.drawRRect(
+        knobRect.shift(const Offset(0, 1)),
+        Paint()..color = Colors.black.withAlpha(75),
+      );
+      canvas.drawRRect(knobRect, Paint()..color = Colors.white);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(
+          Rect.fromCenter(center: Offset(knobX, h / 2), width: 2, height: 10),
+          const Radius.circular(1),
+        ),
+        Paint()..color = const Color(0x4A000000),
+      );
+    } else {
+      final center = Offset(knobX, h / 2);
+      if (energy > 0) {
+        canvas.drawCircle(
+          center,
+          13.5,
+          Paint()
+            ..color = Colors.white.withAlpha((energy * 110).round().clamp(0, 255)),
+        );
+      }
+      canvas.drawCircle(
+        center.translate(0, 1),
+        11.8,
+        Paint()..color = Colors.black.withAlpha(68),
+      );
+      canvas.drawCircle(center, 11.8, Paint()..color = Colors.white);
+      canvas.drawCircle(
+        center,
+        11.8,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 0.6
+          ..color = const Color(0x1E000000),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _CosmicTrackPainter oldDelegate) =>
+      oldDelegate.palette != palette ||
+      oldDelegate.isSingle != isSingle ||
+      oldDelegate.isClaude != isClaude ||
+      oldDelegate.isOff != isOff ||
+      oldDelegate.variantCount != variantCount;
 }
 
 class _PickerViewPill extends StatelessWidget {

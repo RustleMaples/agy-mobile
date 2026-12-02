@@ -173,6 +173,29 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   String _chatDensity = 'comfortable';
   bool _showSlashMenu = false;
   bool _showScrollToBottom = false;
+  bool _stepsMinimizedByUser = false;
+  bool _stepsOrbExpanded = false;
+  bool _stepsDismissed = false;
+
+  bool get _isPlanFinished =>
+      _plan.isNotEmpty &&
+      _plan.every((s) {
+        final st = s.status.toLowerCase();
+        return st == 'done' ||
+            st == 'completed' ||
+            st == 'skipped' ||
+            st == 'failed' ||
+            st == 'error';
+      });
+
+  bool get _hasActiveSteps =>
+      _plan.isNotEmpty &&
+      (_isStreaming ||
+          _plan.any((s) {
+            final st = s.status.toLowerCase();
+            return st == 'in_progress' || st == 'running' || st == 'active';
+          })) &&
+      !_isPlanFinished;
 
   DateTime? _phaseStartedAt;
   String _activePhaseLabel = '';
@@ -359,6 +382,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _meta = meta;
         _messages.clear();
         _plan = const [];
+        _stepsMinimizedByUser = false;
+        _stepsOrbExpanded = false;
+        _stepsDismissed = false;
+        _showAuxPane = false;
         _clearAllTimers();
         _hiddenHistoryCount = null;
         _currentSessionTitle = null;
@@ -411,6 +438,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _meta = meta;
         _messages.clear();
         _plan = const [];
+        _stepsMinimizedByUser = false;
+        _stepsOrbExpanded = false;
+        _stepsDismissed = false;
+        _showAuxPane = false;
         _clearAllTimers();
         _hiddenHistoryCount = null;
         _pendingPermission = null;
@@ -471,6 +502,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           ..clear()
           ..addAll(converted);
         _plan = snap.plan;
+        _stepsMinimizedByUser = false;
+        _stepsOrbExpanded = false;
+        _stepsDismissed = false;
+        _showAuxPane = false;
         _clearAllTimers();
         _usageUsed = snap.usageUsed;
         _usageSize = snap.usageSize;
@@ -795,7 +830,23 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             .whereType<Map<String, dynamic>>()
             .map(PlanStep.fromJson)
             .toList();
-        setState(() => _plan = steps);
+        final hadNoActive = _plan.isEmpty || _isPlanFinished;
+        final incomingHasUnfinished = steps.any((s) {
+          final st = s.status.toLowerCase();
+          return st != 'done' &&
+              st != 'completed' &&
+              st != 'skipped' &&
+              st != 'failed' &&
+              st != 'error';
+        });
+        setState(() {
+          _plan = steps;
+          _stepsDismissed = false;
+          if (incomingHasUnfinished && hadNoActive) {
+            _stepsMinimizedByUser = false;
+            _stepsOrbExpanded = false;
+          }
+        });
         _notifyAux();
         break;
       case 'usage_update':
@@ -821,6 +872,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           _isStreaming = false;
           if (_messages.isNotEmpty && _messages.last.role == 'agent') {
             _messages.last.isStreaming = false;
+          }
+          if (_isPlanFinished) {
+            _stepsOrbExpanded = false;
           }
         });
         _notifyAux();
@@ -986,6 +1040,12 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     setState(() {
       _attachments.clear();
       _showSlashMenu = false;
+      if (_isPlanFinished) {
+        _plan = const [];
+        _stepsDismissed = false;
+        _stepsOrbExpanded = false;
+        _stepsMinimizedByUser = false;
+      }
       _isStreaming = true;
       _messages.add(ChatMessage(
         id: 'u_${DateTime.now().microsecondsSinceEpoch}',
@@ -1728,6 +1788,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final (maxProseWidth, bubblePadY) = _densityMetrics();
     final hasHiddenNotice =
         _hiddenHistoryCount != null && _hiddenHistoryCount! > 0;
+    final bool showFullStepBar = (_plan.isEmpty && _isStreaming) ||
+        (_hasActiveSteps && !_stepsMinimizedByUser) ||
+        (_plan.isNotEmpty && !_hasActiveSteps && _stepsOrbExpanded);
+    final bool showFloatingStepOrb =
+        _plan.isNotEmpty && !showFullStepBar && !_stepsDismissed;
 
     Widget buildSidebarWidget({required bool isDrawer}) {
       return DesktopSidebar(
@@ -1750,6 +1815,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         },
         onChangeWorkspace: () {
           if (isDrawer) Navigator.of(context).maybePop();
+          if (_showAuxPane) setState(() => _showAuxPane = false);
           _promptChangeWorkspace();
         },
         onOpenTimers: () {
@@ -1762,6 +1828,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         },
         onOpenSettings: () {
           if (isDrawer) Navigator.of(context).maybePop();
+          if (_showAuxPane) setState(() => _showAuxPane = false);
           _openSettings();
         },
         onCancelTimer: _cancelTimer,
@@ -1816,91 +1883,105 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                     Column(
                       children: [
                         Expanded(
-                          child: _messages.isEmpty
-                              ? StudioHome(
-                                  status: _status,
-                                  meta: _meta,
-                                  sessions: _sessions,
-                                  quotaItems: _quota,
-                                  quotaLoading: _loadingQuota,
-                                  quotaError: _quotaError,
-                                  workspace: _workspace,
-                                  usageUsed: _usageUsed,
-                                  usageSize: _usageSize,
-                                  activeTimerCount: _activeTimers.length,
-                                  useFlex:
-                                      widget.appFont == AppFont.googleSansFlex,
-                                  onRefreshQuota: _refreshQuota,
-                                  onOpenVial: _openContextQuotaSheet,
-                                  onOpenTimers: () => _openWorkbench(tab: 1),
-                                  onOpenModelPicker: _openModelPicker,
-                                  onSelectStarterPrompt: (prompt) {
-                                    _promptCtrl.text = prompt;
-                                    _promptFocus.requestFocus();
-                                  },
-                                  onOpenSettings: _openSettings,
-                                )
-                              : SelectionArea(
-                                  child: ListView.builder(
-                                    controller: _scrollCtrl,
-                                    cacheExtent: 600,
-                                    padding: const EdgeInsets.fromLTRB(
-                                      6,
-                                      64,
-                                      6,
-                                      14,
-                                    ),
-                                    itemCount: hasHiddenNotice
-                                        ? _messages.length + 1
-                                        : _messages.length,
-                                    itemBuilder: (ctx, i) {
-                                      if (hasHiddenNotice && i == 0) {
-                                        return Padding(
-                                          padding: const EdgeInsets.fromLTRB(
-                                            14,
-                                            0,
-                                            14,
-                                            10,
-                                          ),
-                                          child: Center(
-                                            child: Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 12,
-                                                vertical: 5,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: p.surfaceElevated,
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                border: Border.all(
-                                                  color: p.borderEtched,
+                          child: Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: (_) {
+                              if ((!_hasActiveSteps && _stepsOrbExpanded) ||
+                                  _showSlashMenu) {
+                                setState(() {
+                                  if (!_hasActiveSteps) {
+                                    _stepsOrbExpanded = false;
+                                  }
+                                  _showSlashMenu = false;
+                                });
+                              }
+                            },
+                            child: _messages.isEmpty
+                                ? StudioHome(
+                                    status: _status,
+                                    meta: _meta,
+                                    sessions: _sessions,
+                                    quotaItems: _quota,
+                                    quotaLoading: _loadingQuota,
+                                    quotaError: _quotaError,
+                                    workspace: _workspace,
+                                    usageUsed: _usageUsed,
+                                    usageSize: _usageSize,
+                                    activeTimerCount: _activeTimers.length,
+                                    useFlex:
+                                        widget.appFont == AppFont.googleSansFlex,
+                                    onRefreshQuota: _refreshQuota,
+                                    onOpenVial: _openContextQuotaSheet,
+                                    onOpenTimers: () => _openWorkbench(tab: 1),
+                                    onOpenModelPicker: _openModelPicker,
+                                    onSelectStarterPrompt: (prompt) {
+                                      _promptCtrl.text = prompt;
+                                      _promptFocus.requestFocus();
+                                    },
+                                    onOpenSettings: _openSettings,
+                                  )
+                                : SelectionArea(
+                                    child: ListView.builder(
+                                      controller: _scrollCtrl,
+                                      cacheExtent: 600,
+                                      padding: const EdgeInsets.fromLTRB(
+                                        6,
+                                        64,
+                                        6,
+                                        14,
+                                      ),
+                                      itemCount: hasHiddenNotice
+                                          ? _messages.length + 1
+                                          : _messages.length,
+                                      itemBuilder: (ctx, i) {
+                                        if (hasHiddenNotice && i == 0) {
+                                          return Padding(
+                                            padding: const EdgeInsets.fromLTRB(
+                                              14,
+                                              0,
+                                              14,
+                                              10,
+                                            ),
+                                            child: Center(
+                                              child: Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 12,
+                                                  vertical: 5,
                                                 ),
-                                              ),
-                                              child: Text(
-                                                '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
-                                                style: TextStyle(
-                                                  color: p.textMuted,
-                                                  fontSize: 11,
+                                                decoration: BoxDecoration(
+                                                  color: p.surfaceElevated,
+                                                  borderRadius:
+                                                      BorderRadius.circular(999),
+                                                  border: Border.all(
+                                                    color: p.borderEtched,
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
+                                                  style: TextStyle(
+                                                    color: p.textMuted,
+                                                    fontSize: 11,
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                          ),
+                                          );
+                                        }
+                                        final msg = _messages[
+                                            hasHiddenNotice ? i - 1 : i];
+                                        return MessageBubble(
+                                          key: ValueKey(msg.id),
+                                          message: msg,
+                                          maxProseWidth: maxProseWidth,
+                                          verticalPadding: bubblePadY,
+                                          onInspectTool: (t) =>
+                                              showToolInspectSheet(context, t),
                                         );
-                                      }
-                                      final msg = _messages[
-                                          hasHiddenNotice ? i - 1 : i];
-                                      return MessageBubble(
-                                        key: ValueKey(msg.id),
-                                        message: msg,
-                                        maxProseWidth: maxProseWidth,
-                                        verticalPadding: bubblePadY,
-                                        onInspectTool: (t) =>
-                                            showToolInspectSheet(context, t),
-                                      );
-                                    },
+                                      },
+                                    ),
                                   ),
-                                ),
+                          ),
                         ),
                         if (_pendingPermission != null)
                           _buildPermissionBanner(p, _pendingPermission!),
@@ -1937,38 +2018,97 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       ),
                     ),
 
-                    // Layer 4: Smooth Scroll-to-Bottom Floating Island
+                    // Layer 4: Floating Step Orb + Scroll-to-Bottom Floating Island
                     Positioned(
-                      right: 18,
+                      right: 16,
                       bottom: _activeTimers.isNotEmpty ? 176 : 124,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 210),
+                            switchInCurve: Curves.easeOutBack,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: ScaleTransition(scale: anim, child: child),
+                            ),
+                            child: showFloatingStepOrb
+                                ? FloatingStepOrb(
+                                    key: const ValueKey('step_orb'),
+                                    steps: _plan,
+                                    isStreaming: _isStreaming,
+                                    onTap: () => setState(() {
+                                      if (_hasActiveSteps) {
+                                        _stepsMinimizedByUser = false;
+                                      } else {
+                                        _stepsOrbExpanded = true;
+                                      }
+                                    }),
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('step_orb_off'),
+                                  ),
+                          ),
+                          if (showFloatingStepOrb && _showScrollToBottom)
+                            const SizedBox(height: 10),
+                          AnimatedSwitcher(
+                            duration: const Duration(milliseconds: 190),
+                            switchInCurve: Curves.easeOutBack,
+                            switchOutCurve: Curves.easeIn,
+                            transitionBuilder: (child, anim) => FadeTransition(
+                              opacity: anim,
+                              child: ScaleTransition(scale: anim, child: child),
+                            ),
+                            child: _showScrollToBottom
+                                ? SpringTap(
+                                    key: const ValueKey('scroll_bot'),
+                                    haptic: true,
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () => _scrollToBottom(animate: true),
+                                    child: Container(
+                                      width: 38,
+                                      height: 38,
+                                      decoration: islandDecoration(
+                                        p,
+                                        radius: 999,
+                                        fill: p.surfaceElevated,
+                                        shadowScale: 1.0,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: Icon(
+                                        Icons.arrow_downward_rounded,
+                                        size: 18,
+                                        color: p.textPrimary,
+                                      ),
+                                    ),
+                                  )
+                                : const SizedBox.shrink(
+                                    key: ValueKey('scroll_bot_off'),
+                                  ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // Layer 4.5: Tap-Outside Scrim to Dismiss Floating Workbench
+                    Positioned.fill(
                       child: IgnorePointer(
-                        ignoring: !_showScrollToBottom,
-                        child: AnimatedScale(
-                          scale: _showScrollToBottom ? 1.0 : 0.72,
-                          duration: const Duration(milliseconds: 200),
-                          curve: Curves.easeOutBack,
+                        ignoring: !showFloatingWorkbench,
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () {
+                            HapticFeedback.selectionClick();
+                            setState(() => _showAuxPane = false);
+                          },
                           child: AnimatedOpacity(
-                            opacity: _showScrollToBottom ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 160),
-                            child: SpringTap(
-                              haptic: true,
-                              borderRadius: BorderRadius.circular(999),
-                              onTap: () => _scrollToBottom(animate: true),
-                              child: Container(
-                                width: 38,
-                                height: 38,
-                                decoration: islandDecoration(
-                                  p,
-                                  radius: 999,
-                                  fill: p.surfaceElevated,
-                                  shadowScale: 1.0,
-                                ),
-                                alignment: Alignment.center,
-                                child: Icon(
-                                  Icons.arrow_downward_rounded,
-                                  size: 18,
-                                  color: p.textPrimary,
-                                ),
+                            opacity: showFloatingWorkbench ? 1.0 : 0.0,
+                            duration: const Duration(milliseconds: 180),
+                            curve: Curves.easeOut,
+                            child: ColoredBox(
+                              color: Colors.black.withAlpha(
+                                p.brightness == Brightness.dark ? 48 : 16,
                               ),
                             ),
                           ),
@@ -2446,11 +2586,41 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                StepTrackerBar(
-                  steps: _plan,
-                  isStreaming: _isStreaming,
-                  activePhaseLabel: _activePhaseLabel,
-                  phaseElapsed: _phaseElapsed,
+                Builder(
+                  builder: (_) {
+                    final showFullStepBar = (_plan.isEmpty && _isStreaming) ||
+                        (_hasActiveSteps && !_stepsMinimizedByUser) ||
+                        (_plan.isNotEmpty &&
+                            !_hasActiveSteps &&
+                            _stepsOrbExpanded);
+                    return AnimatedSize(
+                      duration: const Duration(milliseconds: 220),
+                      curve: Curves.easeOutCubic,
+                      alignment: Alignment.bottomCenter,
+                      child: showFullStepBar
+                          ? StepTrackerBar(
+                              steps: _plan,
+                              isStreaming: _isStreaming,
+                              activePhaseLabel: _activePhaseLabel,
+                              phaseElapsed: _phaseElapsed,
+                              onMinimizeToOrb: _plan.isEmpty
+                                  ? null
+                                  : () => setState(() {
+                                        if (_hasActiveSteps) {
+                                          _stepsMinimizedByUser = true;
+                                        } else {
+                                          _stepsOrbExpanded = false;
+                                        }
+                                      }),
+                              canDismiss: _plan.isNotEmpty && !_hasActiveSteps,
+                              onDismiss: () => setState(() {
+                                _stepsDismissed = true;
+                                _stepsOrbExpanded = false;
+                              }),
+                            )
+                          : const SizedBox.shrink(),
+                    );
+                  },
                 ),
                 ActiveTimersStrip(
                   timers: _activeTimers,

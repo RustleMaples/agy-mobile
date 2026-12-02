@@ -1,4 +1,7 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core_client.dart';
 import '../models/chat_models.dart';
@@ -98,6 +101,9 @@ class StepTrackerBar extends StatefulWidget {
   final bool isStreaming;
   final String activePhaseLabel;
   final Duration phaseElapsed;
+  final VoidCallback? onMinimizeToOrb;
+  final VoidCallback? onDismiss;
+  final bool canDismiss;
 
   const StepTrackerBar({
     super.key,
@@ -105,6 +111,9 @@ class StepTrackerBar extends StatefulWidget {
     required this.isStreaming,
     required this.activePhaseLabel,
     required this.phaseElapsed,
+    this.onMinimizeToOrb,
+    this.onDismiss,
+    this.canDismiss = false,
   });
 
   @override
@@ -339,6 +348,46 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
                           ),
                   ),
                   const SizedBox(width: 4),
+                  if (widget.onMinimizeToOrb != null)
+                    Tooltip(
+                      message: '缩成悬浮小球',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          widget.onMinimizeToOrb!();
+                        },
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: Icon(
+                            Icons.close_fullscreen_rounded,
+                            size: 15,
+                            color: p.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  if (widget.canDismiss && widget.onDismiss != null)
+                    Tooltip(
+                      message: '隐藏已完成步骤',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          widget.onDismiss!();
+                        },
+                        child: SizedBox(
+                          width: 26,
+                          height: 26,
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 15.5,
+                            color: p.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
                   AnimatedRotation(
                     turns: _expanded ? 0.5 : 0.0,
                     duration: const Duration(milliseconds: 200),
@@ -424,4 +473,154 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
       ),
     );
   }
+}
+
+/// Compact floating circular progress orb shown when the step checklist is
+/// minimized or automatically collapsed after completion.
+class FloatingStepOrb extends StatelessWidget {
+  final List<PlanStep> steps;
+  final bool isStreaming;
+  final VoidCallback onTap;
+
+  const FloatingStepOrb({
+    super.key,
+    required this.steps,
+    required this.isStreaming,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    int doneCount = 0;
+    int skippedCount = 0;
+    int failedCount = 0;
+    bool hasRunningItem = false;
+    for (final s in steps) {
+      final st = s.status.toLowerCase();
+      if (st == 'done' || st == 'completed') {
+        doneCount++;
+      } else if (st == 'skipped' || st == 'skip') {
+        skippedCount++;
+      } else if (st == 'failed' || st == 'error') {
+        failedCount++;
+      } else if (st == 'in_progress' || st == 'running' || st == 'active') {
+        hasRunningItem = true;
+      }
+    }
+    final total = steps.length;
+    final allFinished =
+        total > 0 && (doneCount + skippedCount + failedCount == total);
+    final hasActive = (isStreaming || hasRunningItem) && !allFinished;
+    final progress = total > 0 ? (doneCount / total).clamp(0.0, 1.0) : 0.0;
+    final ringColor = hasActive
+        ? p.accent
+        : (failedCount > 0
+            ? p.danger
+            : (allFinished ? p.success : p.warning));
+
+    return Tooltip(
+      message: allFinished
+          ? '步骤全部完成 ($doneCount/$total) · 点击查看'
+          : '任务步骤 ($doneCount/$total) · 点击展开',
+      child: SpringTap(
+        haptic: true,
+        borderRadius: BorderRadius.circular(999),
+        onTap: onTap,
+        child: Container(
+          width: 48,
+          height: 48,
+          decoration: islandDecoration(
+            p,
+            radius: 999,
+            fill: p.surfaceElevated,
+            borderColor: hasActive ? p.accent.withAlpha(110) : null,
+            shadowScale: 1.05,
+          ),
+          child: CustomPaint(
+            painter: _StepOrbRingPainter(
+              progress: progress,
+              trackColor: p.borderEtched,
+              ringColor: ringColor,
+            ),
+            child: Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  if (hasActive)
+                    PulseDot(color: p.warning, pulse: true, size: 5.5)
+                  else if (failedCount > 0)
+                    Icon(Icons.priority_high_rounded, size: 12, color: p.danger)
+                  else if (allFinished)
+                    Icon(Icons.check_rounded, size: 12.5, color: p.success)
+                  else
+                    Icon(Icons.checklist_rounded, size: 11.5, color: p.accent),
+                  const SizedBox(height: 1.5),
+                  Text(
+                    '$doneCount/$total',
+                    style: TextStyle(
+                      fontFamily: 'JetBrainsMono',
+                      fontSize: 10,
+                      fontWeight: FontWeight.w700,
+                      color: p.textPrimary,
+                      height: 1.05,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _StepOrbRingPainter extends CustomPainter {
+  final double progress;
+  final Color trackColor;
+  final Color ringColor;
+
+  const _StepOrbRingPainter({
+    required this.progress,
+    required this.trackColor,
+    required this.ringColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final center = Offset(size.width / 2, size.height / 2);
+    final radius = (math.min(size.width, size.height) / 2) - 3.2;
+    const stroke = 2.6;
+
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..color = trackColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = stroke,
+    );
+
+    if (progress > 0) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: radius),
+        -math.pi / 2,
+        2 * math.pi * progress.clamp(0.03, 1.0),
+        false,
+        Paint()
+          ..color = ringColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = stroke
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StepOrbRingPainter oldDelegate) =>
+      oldDelegate.progress != progress ||
+      oldDelegate.trackColor != trackColor ||
+      oldDelegate.ringColor != ringColor;
 }

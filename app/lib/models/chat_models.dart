@@ -95,6 +95,46 @@ class ToolCallItem {
   }
 }
 
+/// Extracts a concise single-line JetBrainsMono parameter preview from a tool call's
+/// JSON/text input (falling back to output), matching v0.9.2 (`b243b18`).
+String? extractToolPreviewLine(ToolCallItem t) {
+  final raw = (t.rawInputPreview != null && t.rawInputPreview!.trim().isNotEmpty)
+      ? t.rawInputPreview!.trim()
+      : (t.rawOutputPreview?.trim() ?? '');
+  if (raw.isEmpty) return null;
+
+  final keyMatch = RegExp(
+    r'"(?:Path|path|CommandLine|command|query|Prompt|prompt|url|Target|target|DirectoryPath|SearchPath|Action)"\s*:\s*"([^"]{1,140})"',
+  ).firstMatch(raw);
+  if (keyMatch != null) {
+    final val = keyMatch
+        .group(1)!
+        .replaceAll(r'\"', '"')
+        .replaceAll(r'\\', r'\')
+        .replaceAll(r'\n', ' ')
+        .trim();
+    if (val.isNotEmpty) {
+      return val.length > 96 ? '${val.substring(0, 96)}…' : val;
+    }
+  }
+
+  for (final rawLine in raw.split('\n')) {
+    final line = rawLine.trim();
+    if (line.isEmpty ||
+        line == '{' ||
+        line == '}' ||
+        line == '[' ||
+        line == ']' ||
+        line == '},' ||
+        line == '],') {
+      continue;
+    }
+    final cleaned = line.replaceAll(RegExp(r'\s+'), ' ');
+    return cleaned.length > 96 ? '${cleaned.substring(0, 96)}…' : cleaned;
+  }
+  return null;
+}
+
 class ChatMessage {
   final String id;
   final String role; // 'user' | 'agent'
