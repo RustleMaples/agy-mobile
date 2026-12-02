@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -15,6 +16,7 @@ import 'widgets/chat_widgets.dart';
 import 'widgets/context_vial.dart';
 import 'widgets/desktop_sidebar.dart';
 import 'widgets/periodic_model_picker.dart';
+import 'widgets/step_tracker_bar.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,7 +32,7 @@ class AgyMobileApp extends StatefulWidget {
 
 class _AgyMobileAppState extends State<AgyMobileApp> {
   PrismThemeId _themeId = PrismThemeId.auto;
-  AppFont _appFont = AppFont.system;
+  AppFont _appFont = AppFont.googleSansFlex;
 
   @override
   void initState() {
@@ -53,7 +55,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
       if (f != null) {
         _appFont = AppFont.values.firstWhere(
           (e) => e.name == f,
-          orElse: () => AppFont.system,
+          orElse: () => AppFont.googleSansFlex,
         );
       }
     });
@@ -84,7 +86,9 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
 
     final themeMode = _themeId == PrismThemeId.auto
         ? ThemeMode.system
-        : (darkPalette.brightness == Brightness.dark ? ThemeMode.dark : ThemeMode.light);
+        : (darkPalette.brightness == Brightness.dark
+            ? ThemeMode.dark
+            : ThemeMode.light);
 
     return MaterialApp(
       title: 'AGY Mobile',
@@ -123,10 +127,13 @@ class WorkspaceShell extends StatefulWidget {
 class _WorkspaceShellState extends State<WorkspaceShell> {
   final _client = CoreClient();
   final _promptCtrl = TextEditingController();
+  final _promptFocus = FocusNode();
   final _scrollCtrl = ScrollController();
+  final ValueNotifier<int> _auxRevision = ValueNotifier<int>(0);
 
   StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _flushTimer;
+  Timer? _phaseTicker;
 
   final StringBuffer _pendingTextBuf = StringBuffer();
   final StringBuffer _pendingThoughtBuf = StringBuffer();
@@ -146,14 +153,21 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   String _workspace = '/sdcard';
   String? _savedModel;
   String? _savedMode;
+  String? _currentSessionTitle;
+  String? _quotaError;
   bool _skipPermissions = false;
 
   bool _isStreaming = false;
   bool _loadingSessions = false;
   bool _loadingHistory = false;
   bool _loadingQuota = false;
+  bool _sidebarCollapsed = false;
   bool _showAuxPane = true;
   bool _showSlashMenu = false;
+
+  DateTime? _phaseStartedAt;
+  String _activePhaseLabel = '';
+  Duration _phaseElapsed = Duration.zero;
 
   int? _usageUsed;
   int? _usageSize;
@@ -163,20 +177,30 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   void initState() {
     super.initState();
     _promptCtrl.addListener(_onPromptChanged);
+    _promptFocus.addListener(() {
+      if (mounted) setState(() {});
+    });
     _init();
   }
 
   @override
   void dispose() {
     _flushTimer?.cancel();
+    _phaseTicker?.cancel();
     for (final t in _activeTimers) {
       t.timer.cancel();
     }
     _sub?.cancel();
     _promptCtrl.dispose();
+    _promptFocus.dispose();
     _scrollCtrl.dispose();
+    _auxRevision.dispose();
     _client.dispose();
     super.dispose();
+  }
+
+  void _notifyAux() {
+    _auxRevision.value++;
   }
 
   void _onPromptChanged() {
@@ -193,6 +217,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     _skipPermissions = prefs.getBool('skip_permissions') ?? false;
     _savedModel = prefs.getString('saved_model');
     _savedMode = prefs.getString('saved_mode');
+    _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
 
     _sub = _client.events.listen(_handleEvent);
     await _client.startDaemon();
@@ -203,6 +228,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       if (meta != null && mounted) {
         setState(() => _meta = meta);
         await _refreshSessions();
+        unawaited(_refreshQuota());
       }
     } else if (_status.agyInstalled) {
       await _startAcpSession(silent: true);
@@ -234,14 +260,30 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
   Future<void> _refreshQuota() async {
     if (_loadingQuota) return;
-    setState(() => _loadingQuota = true);
+    setState(() {
+      _loadingQuota = true;
+      _quotaError = null;
+    });
+    _notifyAux();
     try {
-      final items = await _client.getQuota();
-      if (mounted) setState(() => _quota = items);
+      final res = await _client.getQuota();
+      if (!mounted) return;
+      setState(() {
+        if (res.items.isNotEmpty) {
+          _quota = res.items;
+          _quotaError = null;
+        } else {
+          _quotaError = res.error ?? '未能解析到配额信息';
+        }
+      });
     } catch (e) {
+      if (mounted) setState(() => _quotaError = '配额查询失败: $e');
       _appendLog('[quota error] $e');
     } finally {
-      if (mounted) setState(() => _loadingQuota = false);
+      if (mounted) {
+        setState(() => _loadingQuota = false);
+        _notifyAux();
+      }
     }
   }
 
@@ -255,15 +297,19 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       setState(() {
         _meta = meta;
         _messages.clear();
+        _plan = const [];
         _hiddenHistoryCount = null;
+        _currentSessionTitle = null;
       });
+      _notifyAux();
       await _applySavedModelAndMode(meta);
       await _refreshStatus();
       await _refreshSessions();
+      unawaited(_refreshQuota());
     } catch (e) {
       _appendLog('[start session failed] $e');
       if (!silent && mounted) {
-        _showSnack('Failed to start ACP: $e');
+        _showSnack('启动 ACP 失败: $e');
       }
     }
   }
@@ -303,10 +349,14 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _plan = const [];
         _hiddenHistoryCount = null;
         _pendingPermission = null;
+        _currentSessionTitle = null;
+        _usageUsed = null;
+        _usageSize = null;
       });
+      _notifyAux();
       await _refreshSessions();
     } catch (e) {
-      _showSnack('New session failed: $e');
+      _showSnack('新建对话失败: $e');
     }
   }
 
@@ -343,24 +393,80 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
       setState(() {
         _meta = snap.meta;
+        if (snap.meta.workspace.isNotEmpty) {
+          _workspace = snap.meta.workspace;
+        }
+        _currentSessionTitle =
+            summary.title.isNotEmpty ? summary.title : null;
         _messages
           ..clear()
           ..addAll(converted);
         _plan = snap.plan;
-        _usageUsed = snap.usageUsed ?? _usageUsed;
-        _usageSize = snap.usageSize ?? _usageSize;
+        _usageUsed = snap.usageUsed;
+        _usageSize = snap.usageSize;
         _hiddenHistoryCount = snap.totalMessages > converted.length
             ? snap.totalMessages - converted.length
             : null;
         _isStreaming = false;
         _pendingPermission = null;
       });
+      _stopPhaseTimer();
+      _notifyAux();
       _scrollToBottom();
     } catch (e) {
-      _showSnack('Load failed: $e');
+      _showSnack('加载历史记录失败: $e');
     } finally {
       if (mounted) setState(() => _loadingHistory = false);
     }
+  }
+
+  void _startPhase(String label, {bool resetIfSame = false}) {
+    if (!resetIfSame &&
+        _activePhaseLabel == label &&
+        _phaseStartedAt != null) {
+      return;
+    }
+    _activePhaseLabel = label;
+    _phaseStartedAt = DateTime.now();
+    _phaseElapsed = Duration.zero;
+    _phaseTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || !_isStreaming || _phaseStartedAt == null) return;
+      setState(() {
+        _phaseElapsed = DateTime.now().difference(_phaseStartedAt!);
+      });
+    });
+  }
+
+  void _stopPhaseTimer() {
+    _phaseTicker?.cancel();
+    _phaseTicker = null;
+    _phaseStartedAt = null;
+    _phaseElapsed = Duration.zero;
+    _activePhaseLabel = '';
+  }
+
+  String _toolPhaseLabel(String title, String? kind) {
+    final k = (kind ?? '').toLowerCase();
+    final t = title.toLowerCase();
+    if (k.contains('bash') ||
+        k.contains('exec') ||
+        t.contains('command') ||
+        t.contains('run')) {
+      return '正在运行命令: $title';
+    }
+    if (k.contains('read') || t.contains('read') || t.contains('view')) {
+      return '正在读取文件: $title';
+    }
+    if (k.contains('edit') ||
+        k.contains('write') ||
+        t.contains('edit') ||
+        t.contains('write')) {
+      return '正在编辑文件: $title';
+    }
+    if (k.contains('search') || t.contains('search') || t.contains('grep')) {
+      return '正在搜索代码: $title';
+    }
+    return '正在调用工具: $title';
   }
 
   void _handleEvent(Map<String, dynamic> evt) {
@@ -369,7 +475,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     switch (type) {
       case 'status_changed':
         setState(() {
-          _status = EnvStatus.fromJson((evt['status'] as Map<String, dynamic>?) ?? const {});
+          _status = EnvStatus.fromJson(
+              (evt['status'] as Map<String, dynamic>?) ?? const {});
         });
         break;
       case 'setup_log':
@@ -380,8 +487,17 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         break;
       case 'session_started':
         setState(() {
-          _meta = SessionMeta.fromJson((evt['meta'] as Map<String, dynamic>?) ?? const {});
+          _meta = SessionMeta.fromJson(
+              (evt['meta'] as Map<String, dynamic>?) ?? const {});
         });
+        _notifyAux();
+        break;
+      case 'session_info_update':
+        final nextTitle = (evt['title'] ?? '').toString().trim();
+        if (nextTitle.isNotEmpty) {
+          setState(() => _currentSessionTitle = nextTitle);
+          _refreshSessions();
+        }
         break;
       case 'user_text_chunk':
         _flushStreamBuffers();
@@ -398,11 +514,31 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           }
         });
         break;
+      case 'user_image_chunk':
+        _flushStreamBuffers();
+        final b64 = (evt['data'] ?? '').toString();
+        if (b64.isNotEmpty) {
+          try {
+            final bytes = base64Decode(b64);
+            setState(() {
+              if (_messages.isEmpty || _messages.last.role != 'user') {
+                _messages.add(ChatMessage(
+                  id: 'u_${DateTime.now().microsecondsSinceEpoch}',
+                  role: 'user',
+                ));
+              }
+              _messages.last.images.add(bytes);
+            });
+          } catch (_) {}
+        }
+        break;
       case 'agent_text_chunk':
+        _startPhase('正在生成回复…');
         _pendingTextBuf.write((evt['text'] ?? '').toString());
         _scheduleFlush();
         break;
       case 'agent_thought_chunk':
+        _startPhase('正在深度思考…');
         _pendingThoughtBuf.write((evt['text'] ?? '').toString());
         _scheduleFlush();
         break;
@@ -416,34 +552,40 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             .map(PlanStep.fromJson)
             .toList();
         setState(() => _plan = steps);
+        _notifyAux();
         break;
       case 'usage_update':
         setState(() {
           if (evt['used'] is num) _usageUsed = (evt['used'] as num).toInt();
           if (evt['size'] is num) _usageSize = (evt['size'] as num).toInt();
         });
+        _notifyAux();
         break;
       case 'permission_request':
         setState(() {
           _pendingPermission = PendingPermission(
             rpcId: evt['rpc_id'],
-            title: (evt['title'] ?? 'Permission requested').toString(),
+            title: (evt['title'] ?? '请求工具执行权限').toString(),
             options: (evt['options'] as List? ?? const []),
           );
         });
         break;
       case 'turn_complete':
         _flushStreamBuffers();
+        _stopPhaseTimer();
         setState(() {
           _isStreaming = false;
           if (_messages.isNotEmpty && _messages.last.role == 'agent') {
             _messages.last.isStreaming = false;
           }
         });
+        _notifyAux();
+        _refreshSessions();
         break;
       case 'error':
         _flushStreamBuffers();
-        final msg = (evt['message'] ?? 'Unknown error').toString();
+        _stopPhaseTimer();
+        final msg = (evt['message'] ?? '未知错误').toString();
         _appendLog('[error] $msg');
         setState(() => _isStreaming = false);
         _showSnack(msg);
@@ -485,11 +627,22 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
   void _handleToolCallEvent(Map<String, dynamic> evt) {
     final id = (evt['id'] ?? 'tool').toString();
-    final title = (evt['title'] ?? 'Tool').toString();
+    final title = (evt['title'] ?? '工具调用').toString();
     final status = (evt['status'] ?? 'in_progress').toString();
     final kind = evt['kind']?.toString();
     final rawIn = evt['raw_input']?.toString();
     final rawOut = evt['raw_output']?.toString();
+
+    final lowerStatus = status.toLowerCase();
+    final isDone = lowerStatus == 'completed' ||
+        lowerStatus == 'done' ||
+        lowerStatus == 'success' ||
+        lowerStatus == 'failed' ||
+        lowerStatus == 'error' ||
+        lowerStatus == 'cancelled';
+    if (!isDone) {
+      _startPhase(_toolPhaseLabel(title, kind), resetIfSame: false);
+    }
 
     setState(() {
       if (_messages.isEmpty || _messages.last.role != 'agent') {
@@ -508,6 +661,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         if (rawIn != null) tools[idx].rawInputPreview = _clip(rawIn, 1500);
         if (rawOut != null) tools[idx].rawOutputPreview = _clip(rawOut, 1500);
       } else {
+        if (!isDone) {
+          _startPhase(_toolPhaseLabel(title, kind), resetIfSame: true);
+        }
         tools.add(ToolCallItem(
           id: id,
           title: title,
@@ -518,9 +674,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         ));
       }
     });
+    _notifyAux();
   }
 
-  String _clip(String s, int max) => s.length <= max ? s : '${s.substring(0, max)}\n… [truncated]';
+  String _clip(String s, int max) =>
+      s.length <= max ? s : '${s.substring(0, max)}\n… [已截断]';
 
   void _appendLog(String line) {
     if (!mounted) return;
@@ -545,7 +703,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     }
 
     if (!_status.sessionActive) {
-      _showSnack('Start an ACP session first (Settings or sidebar).');
+      _showSnack('请先点击右上角「启动 ACP」或前往设置完成初始化。');
       return;
     }
 
@@ -560,6 +718,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         id: 'u_${DateTime.now().microsecondsSinceEpoch}',
         role: 'user',
         text: text,
+        images: atts
+            .where((a) => a.isImage && a.previewBytes != null)
+            .map((a) => a.previewBytes!)
+            .toList(),
         imageCount: atts.where((a) => a.isImage).length,
       ));
       _messages.add(ChatMessage(
@@ -568,6 +730,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         isStreaming: true,
       ));
     });
+    _startPhase('正在连接模型…', resetIfSame: true);
+    _notifyAux();
     _scrollToBottom();
 
     try {
@@ -584,8 +748,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             .toList(),
       );
     } catch (e) {
+      _stopPhaseTimer();
       if (mounted) setState(() => _isStreaming = false);
-      _showSnack('Send failed: $e');
+      _showSnack('发送失败: $e');
     }
   }
 
@@ -600,30 +765,31 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         setState(() => _messages.clear());
         return true;
       case '/usage':
-        await _refreshQuota();
-        if (mounted) _openContextQuotaSheet();
+        _openContextQuotaSheet();
         return true;
       case '/models':
         _openModelPicker();
         return true;
       case '/plan':
-        final planMode = _meta.modes.where((m) => m.id.toLowerCase().contains('plan')).firstOrNull;
+        final planMode = _meta.modes
+            .where((m) => m.id.toLowerCase().contains('plan'))
+            .firstOrNull;
         if (planMode != null) {
           final updated = await _client.setMode(planMode.id);
           if (mounted) setState(() => _meta = updated);
-          _showSnack('Switched mode to ${planMode.name}');
+          _showSnack('已切换为规划模式: ${planMode.name}');
         } else {
-          _showSnack('No planning mode reported by ACP');
+          _showSnack('当前会话暂不支持规划模式');
         }
         return true;
       case '/schedule':
         if (parts.length < 3) {
-          _showSnack('Usage: /schedule <5m|30s|1h> <prompt>');
+          _showSnack('用法: /schedule <30s|5m|1h> <提示词>');
           return true;
         }
         final dur = _parseDuration(parts[1]);
         if (dur == null) {
-          _showSnack('Invalid duration: ${parts[1]} (use 30s, 5m, 1h)');
+          _showSnack('无效时长: ${parts[1]}（请使用如 30s、5m、1h）');
           return true;
         }
         final prompt = parts.sublist(2).join(' ');
@@ -642,24 +808,26 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             timer: timer,
           ));
         });
-        _showSnack('Scheduled in ${parts[1]}');
+        _showSnack('已创建 ${parts[1]} 后执行的定时任务');
         return true;
       case '/help':
         setState(() {
           _messages.add(ChatMessage(
             id: 'help_${DateTime.now().microsecondsSinceEpoch}',
             role: 'agent',
-            text: kSlashCommands.map((c) => '- `${c.command}` — ${c.description}').join('\n'),
+            text:
+                '### 可用斜杠命令\n\n${kSlashCommands.map((c) => '- `${c.command}` — ${c.description}').join('\n')}',
           ));
         });
         return true;
       default:
-        return false; // forward e.g. /compact to agy
+        return false; // Forward e.g. /compact to agy
     }
   }
 
   Duration? _parseDuration(String token) {
-    final m = RegExp(r'^(\d+)([smh])$', caseSensitive: false).firstMatch(token.trim());
+    final m = RegExp(r'^(\d+)([smh])$', caseSensitive: false)
+        .firstMatch(token.trim());
     if (m == null) return null;
     final n = int.tryParse(m.group(1)!) ?? 0;
     if (n <= 0) return null;
@@ -677,20 +845,44 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
   Future<void> _pickAttachments() async {
     try {
-      final res = await FilePicker.platform.pickFiles(allowMultiple: true, withData: true);
+      final res = await FilePicker.platform
+          .pickFiles(allowMultiple: true, withData: true);
       if (res == null) return;
       for (final f in res.files) {
-        final bytes = f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
+        final bytes =
+            f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
         if (bytes == null) continue;
         final ext = (f.extension ?? '').toLowerCase();
-        final isImage = const {'png', 'jpg', 'jpeg', 'webp', 'gif'}.contains(ext);
+        final isImage =
+            const {'png', 'jpg', 'jpeg', 'webp', 'gif'}.contains(ext);
         final isText = const {
-          'txt', 'md', 'json', 'yaml', 'yml', 'dart', 'rs', 'py', 'js', 'ts', 'sh', 'xml', 'kt'
+          'txt',
+          'md',
+          'json',
+          'yaml',
+          'yml',
+          'dart',
+          'rs',
+          'py',
+          'js',
+          'ts',
+          'sh',
+          'xml',
+          'kt',
+          'css',
+          'html',
+          'c',
+          'cpp',
+          'h',
+          'go',
+          'toml',
         }.contains(ext);
         final mime = isImage
             ? 'image/${ext == 'jpg' ? 'jpeg' : ext}'
             : (isText ? 'text/plain' : 'application/octet-stream');
-        final data = isImage || !isText ? base64Encode(bytes) : utf8.decode(bytes, allowMalformed: true);
+        final data = isImage || !isText
+            ? base64Encode(bytes)
+            : utf8.decode(bytes, allowMalformed: true);
         if (!mounted) return;
         setState(() {
           _attachments.add(PendingAttachment(
@@ -700,11 +892,12 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             isImage: isImage,
             isBinary: !isImage && !isText,
             sizeBytes: bytes.length,
+            previewBytes: isImage ? bytes : null,
           ));
         });
       }
     } catch (e) {
-      _showSnack('Attachment error: $e');
+      _showSnack('读取附件失败: $e');
     }
   }
 
@@ -719,7 +912,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           await prefs.setString('saved_model', id);
           if (mounted) setState(() => _meta = updated);
         } catch (e) {
-          _showSnack('Set model failed: $e');
+          _showSnack('切换模型失败: $e');
         }
       },
       onSelectMode: (id) async {
@@ -729,20 +922,25 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           await prefs.setString('saved_mode', id);
           if (mounted) setState(() => _meta = updated);
         } catch (e) {
-          _showSnack('Set mode failed: $e');
+          _showSnack('切换模式失败: $e');
         }
       },
     );
   }
 
   void _openContextQuotaSheet() {
+    if (_quota.isEmpty && !_loadingQuota) {
+      unawaited(_refreshQuota());
+    }
     showContextQuotaPopover(
       context: context,
-      usedTokens: _usageUsed,
-      maxTokens: _usageSize,
-      tierName: _meta.tierName,
-      quotaItems: _quota,
-      quotaLoading: _loadingQuota,
+      revision: _auxRevision,
+      getUsedTokens: () => _usageUsed,
+      getMaxTokens: () => _usageSize,
+      getTierName: () => _meta.tierName,
+      getQuotaItems: () => _quota,
+      isQuotaLoading: () => _loadingQuota,
+      getQuotaError: () => _quotaError,
       onRefreshQuota: _refreshQuota,
       onCompact: () => _sendPrompt('/compact'),
     );
@@ -785,16 +983,22 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final res = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Switch Workspace'),
+        title: const Text('切换工作区路径'),
         content: TextField(
           controller: ctrl,
-          decoration: const InputDecoration(hintText: '/sdcard'),
+          decoration: const InputDecoration(
+            labelText: 'Chroot 内目录路径',
+            hintText: '/sdcard',
+          ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
           ElevatedButton(
             onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-            child: const Text('Apply'),
+            child: const Text('确认切换'),
           ),
         ],
       ),
@@ -820,18 +1024,43 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
   }
 
+  String _resolveHeaderTitle() {
+    if (_currentSessionTitle != null && _currentSessionTitle!.isNotEmpty) {
+      return _currentSessionTitle!;
+    }
+    if (_meta.sessionId.isNotEmpty) {
+      final matched = _sessions
+          .where((s) => s.sessionId == _meta.sessionId)
+          .firstOrNull;
+      if (matched != null && matched.title.isNotEmpty) {
+        return matched.title;
+      }
+      return '新对话 · ${_meta.sessionId.substring(0, _meta.sessionId.length >= 6 ? 6 : _meta.sessionId.length)}';
+    }
+    return 'Antigravity 工作台';
+  }
+
+  String _shortModeName(String raw) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('auto')) return '自动 auto';
+    if (lower.contains('plan')) return '规划 plan';
+    if (lower.contains('accept')) return '确认编辑';
+    return raw.isEmpty ? '默认' : raw;
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
     final width = MediaQuery.of(context).size.width;
-    final showSidebar = width >= 840;
-    final showRightAux = width >= 1080 && _showAuxPane;
+    final showSidebar = width >= 760;
+    final showRightAux = width >= 960 && _showAuxPane;
 
     final sidebar = DesktopSidebar(
       status: _status,
       meta: _meta,
       sessions: _sessions,
       loadingSessions: _loadingSessions,
+      collapsed: showSidebar ? _sidebarCollapsed : false,
       activeTimers: _activeTimers,
       onNewConversation: () {
         if (!showSidebar) Navigator.of(context).maybePop();
@@ -856,76 +1085,166 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           }
         });
       },
+      onToggleCollapse: showSidebar
+          ? () async {
+              final next = !_sidebarCollapsed;
+              setState(() => _sidebarCollapsed = next);
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setBool('sidebar_collapsed', next);
+            }
+          : null,
     );
 
-    final recentTools = _messages
-        .where((m) => m.role == 'agent' && m.toolCalls.isNotEmpty)
-        .expand((m) => m.toolCalls)
-        .toList()
-        .reversed
-        .toList();
+    Widget buildAuxWidget() {
+      final recentTools = _messages
+          .where((m) => m.role == 'agent' && m.toolCalls.isNotEmpty)
+          .expand((m) => m.toolCalls)
+          .toList()
+          .reversed
+          .toList();
 
-    final auxPane = AuxiliaryPane(
-      plan: _plan,
-      quotaItems: _quota,
-      recentTools: recentTools,
-      quotaLoading: _loadingQuota,
-      onRefreshQuota: _refreshQuota,
-      onInspectTool: (t) => showToolInspectSheet(context, t),
-    );
+      return AuxiliaryPane(
+        plan: _plan,
+        quotaItems: _quota,
+        recentTools: recentTools,
+        usageUsed: _usageUsed,
+        usageSize: _usageSize,
+        quotaLoading: _loadingQuota,
+        quotaError: _quotaError,
+        onRefreshQuota: _refreshQuota,
+        onCompact: () => _sendPrompt('/compact'),
+        onInspectTool: (t) => showToolInspectSheet(context, t),
+      );
+    }
 
     return Scaffold(
       drawer: showSidebar ? null : Drawer(child: sidebar),
       appBar: AppBar(
         automaticallyImplyLeading: !showSidebar,
-        titleSpacing: showSidebar ? 16 : 0,
+        titleSpacing: showSidebar ? 14 : 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(1),
+          child: Divider(height: 1, color: p.borderEtched),
+        ),
         title: Row(
           children: [
             Flexible(
               child: Text(
-                _meta.sessionId.isNotEmpty
-                    ? 'Session · ${_meta.sessionId.substring(0, _meta.sessionId.length >= 8 ? 8 : _meta.sessionId.length)}'
-                    : 'Antigravity Canvas',
+                _resolveHeaderTitle(),
+                maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: p.borderEtched),
+              ),
+              child: Text(
+                _workspace,
+                style: TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  color: p.textMuted,
+                  fontSize: 10,
+                ),
               ),
             ),
             if (_loadingHistory) ...[
               const SizedBox(width: 10),
               SizedBox(
-                width: 14,
-                height: 14,
-                child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: p.accent,
+                ),
               ),
             ],
           ],
         ),
         actions: [
+          if (_meta.tierName.isNotEmpty && width >= 600)
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 9),
+              decoration: BoxDecoration(
+                color: p.surface,
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: p.borderEtched),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final c in kPrismSpectrum)
+                    Container(
+                      width: 4.5,
+                      height: 4.5,
+                      margin: const EdgeInsets.only(right: 3),
+                      decoration: BoxDecoration(
+                        color: c,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  const SizedBox(width: 2),
+                  Text(
+                    _meta.tierName,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           if (!_status.sessionActive)
-            TextButton.icon(
-              onPressed: () => _startAcpSession(),
-              icon: const Icon(Icons.play_arrow_rounded, size: 17),
-              label: const Text('Start ACP'),
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: TextButton.icon(
+                onPressed: () => _startAcpSession(),
+                icon: const Icon(Icons.play_arrow_rounded, size: 17),
+                label: const Text('启动 ACP', style: TextStyle(fontSize: 12.5)),
+              ),
             ),
           IconButton(
             icon: Icon(
               Icons.view_sidebar_outlined,
-              color: _showAuxPane ? p.accent : p.textSecondary,
+              size: 19,
+              color: showRightAux ? p.accent : p.textSecondary,
             ),
-            tooltip: 'Plan & Quota Pane',
+            tooltip: '配额与计划面板',
             onPressed: () {
-              if (width >= 1080) {
+              if (width >= 960) {
                 setState(() => _showAuxPane = !_showAuxPane);
               } else {
+                if (_quota.isEmpty && !_loadingQuota) {
+                  unawaited(_refreshQuota());
+                }
                 showModalBottomSheet<void>(
                   context: context,
                   backgroundColor: Colors.transparent,
                   isScrollControlled: true,
                   builder: (_) => SizedBox(
-                    height: MediaQuery.of(context).size.height * 0.72,
+                    height: MediaQuery.of(context).size.height * 0.78,
                     child: ClipRRect(
-                      borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-                      child: auxPane,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(18),
+                      ),
+                      child: ListenableBuilder(
+                        listenable: _auxRevision,
+                        builder: (_, __) => SizedBox(
+                          width: double.infinity,
+                          child: buildAuxWidget(),
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -933,9 +1252,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             },
           ),
           IconButton(
-            icon: const Icon(Icons.settings_outlined),
+            icon: Icon(Icons.settings_outlined, size: 19, color: p.textSecondary),
             onPressed: _openSettings,
-            tooltip: 'Settings',
+            tooltip: '设置与运行环境',
           ),
         ],
       ),
@@ -943,7 +1262,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         children: [
           if (showSidebar) ...[
             sidebar,
-            VerticalDivider(width: 1, color: p.border),
+            VerticalDivider(width: 1, color: p.borderEtched),
           ],
           Expanded(
             child: Column(
@@ -951,77 +1270,208 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                 if (_hiddenHistoryCount != null && _hiddenHistoryCount! > 0)
                   Container(
                     width: double.infinity,
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    color: p.surfaceElevated,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 5,
+                    ),
+                    color: p.surface,
                     child: Text(
-                      'Showing latest ${_messages.length} turns ($_hiddenHistoryCount older turns trimmed for fast rendering)',
-                      style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                      '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
+                      style: TextStyle(color: p.textMuted, fontSize: 11),
                       textAlign: TextAlign.center,
                     ),
                   ),
                 Expanded(
                   child: _messages.isEmpty
-                      ? _buildEmptyCanvas(p)
-                      : ListView.builder(
-                          controller: _scrollCtrl,
-                          padding: const EdgeInsets.symmetric(vertical: 12),
-                          itemCount: _messages.length,
-                          itemBuilder: (ctx, i) => MessageBubble(
-                            key: ValueKey(_messages[i].id),
-                            message: _messages[i],
-                            onInspectTool: (t) => showToolInspectSheet(context, t),
+                      ? _buildStudioHome(p)
+                      : SelectionArea(
+                          child: ListView.builder(
+                            controller: _scrollCtrl,
+                            cacheExtent: 600,
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                            itemCount: _messages.length,
+                            itemBuilder: (ctx, i) => MessageBubble(
+                              key: ValueKey(_messages[i].id),
+                              message: _messages[i],
+                              onInspectTool: (t) =>
+                                  showToolInspectSheet(context, t),
+                            ),
                           ),
                         ),
                 ),
-                if (_pendingPermission != null) _buildPermissionBanner(p, _pendingPermission!),
+                if (_pendingPermission != null)
+                  _buildPermissionBanner(p, _pendingPermission!),
                 if (_showSlashMenu) _buildSlashMenu(p),
                 _buildComposer(p),
               ],
             ),
           ),
           if (showRightAux) ...[
-            VerticalDivider(width: 1, color: p.border),
-            auxPane,
+            VerticalDivider(width: 1, color: p.borderEtched),
+            buildAuxWidget(),
           ],
         ],
       ),
     );
   }
 
-  Widget _buildEmptyCanvas(PrismPalette p) {
+  Widget _buildStudioHome(PrismPalette p) {
+    final useFlex = widget.appFont == AppFont.googleSansFlex;
+    final quickPrompts = const [
+      (
+        icon: Icons.architecture_rounded,
+        title: '项目结构梳理',
+        subtitle: '浏览工作区代码架构并总结核心模块',
+        prompt: '请帮我分析当前工作区的文件结构与核心架构',
+      ),
+      (
+        icon: Icons.checklist_rtl_rounded,
+        title: '分步实现计划',
+        subtitle: '拆解开发需求并开启实时分步进度追踪',
+        prompt: '请为接下来的开发任务制定分步计划并逐步执行',
+      ),
+      (
+        icon: Icons.bug_report_outlined,
+        title: '诊断日志排查',
+        subtitle: '快速检查编译报错、崩溃日志或性能瓶颈',
+        prompt: '请检查最近的报错与日志，定位问题并给出修复方案',
+      ),
+      (
+        icon: Icons.terminal_rounded,
+        title: '运行检查命令',
+        subtitle: '在 Chroot 环境中运行构建、Git 或状态诊断',
+        prompt: '检查当前 git 状态并运行基础环境测试',
+      ),
+    ];
+
     return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: const EdgeInsets.all(24),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 52,
-                height: 52,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [p.accent, p.accentSecondary]),
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: const Icon(Icons.auto_awesome, color: Colors.white, size: 26),
+              Row(
+                children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        colors: [Color(0xFF4C8DF6), Color(0xFF9B72CB)],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                    child: const Icon(
+                      Icons.auto_awesome,
+                      color: Colors.white,
+                      size: 20,
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      _status.sessionActive
+                          ? '准备好开始新任务了'
+                          : '欢迎使用 AGY Mobile',
+                      style: flexStyle(
+                        useFlex: useFlex,
+                        fontSize: 24,
+                        wght: 580,
+                        rond: 80,
+                        wdth: 102,
+                        color: p.textPrimary,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              Text(
-                'AGY Mobile · Obsidian Prism',
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 10),
               Text(
                 _status.sessionActive
-                    ? 'Connected to $_workspace. Pick a model or ask anything below.'
-                    : 'Open Settings to mount Ubuntu chroot, sign in with Google, and start ACP.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: p.textSecondary, fontSize: 13),
+                    ? '当前工作区 $_workspace 已通过 ACP 连接，选择下方快捷场景或直接输入指令。'
+                    : '请前往设置页挂载 Ubuntu Chroot、登录 Google 账号并启动 ACP 会话。',
+                style: TextStyle(
+                  color: p.textSecondary,
+                  fontSize: 13.5,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 18),
+              // Monolithic Etched Glass Bento Grid
+              Container(
+                decoration: prismSurfaceDecoration(p, radius: 12),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  children: [
+                    IntrinsicHeight(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _BentoQuickTile(
+                              icon: quickPrompts[0].icon,
+                              title: quickPrompts[0].title,
+                              subtitle: quickPrompts[0].subtitle,
+                              onTap: () {
+                                _promptCtrl.text = quickPrompts[0].prompt;
+                                _promptFocus.requestFocus();
+                              },
+                            ),
+                          ),
+                          VerticalDivider(width: 1, color: p.borderEtched),
+                          Expanded(
+                            child: _BentoQuickTile(
+                              icon: quickPrompts[1].icon,
+                              title: quickPrompts[1].title,
+                              subtitle: quickPrompts[1].subtitle,
+                              onTap: () {
+                                _promptCtrl.text = quickPrompts[1].prompt;
+                                _promptFocus.requestFocus();
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Divider(height: 1, color: p.borderEtched),
+                    IntrinsicHeight(
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: _BentoQuickTile(
+                              icon: quickPrompts[2].icon,
+                              title: quickPrompts[2].title,
+                              subtitle: quickPrompts[2].subtitle,
+                              onTap: () {
+                                _promptCtrl.text = quickPrompts[2].prompt;
+                                _promptFocus.requestFocus();
+                              },
+                            ),
+                          ),
+                          VerticalDivider(width: 1, color: p.borderEtched),
+                          Expanded(
+                            child: _BentoQuickTile(
+                              icon: quickPrompts[3].icon,
+                              title: quickPrompts[3].title,
+                              subtitle: quickPrompts[3].subtitle,
+                              onTap: () {
+                                if (_status.sessionActive) {
+                                  _promptCtrl.text = quickPrompts[3].prompt;
+                                  _promptFocus.requestFocus();
+                                } else {
+                                  _openSettings();
+                                }
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -1031,105 +1481,127 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   }
 
   Widget _buildPermissionBanner(PrismPalette p, PendingPermission perm) {
-    return Container(
-      margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surfaceElevated,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.warning),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(Icons.shield_outlined, size: 17, color: p.warning),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  perm.title,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
+    return Align(
+      alignment: Alignment.center,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 790),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: p.surfaceElevated,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: p.warning),
           ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 6,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              for (final opt in perm.options)
-                if (opt is Map)
-                  ElevatedButton(
+              Row(
+                children: [
+                  Icon(Icons.shield_outlined, size: 17, color: p.warning),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      perm.title,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  for (final opt in perm.options)
+                    if (opt is Map)
+                      ElevatedButton(
+                        onPressed: () {
+                          final oid = opt['option_id']?.toString();
+                          setState(() => _pendingPermission = null);
+                          _client.respondPermission(perm.rpcId, oid);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: p.accent,
+                          foregroundColor: Colors.white,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: Text((opt['name'] ?? '允许').toString()),
+                      ),
+                  OutlinedButton(
                     onPressed: () {
-                      final oid = opt['option_id']?.toString();
                       setState(() => _pendingPermission = null);
-                      _client.respondPermission(perm.rpcId, oid);
+                      _client.respondPermission(perm.rpcId, null);
                     },
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: p.accent,
-                      foregroundColor: Colors.white,
+                    style: OutlinedButton.styleFrom(
                       visualDensity: VisualDensity.compact,
                     ),
-                    child: Text((opt['name'] ?? 'Allow').toString()),
+                    child: const Text('拒绝'),
                   ),
-              OutlinedButton(
-                onPressed: () {
-                  setState(() => _pendingPermission = null);
-                  _client.respondPermission(perm.rpcId, null);
-                },
-                style: OutlinedButton.styleFrom(visualDensity: VisualDensity.compact),
-                child: const Text('Deny'),
+                ],
               ),
             ],
           ),
-        ],
+        ),
       ),
     );
   }
 
   Widget _buildSlashMenu(PrismPalette p) {
     final q = _promptCtrl.text.toLowerCase();
-    final matches = kSlashCommands.where((c) => c.command.startsWith(q)).toList();
+    final matches =
+        kSlashCommands.where((c) => c.command.startsWith(q)).toList();
     if (matches.isEmpty) return const SizedBox.shrink();
 
-    return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 12),
-      constraints: const BoxConstraints(maxHeight: 210),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
-      ),
-      child: ListView.builder(
-        shrinkWrap: true,
-        itemCount: matches.length,
-        itemBuilder: (ctx, i) {
-          final item = matches[i];
-          return ListTile(
-            dense: true,
-            leading: Icon(item.icon, size: 17, color: p.accent),
-            title: Text(item.command, style: TextStyle(color: p.textPrimary, fontSize: 13)),
-            subtitle: Text(item.description, style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-            onTap: () {
-              if (item.command == '/schedule') {
-                _promptCtrl.text = '/schedule 5m ';
-                _promptCtrl.selection = TextSelection.fromPosition(
-                  TextPosition(offset: _promptCtrl.text.length),
-                );
-                setState(() => _showSlashMenu = false);
-              } else {
-                _promptCtrl.text = item.command;
-                _sendPrompt();
-              }
+    return Align(
+      alignment: Alignment.center,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 790),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          constraints: const BoxConstraints(maxHeight: 220),
+          decoration: prismSurfaceDecoration(p, radius: 11, elevated: true),
+          child: ListView.builder(
+            shrinkWrap: true,
+            itemCount: matches.length,
+            itemBuilder: (ctx, i) {
+              final item = matches[i];
+              return ListTile(
+                dense: true,
+                leading: Icon(item.icon, size: 17, color: p.accent),
+                title: Text(
+                  item.command,
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.textPrimary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  item.description,
+                  style: TextStyle(color: p.textMuted, fontSize: 11.5),
+                ),
+                onTap: () {
+                  if (item.command == '/schedule') {
+                    _promptCtrl.text = '/schedule 5m ';
+                    _promptCtrl.selection = TextSelection.fromPosition(
+                      TextPosition(offset: _promptCtrl.text.length),
+                    );
+                    setState(() => _showSlashMenu = false);
+                  } else {
+                    _promptCtrl.text = item.command;
+                    _sendPrompt();
+                  }
+                },
+              );
             },
-          );
-        },
+          ),
+        ),
       ),
     );
   }
@@ -1139,126 +1611,378 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             .where((m) => m.id == _meta.currentModel)
             .map((m) => m.name)
             .firstOrNull ??
-        (_meta.currentModel.isNotEmpty ? _meta.currentModel : 'Select Model');
+        (_meta.currentModel.isNotEmpty ? _meta.currentModel : '选择模型');
+
+    final prismActive = _promptFocus.hasFocus || _isStreaming;
+    final outerDecoration = prismActive
+        ? BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            gradient: LinearGradient(
+              colors: [
+                kPrismSpectrum[0].withAlpha(_isStreaming ? 170 : 120),
+                kPrismSpectrum[1].withAlpha(_isStreaming ? 170 : 120),
+                kPrismSpectrum[2].withAlpha(_isStreaming ? 150 : 95),
+                kPrismSpectrum[3].withAlpha(_isStreaming ? 150 : 95),
+              ],
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: p.accent.withAlpha(_isStreaming ? 40 : 24),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          )
+        : BoxDecoration(
+            borderRadius: BorderRadius.circular(14),
+            color: p.border,
+          );
 
     return SafeArea(
       top: false,
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
-        decoration: BoxDecoration(
-          color: p.surface,
-          border: Border(top: BorderSide(color: p.border)),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (_attachments.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: _attachments.asMap().entries.map((entry) {
-                      final idx = entry.key;
-                      final att = entry.value;
-                      return Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: Chip(
-                          label: Text(att.name, style: const TextStyle(fontSize: 11.5)),
-                          deleteIcon: const Icon(Icons.close, size: 14),
-                          onDeleted: () => setState(() => _attachments.removeAt(idx)),
-                          visualDensity: VisualDensity.compact,
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                ),
-              ),
-            Row(
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 790),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                InkWell(
-                  onTap: _openModelPicker,
-                  borderRadius: BorderRadius.circular(10),
+                StepTrackerBar(
+                  steps: _plan,
+                  isStreaming: _isStreaming,
+                  activePhaseLabel: _activePhaseLabel,
+                  phaseElapsed: _phaseElapsed,
+                ),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 200),
+                  padding: const EdgeInsets.all(1.1),
+                  decoration: outerDecoration,
                   child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    padding: const EdgeInsets.fromLTRB(12, 10, 10, 8),
                     decoration: BoxDecoration(
-                      color: p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(color: p.border),
+                      color: p.surface,
+                      borderRadius: BorderRadius.circular(13),
                     ),
-                    child: Row(
+                    child: Column(
                       mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(Icons.grid_view_rounded, size: 14, color: p.accent),
-                        const SizedBox(width: 6),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 165),
-                          child: Text(
-                            activeModelName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
+                        if (_attachments.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children:
+                                    _attachments.asMap().entries.map((entry) {
+                                  final idx = entry.key;
+                                  final att = entry.value;
+                                  return Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: p.surfaceElevated,
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: p.borderEtched),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        if (att.isImage &&
+                                            att.previewBytes != null)
+                                          ClipRRect(
+                                            borderRadius:
+                                                BorderRadius.circular(4),
+                                            child: Image.memory(
+                                              att.previewBytes!,
+                                              width: 22,
+                                              height: 22,
+                                              fit: BoxFit.cover,
+                                            ),
+                                          )
+                                        else
+                                          Icon(
+                                            att.isBinary
+                                                ? Icons.insert_drive_file_outlined
+                                                : Icons.description_outlined,
+                                            size: 15,
+                                            color: p.accent,
+                                          ),
+                                        const SizedBox(width: 6),
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 140,
+                                          ),
+                                          child: Text(
+                                            att.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              color: p.textPrimary,
+                                              fontSize: 11.5,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 4),
+                                        GestureDetector(
+                                          onTap: () => setState(
+                                            () => _attachments.removeAt(idx),
+                                          ),
+                                          child: Icon(
+                                            Icons.close_rounded,
+                                            size: 14,
+                                            color: p.textMuted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ),
+                        TextField(
+                          controller: _promptCtrl,
+                          focusNode: _promptFocus,
+                          minLines: 1,
+                          maxLines: 6,
+                          textInputAction: TextInputAction.newline,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 14.5,
+                            height: 1.45,
+                          ),
+                          decoration: InputDecoration(
+                            filled: false,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 4,
+                              vertical: 4,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            hintText: _status.sessionActive
+                                ? '向 Antigravity 提问，或输入 / 呼出指令…'
+                                : '请先启动 ACP 或在设置页初始化环境…',
+                            hintStyle: TextStyle(
+                              color: p.placeholder,
+                              fontSize: 14,
                             ),
                           ),
                         ),
-                        const SizedBox(width: 4),
-                        Icon(Icons.keyboard_arrow_down_rounded, size: 15, color: p.textSecondary),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            InkWell(
+                              onTap: _openModelPicker,
+                              borderRadius: BorderRadius.circular(8),
+                              child: Container(
+                                height: 30,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: p.surfaceElevated,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: p.borderEtched),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    MiniPeriodicKeycap(
+                                      modelId: _meta.currentModel,
+                                      modelName: activeModelName,
+                                    ),
+                                    const SizedBox(width: 6),
+                                    ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 140,
+                                      ),
+                                      child: Text(
+                                        activeModelName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 15,
+                                      color: p.textMuted,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            if (_meta.modes.isNotEmpty) ...[
+                              InkWell(
+                                onTap: _openModelPicker,
+                                borderRadius: BorderRadius.circular(8),
+                                child: Container(
+                                  height: 30,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: p.surfaceElevated,
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(color: p.borderEtched),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    _shortModeName(_meta.currentMode),
+                                    style: TextStyle(
+                                      color: p.textSecondary,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            ContextVialButton(
+                              usedTokens: _usageUsed,
+                              maxTokens: _usageSize,
+                              onTap: _openContextQuotaSheet,
+                            ),
+                            const Spacer(),
+                            IconButton(
+                              icon: Icon(
+                                Icons.bolt_rounded,
+                                size: 18,
+                                color: _showSlashMenu ? p.accent : p.textMuted,
+                              ),
+                              onPressed: () {
+                                if (_promptCtrl.text.startsWith('/')) {
+                                  _promptCtrl.clear();
+                                  setState(() => _showSlashMenu = false);
+                                } else {
+                                  _promptCtrl.text = '/';
+                                  _promptCtrl.selection =
+                                      TextSelection.fromPosition(
+                                    const TextPosition(offset: 1),
+                                  );
+                                  _promptFocus.requestFocus();
+                                  setState(() => _showSlashMenu = true);
+                                }
+                              },
+                              visualDensity: VisualDensity.compact,
+                              tooltip: '快捷指令',
+                            ),
+                            IconButton(
+                              icon: Icon(
+                                Icons.attach_file_rounded,
+                                size: 18,
+                                color: p.textMuted,
+                              ),
+                              onPressed: _pickAttachments,
+                              visualDensity: VisualDensity.compact,
+                              tooltip: '添加图片或文件',
+                            ),
+                            const SizedBox(width: 4),
+                            GestureDetector(
+                              onTap: _isStreaming
+                                  ? () {
+                                      _client.cancelTurn();
+                                      _stopPhaseTimer();
+                                      setState(() => _isStreaming = false);
+                                    }
+                                  : () => _sendPrompt(),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                curve: Curves.easeOutCubic,
+                                width: 34,
+                                height: 34,
+                                decoration: BoxDecoration(
+                                  color: _isStreaming ? p.danger : p.accent,
+                                  borderRadius: BorderRadius.circular(
+                                    _isStreaming ? 10 : 17,
+                                  ),
+                                ),
+                                child: Icon(
+                                  _isStreaming
+                                      ? Icons.stop_rounded
+                                      : Icons.arrow_upward_rounded,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
                       ],
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                ContextVialButton(
-                  usedTokens: _usageUsed,
-                  maxTokens: _usageSize,
-                  onTap: _openContextQuotaSheet,
-                ),
-                const Spacer(),
-                IconButton(
-                  icon: Icon(Icons.attach_file_rounded, size: 19, color: p.textSecondary),
-                  onPressed: _pickAttachments,
-                  visualDensity: VisualDensity.compact,
-                  tooltip: 'Attach image or file',
-                ),
               ],
             ),
-            const SizedBox(height: 8),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BentoQuickTile extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+
+  const _BentoQuickTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
             Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
               children: [
+                Icon(icon, size: 16, color: p.accent),
+                const SizedBox(width: 7),
                 Expanded(
-                  child: TextField(
-                    controller: _promptCtrl,
-                    minLines: 1,
-                    maxLines: 5,
-                    textInputAction: TextInputAction.newline,
-                    decoration: const InputDecoration(
-                      hintText: 'Ask Antigravity or type / for commands...',
+                  child: Text(
+                    title,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                if (_isStreaming)
-                  IconButton.filled(
-                    onPressed: () {
-                      _client.cancelTurn();
-                      setState(() => _isStreaming = false);
-                    },
-                    icon: const Icon(Icons.stop_rounded),
-                    style: IconButton.styleFrom(backgroundColor: p.danger),
-                    tooltip: 'Stop',
-                  )
-                else
-                  IconButton.filled(
-                    onPressed: () => _sendPrompt(),
-                    icon: const Icon(Icons.arrow_upward_rounded),
-                    style: IconButton.styleFrom(backgroundColor: p.accent),
-                    tooltip: 'Send',
-                  ),
               ],
+            ),
+            const SizedBox(height: 5),
+            Text(
+              subtitle,
+              style: TextStyle(
+                color: p.textMuted,
+                fontSize: 11.5,
+                height: 1.4,
+              ),
             ),
           ],
         ),

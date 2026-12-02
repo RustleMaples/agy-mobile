@@ -588,6 +588,92 @@ fn parse_session_meta(v: &Value, workspace: &str) -> SessionMeta {
     }
 }
 
+fn normalize_step_status(raw: &str) -> String {
+    match raw.trim().to_lowercase().as_str() {
+        "done" | "completed" | "complete" | "success" => "done".to_string(),
+        "in_progress" | "running" | "active" => "in_progress".to_string(),
+        "skipped" | "skip" => "skipped".to_string(),
+        "failed" | "error" => "failed".to_string(),
+        _ => "pending".to_string(),
+    }
+}
+
+fn is_update_steps_tool(title: &str, kind: Option<&str>, raw_input: Option<&Value>) -> bool {
+    let t = title.to_lowercase();
+    if t.contains("update_steps") || t.contains("update steps") {
+        return true;
+    }
+    if kind
+        .map(|k| {
+            let kl = k.to_lowercase();
+            kl.contains("update_steps") || kl.contains("update steps")
+        })
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    if let Some(v) = raw_input {
+        if v.get("steps").or_else(|| v.pointer("/args/steps")).is_some() {
+            return true;
+        }
+    }
+    false
+}
+
+fn parse_plan_steps_array(arr: &[Value]) -> Vec<PlanStep> {
+    arr.iter()
+        .filter_map(|e| {
+            let content = e
+                .get("content")
+                .or_else(|| e.get("title"))
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if content.is_empty() {
+                return None;
+            }
+            let status_raw = e.get("status").and_then(|x| x.as_str()).unwrap_or("pending");
+            let priority = e
+                .get("priority")
+                .and_then(|x| x.as_str())
+                .unwrap_or("medium")
+                .to_string();
+            Some(PlanStep {
+                content,
+                status: normalize_step_status(status_raw),
+                priority,
+            })
+        })
+        .collect()
+}
+
+fn extract_update_steps(
+    title: &str,
+    kind: Option<&str>,
+    raw_input: Option<&Value>,
+) -> Option<Vec<PlanStep>> {
+    if !is_update_steps_tool(title, kind, raw_input) {
+        return None;
+    }
+    let steps_val = raw_input.and_then(|v| v.get("steps").or_else(|| v.pointer("/args/steps")))?;
+    let parsed_val;
+    let arr = match steps_val {
+        Value::Array(a) => a,
+        Value::String(s) => {
+            parsed_val = serde_json::from_str::<Value>(s).ok()?;
+            parsed_val.as_array()?
+        }
+        _ => return None,
+    };
+    let steps = parse_plan_steps_array(arr);
+    if steps.is_empty() {
+        None
+    } else {
+        Some(steps)
+    }
+}
+
 fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
     let update = params.get("update").unwrap_or(params);
     let kind = update
@@ -646,6 +732,13 @@ fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
             let tool_kind = update.get("kind").and_then(|v| v.as_str()).map(String::from);
             let raw_input = update.get("rawInput").cloned();
             let raw_output = update.get("rawOutput").cloned();
+            if let Some(steps) = extract_update_steps(&title, tool_kind.as_deref(), raw_input.as_ref()) {
+                let _ = tx.send(CoreEvent::PlanUpdate { steps });
+                return;
+            }
+            if is_update_steps_tool(&title, tool_kind.as_deref(), raw_input.as_ref()) {
+                return;
+            }
             let _ = tx.send(CoreEvent::ToolCall {
                 id,
                 title,
@@ -659,29 +752,19 @@ fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
             let steps = update
                 .get("entries")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .map(|e| PlanStep {
-                            content: e
-                                .get("content")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            status: e
-                                .get("status")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("pending")
-                                .to_string(),
-                            priority: e
-                                .get("priority")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("medium")
-                                .to_string(),
-                        })
-                        .collect()
-                })
+                .map(|arr| parse_plan_steps_array(arr))
                 .unwrap_or_default();
             let _ = tx.send(CoreEvent::PlanUpdate { steps });
+        }
+        "session_info_update" => {
+            if let Some(title) = update.get("title").and_then(|v| v.as_str()) {
+                let trimmed = title.trim();
+                if !trimmed.is_empty() {
+                    let _ = tx.send(CoreEvent::SessionInfoUpdate {
+                        title: trimmed.to_string(),
+                    });
+                }
+            }
         }
         "usage_update" => {
             let used = update.get("used").and_then(|v| v.as_u64());
@@ -912,33 +995,20 @@ fn apply_replay_update(acc: &mut ReplayAccumulator, params: &Value) {
             let tool_kind = update.get("kind").and_then(|v| v.as_str()).map(String::from);
             let raw_input = update.get("rawInput").cloned();
             let raw_output = update.get("rawOutput").cloned();
+            if let Some(steps) = extract_update_steps(&title, tool_kind.as_deref(), raw_input.as_ref()) {
+                acc.plan = steps;
+                return;
+            }
+            if is_update_steps_tool(&title, tool_kind.as_deref(), raw_input.as_ref()) {
+                return;
+            }
             acc.push_tool_call(id, title, status, tool_kind, raw_input, raw_output);
         }
         "plan" => {
             acc.plan = update
                 .get("entries")
                 .and_then(|v| v.as_array())
-                .map(|arr| {
-                    arr.iter()
-                        .map(|e| PlanStep {
-                            content: e
-                                .get("content")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            status: e
-                                .get("status")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("pending")
-                                .to_string(),
-                            priority: e
-                                .get("priority")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("medium")
-                                .to_string(),
-                        })
-                        .collect()
-                })
+                .map(|arr| parse_plan_steps_array(arr))
                 .unwrap_or_default();
         }
         "usage_update" => {

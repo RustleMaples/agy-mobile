@@ -1,8 +1,46 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
+
 import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
+import 'm3e_widgets.dart';
+
+void showImageLightbox(BuildContext context, Uint8List bytes) {
+  showDialog<void>(
+    context: context,
+    barrierColor: Colors.black.withAlpha(220),
+    builder: (ctx) => Dialog.fullscreen(
+      backgroundColor: Colors.transparent,
+      child: Stack(
+        children: [
+          Center(
+            child: InteractiveViewer(
+              minScale: 0.6,
+              maxScale: 5.0,
+              child: Image.memory(bytes, fit: BoxFit.contain),
+            ),
+          ),
+          Positioned(
+            top: 16,
+            right: 16,
+            child: IconButton.filled(
+              onPressed: () => Navigator.pop(ctx),
+              icon: const Icon(Icons.close_rounded),
+              style: IconButton.styleFrom(
+                backgroundColor: Colors.black54,
+                foregroundColor: Colors.white,
+              ),
+              tooltip: '关闭预览',
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
 
 class MessageBubble extends StatefulWidget {
   final ChatMessage message;
@@ -19,7 +57,10 @@ class MessageBubble extends StatefulWidget {
 }
 
 class _MessageBubbleState extends State<MessageBubble> {
+  static const int _foldThreshold = 8000;
   bool _thoughtExpanded = false;
+  bool _userExpanded = false;
+  bool _proseExpanded = false;
 
   @override
   Widget build(BuildContext context) {
@@ -28,29 +69,63 @@ class _MessageBubbleState extends State<MessageBubble> {
     final isUser = m.role == 'user';
 
     return RepaintBoundary(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-        child: isUser ? _buildUserCard(p, m) : _buildAgentCard(p, m),
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 790),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            child: isUser ? _buildUserBubble(p, m) : _buildAgentTurn(p, m),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildUserCard(PrismPalette p, ChatMessage m) {
+  Widget _buildUserBubble(PrismPalette p, ChatMessage m) {
+    final longUserText = m.text.length > 900 && !_userExpanded;
+    final displayText =
+        longUserText ? '${m.text.substring(0, 900)}…' : m.text;
+
     return Align(
       alignment: Alignment.centerRight,
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640),
+        constraints: const BoxConstraints(maxWidth: 620),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
           decoration: BoxDecoration(
-            color: p.accent.withAlpha(28),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: p.accent.withAlpha(80)),
+            color: p.userBubble,
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(color: p.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (m.imageCount > 0)
+              if (m.images.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: m.images
+                        .map(
+                          (bytes) => GestureDetector(
+                            onTap: () => showImageLightbox(context, bytes),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(8),
+                              child: Image.memory(
+                                bytes,
+                                width: 88,
+                                height: 88,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                )
+              else if (m.imageCount > 0)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: Row(
@@ -59,20 +134,35 @@ class _MessageBubbleState extends State<MessageBubble> {
                       Icon(Icons.image_outlined, size: 14, color: p.accent),
                       const SizedBox(width: 5),
                       Text(
-                        '${m.imageCount} image${m.imageCount > 1 ? 's' : ''} attached',
+                        '已附加 ${m.imageCount} 张图片',
                         style: TextStyle(color: p.accent, fontSize: 11.5),
                       ),
                     ],
                   ),
                 ),
-              SelectableText(
-                m.text.isEmpty ? '(empty prompt)' : m.text,
+              Text(
+                displayText.isEmpty ? '（发送了附件）' : displayText,
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 14,
-                  height: 1.45,
+                  height: 1.55,
                 ),
               ),
+              if (m.text.length > 900)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _userExpanded = !_userExpanded),
+                    child: Text(
+                      _userExpanded ? '收起全文' : '展开全文 (${m.text.length} 字)',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
             ],
           ),
         ),
@@ -80,81 +170,145 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
   }
 
-  Widget _buildAgentCard(PrismPalette p, ChatMessage m) {
+  Widget _buildAgentTurn(PrismPalette p, ChatMessage m) {
+    final isDark = p.brightness == Brightness.dark;
+    final proseStyle = TextStyle(
+      color: p.textPrimary,
+      fontSize: 14.8,
+      height: 1.65,
+    );
     final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-      p: TextStyle(color: p.textPrimary, fontSize: 14.2, height: 1.5),
+      p: proseStyle,
+      strong: proseStyle.copyWith(fontWeight: FontWeight.w700),
+      em: proseStyle.copyWith(fontStyle: FontStyle.italic),
+      h1: TextStyle(
+        color: p.textPrimary,
+        fontSize: 20,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+      ),
+      h2: TextStyle(
+        color: p.textPrimary,
+        fontSize: 17.5,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+      ),
+      h3: TextStyle(
+        color: p.textPrimary,
+        fontSize: 15.5,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+      ),
+      h4: TextStyle(
+        color: p.textPrimary,
+        fontSize: 14.5,
+        fontWeight: FontWeight.w700,
+        height: 1.35,
+      ),
+      a: TextStyle(
+        color: p.accent,
+        decoration: TextDecoration.underline,
+      ),
+      listBullet: proseStyle,
       code: TextStyle(
         fontFamily: 'JetBrainsMono',
         fontSize: 12.5,
-        color: p.accent,
+        color: isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
         backgroundColor: p.surfaceElevated,
       ),
+      codeblockPadding: const EdgeInsets.all(12),
       codeblockDecoration: BoxDecoration(
-        color: p.surfaceElevated,
+        color: p.codeBg,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: p.border),
+        border: Border.all(color: p.borderEtched),
       ),
+      blockquote: TextStyle(
+        color: p.textSecondary,
+        fontSize: 14,
+        height: 1.55,
+      ),
+      blockquotePadding: const EdgeInsets.fromLTRB(12, 8, 10, 8),
       blockquoteDecoration: BoxDecoration(
-        border: Border(left: BorderSide(color: p.accent, width: 3)),
-        color: p.surfaceElevated.withAlpha(120),
+        border: Border(left: BorderSide(color: p.accent, width: 2.5)),
+        color: p.surface.withAlpha(isDark ? 150 : 190),
       ),
+      tableHead: TextStyle(
+        color: p.textPrimary,
+        fontWeight: FontWeight.w700,
+        fontSize: 13,
+      ),
+      tableBody: TextStyle(color: p.textPrimary, fontSize: 13),
+      tableBorder: TableBorder.all(color: p.borderEtched, width: 1),
+      tableCellsPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
     );
 
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: p.border),
-      ),
+    final foldProse =
+        !m.isStreaming && m.text.length > _foldThreshold && !_proseExpanded;
+    final visibleText =
+        foldProse ? '${m.text.substring(0, _foldThreshold)}\n\n…' : m.text;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          // Editorial header row (borderless Obsidian Prism style)
           Row(
             children: [
               Container(
-                width: 20,
-                height: 20,
+                width: 18,
+                height: 18,
                 decoration: BoxDecoration(
-                  gradient: LinearGradient(colors: [p.accent, p.accentSecondary]),
-                  borderRadius: BorderRadius.circular(6),
+                  gradient: const LinearGradient(
+                    colors: [Color(0xFF4C8DF6), Color(0xFF9B72CB)],
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                  ),
+                  borderRadius: BorderRadius.circular(5),
                 ),
-                child: const Icon(Icons.auto_awesome, color: Colors.white, size: 12),
+                child: const Icon(
+                  Icons.auto_awesome,
+                  color: Colors.white,
+                  size: 11,
+                ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 7),
               Text(
                 'Antigravity',
                 style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 12.5,
+                  color: p.textSecondary,
+                  fontSize: 12,
                   fontWeight: FontWeight.w600,
                 ),
               ),
               if (m.isStreaming) ...[
                 const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: p.accent.withAlpha(28),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    'streaming',
-                    style: TextStyle(color: p.accent, fontSize: 10.5),
+                PulseDot(color: p.accent, pulse: true, size: 6),
+                const SizedBox(width: 5),
+                Text(
+                  '生成中',
+                  style: TextStyle(
+                    color: p.accent,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
               ],
               const Spacer(),
               if (m.text.isNotEmpty)
                 IconButton(
-                  icon: Icon(Icons.copy_rounded, size: 15, color: p.textSecondary),
+                  icon: Icon(
+                    Icons.copy_rounded,
+                    size: 14.5,
+                    color: p.textMuted,
+                  ),
                   visualDensity: VisualDensity.compact,
-                  tooltip: 'Copy response',
+                  tooltip: '复制回复内容',
                   onPressed: () {
                     Clipboard.setData(ClipboardData(text: m.text));
                     ScaffoldMessenger.of(context).showSnackBar(
                       const SnackBar(
-                        content: Text('Copied to clipboard'),
+                        content: Text('已复制到剪贴板'),
                         duration: Duration(seconds: 1),
                       ),
                     );
@@ -162,111 +316,126 @@ class _MessageBubbleState extends State<MessageBubble> {
                 ),
             ],
           ),
+
+          // Quiet collapsible thinking pill
           if (m.thought.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            const SizedBox(height: 6),
             InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => setState(() => _thoughtExpanded = !_thoughtExpanded),
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                decoration: BoxDecoration(
-                  color: p.surfaceElevated,
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: p.border),
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+              borderRadius: BorderRadius.circular(7),
+              onTap: () =>
+                  setState(() => _thoughtExpanded = !_thoughtExpanded),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Row(
-                      children: [
-                        Icon(Icons.psychology_outlined, size: 14, color: p.accentSecondary),
-                        const SizedBox(width: 6),
-                        Text(
-                          'Thinking (${m.thought.length} chars)',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                        const Spacer(),
-                        Icon(
-                          _thoughtExpanded
-                              ? Icons.keyboard_arrow_up_rounded
-                              : Icons.keyboard_arrow_down_rounded,
-                          size: 16,
-                          color: p.textSecondary,
-                        ),
-                      ],
+                    Icon(
+                      Icons.auto_awesome_outlined,
+                      size: 13.5,
+                      color: p.accentSecondary,
                     ),
-                    if (_thoughtExpanded) ...[
-                      const SizedBox(height: 6),
-                      SelectableText(
-                        m.thought,
-                        style: TextStyle(
-                          color: p.textSecondary,
-                          fontSize: 12,
-                          height: 1.4,
-                        ),
+                    const SizedBox(width: 6),
+                    Text(
+                      '思考过程 · ${_fmtCharCount(m.thought.length)}',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
                       ),
-                    ],
+                    ),
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: _thoughtExpanded ? 0.25 : 0.0,
+                      duration: const Duration(milliseconds: 180),
+                      curve: Curves.easeOutCubic,
+                      child: Icon(
+                        Icons.chevron_right_rounded,
+                        size: 15,
+                        color: p.textMuted,
+                      ),
+                    ),
                   ],
                 ),
               ),
             ),
-          ],
-          if (m.toolCalls.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              runSpacing: 6,
-              children: m.toolCalls.map((t) {
-                final color = t.isCompleted
-                    ? p.success
-                    : (t.isFailed ? p.danger : p.accent);
-                return InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () => widget.onInspectTool(t),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                    decoration: BoxDecoration(
-                      color: p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(color: color.withAlpha(90)),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(t.icon, size: 13, color: color),
-                        const SizedBox(width: 5),
-                        ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 210),
-                          child: Text(
-                            t.title,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: p.textPrimary, fontSize: 11.5),
+            AnimatedSize(
+              duration: const Duration(milliseconds: 220),
+              curve: Curves.easeOutCubic,
+              alignment: Alignment.topLeft,
+              child: _thoughtExpanded
+                  ? Container(
+                      margin: const EdgeInsets.only(top: 4, bottom: 4, left: 4),
+                      padding: const EdgeInsets.fromLTRB(11, 6, 8, 6),
+                      decoration: BoxDecoration(
+                        border: Border(
+                          left: BorderSide(
+                            color: p.accentSecondary.withAlpha(140),
+                            width: 2,
                           ),
                         ),
-                      ],
-                    ),
-                  ),
-                );
-              }).toList(),
+                      ),
+                      child: Text(
+                        m.thought,
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 12.2,
+                          height: 1.5,
+                        ),
+                      ),
+                    )
+                  : const SizedBox.shrink(),
             ),
           ],
-          if (m.text.isNotEmpty) ...[
-            const SizedBox(height: 10),
+
+          // Refined Obsidian Tool Call Timeline
+          if (m.toolCalls.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            _ToolCallTimeline(
+              toolCalls: m.toolCalls,
+              isStreaming: m.isStreaming,
+              onInspectTool: widget.onInspectTool,
+            ),
+          ],
+
+          // Borderless Editorial Markdown Prose
+          if (visibleText.isNotEmpty) ...[
+            const SizedBox(height: 8),
             MarkdownBody(
-              data: m.text,
-              selectable: true,
+              data: visibleText,
+              selectable: false,
               styleSheet: mdStyle,
             ),
+            if (m.text.length > _foldThreshold && !m.isStreaming)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: OutlinedButton.icon(
+                  onPressed: () =>
+                      setState(() => _proseExpanded = !_proseExpanded),
+                  icon: Icon(
+                    _proseExpanded
+                        ? Icons.unfold_less_rounded
+                        : Icons.unfold_more_rounded,
+                    size: 15,
+                  ),
+                  label: Text(
+                    _proseExpanded
+                        ? '收起超长回复'
+                        : '展开剩余内容（共 ${m.text.length} 字）',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    side: BorderSide(color: p.borderEtched),
+                  ),
+                ),
+              ),
           ] else if (m.isStreaming && m.toolCalls.isEmpty && m.thought.isEmpty) ...[
             const SizedBox(height: 8),
-            Text(
-              'Working...',
-              style: TextStyle(color: p.textSecondary, fontSize: 12.5),
+            ShimmerText(
+              text: '正在思考与组织回复…',
+              style: TextStyle(color: p.textMuted, fontSize: 12.5),
+              baseColor: p.textMuted,
+              highlightColor: p.textPrimary,
             ),
           ],
         ],
@@ -275,14 +444,362 @@ class _MessageBubbleState extends State<MessageBubble> {
   }
 }
 
+class _ToolCallTimeline extends StatefulWidget {
+  final List<ToolCallItem> toolCalls;
+  final bool isStreaming;
+  final ValueChanged<ToolCallItem> onInspectTool;
+
+  const _ToolCallTimeline({
+    required this.toolCalls,
+    required this.isStreaming,
+    required this.onInspectTool,
+  });
+
+  @override
+  State<_ToolCallTimeline> createState() => _ToolCallTimelineState();
+}
+
+class _ToolCallTimelineState extends State<_ToolCallTimeline> {
+  bool _expanded = false;
+  final Set<String> _expandedToolIds = {};
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final tools = widget.toolCalls;
+    final running = tools.where((t) => !t.isCompleted && !t.isFailed).toList();
+    final failedCount = tools.where((t) => t.isFailed).length;
+    final hasRunning = running.isNotEmpty;
+
+    // Group category counts
+    final Map<String, int> catCounts = {};
+    for (final t in tools) {
+      catCounts[t.categoryLabel] = (catCounts[t.categoryLabel] ?? 0) + 1;
+    }
+
+    final Color leadColor = hasRunning
+        ? p.accent
+        : (failedCount > 0 ? p.danger : p.success);
+
+    final String headerSummary = hasRunning
+        ? '正在执行 · ${running.last.title}'
+        : (failedCount > 0
+            ? '执行了 ${tools.length} 项工具 · $failedCount 项失败'
+            : '已完成 ${tools.length} 项工具调用');
+
+    return Container(
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: hasRunning ? p.accent.withAlpha(90) : p.borderEtched,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+              child: Row(
+                children: [
+                  if (hasRunning)
+                    PulseDot(color: p.accent, pulse: true, size: 7)
+                  else
+                    Icon(
+                      failedCount > 0
+                          ? Icons.error_outline_rounded
+                          : Icons.check_circle_outline_rounded,
+                      size: 14,
+                      color: leadColor,
+                    ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: hasRunning
+                        ? ShimmerText(
+                            text: headerSummary,
+                            style: TextStyle(
+                              color: p.textPrimary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                            baseColor: p.textSecondary,
+                            highlightColor: p.textPrimary,
+                          )
+                        : Text(
+                            headerSummary,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 12,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                  ),
+                  const SizedBox(width: 6),
+                  // Compact category summary pills
+                  if (!_expanded)
+                    ...catCounts.entries.take(3).map((e) => Container(
+                          margin: const EdgeInsets.only(left: 4),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 5,
+                            vertical: 1.5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.surfaceElevated,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            '${e.key} ${e.value}',
+                            style: TextStyle(
+                              color: p.textMuted,
+                              fontSize: 10,
+                              fontFamily: 'JetBrainsMono',
+                            ),
+                          ),
+                        )),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: const Duration(milliseconds: 200),
+                    curve: Curves.easeOutCubic,
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: 17,
+                      color: p.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          AnimatedSize(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: _expanded
+                ? Container(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: p.borderEtched)),
+                    ),
+                    padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+                    child: Column(
+                      children: List.generate(tools.length, (i) {
+                        final t = tools[i];
+                        final isLast = i == tools.length - 1;
+                        final statusColor = t.isCompleted
+                            ? p.success
+                            : (t.isFailed ? p.danger : p.warning);
+                        final catColor = _categoryColor(t.categoryLabel, p);
+                        final inlineOpen = _expandedToolIds.contains(t.id);
+                        final hasDetails =
+                            (t.rawInputPreview?.isNotEmpty ?? false) ||
+                                (t.rawOutputPreview?.isNotEmpty ?? false);
+
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            InkWell(
+                              borderRadius: BorderRadius.circular(7),
+                              onTap: () {
+                                if (hasDetails) {
+                                  setState(() {
+                                    if (inlineOpen) {
+                                      _expandedToolIds.remove(t.id);
+                                    } else {
+                                      _expandedToolIds.add(t.id);
+                                    }
+                                  });
+                                } else {
+                                  widget.onInspectTool(t);
+                                }
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 4,
+                                  vertical: 5,
+                                ),
+                                child: Row(
+                                  children: [
+                                    SizedBox(
+                                      width: 16,
+                                      child: Icon(
+                                        t.isCompleted
+                                            ? Icons.check_rounded
+                                            : (t.isFailed
+                                                ? Icons.close_rounded
+                                                : Icons.circle),
+                                        size: (!t.isCompleted && !t.isFailed)
+                                            ? 8
+                                            : 13.5,
+                                        color: statusColor,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: catColor.withAlpha(24),
+                                        borderRadius: BorderRadius.circular(4),
+                                      ),
+                                      child: Text(
+                                        t.categoryLabel,
+                                        style: TextStyle(
+                                          color: catColor,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 7),
+                                    Expanded(
+                                      child: Text(
+                                        t.title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          color: p.textPrimary,
+                                          fontSize: 12,
+                                        ),
+                                      ),
+                                    ),
+                                    if (hasDetails)
+                                      IconButton(
+                                        icon: Icon(
+                                          Icons.open_in_full_rounded,
+                                          size: 13,
+                                          color: p.textMuted,
+                                        ),
+                                        onPressed: () =>
+                                            widget.onInspectTool(t),
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: '完整弹窗查看',
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (inlineOpen && hasDetails)
+                              Container(
+                                margin: const EdgeInsets.fromLTRB(22, 2, 4, 6),
+                                padding: const EdgeInsets.all(9),
+                                decoration: BoxDecoration(
+                                  color: p.codeBg,
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(color: p.borderEtched),
+                                ),
+                                child: Column(
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: [
+                                    if (t.rawInputPreview?.isNotEmpty ??
+                                        false) ...[
+                                      Text(
+                                        '输入参数',
+                                        style: TextStyle(
+                                          color: p.textMuted,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        t.rawInputPreview!,
+                                        maxLines: 8,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'JetBrainsMono',
+                                          fontSize: 11,
+                                          color: p.textSecondary,
+                                        ),
+                                      ),
+                                    ],
+                                    if ((t.rawInputPreview?.isNotEmpty ??
+                                            false) &&
+                                        (t.rawOutputPreview?.isNotEmpty ??
+                                            false))
+                                      Divider(
+                                        height: 12,
+                                        color: p.borderEtched,
+                                      ),
+                                    if (t.rawOutputPreview?.isNotEmpty ??
+                                        false) ...[
+                                      Text(
+                                        '输出结果',
+                                        style: TextStyle(
+                                          color: p.textMuted,
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        t.rawOutputPreview!,
+                                        maxLines: 10,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'JetBrainsMono',
+                                          fontSize: 11,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            if (!isLast)
+                              Container(
+                                margin: const EdgeInsets.only(left: 11),
+                                width: 1,
+                                height: 4,
+                                color: p.borderEtched,
+                              ),
+                          ],
+                        );
+                      }),
+                    ),
+                  )
+                : const SizedBox.shrink(),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Color _categoryColor(String cat, PrismPalette p) {
+    switch (cat) {
+      case '终端':
+        return p.warning;
+      case '编辑':
+        return const Color(0xFFD97757);
+      case '读取':
+        return p.accent;
+      case '搜索':
+        return p.accentSecondary;
+      default:
+        return p.success;
+    }
+  }
+}
+
 void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
   final p = PrismPalette.of(context);
+  final statusColor =
+      tool.isCompleted ? p.success : (tool.isFailed ? p.danger : p.warning);
+
   showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     builder: (ctx) => Container(
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.75),
+      constraints:
+          BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.78),
       decoration: BoxDecoration(
         color: p.surface,
         borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
@@ -291,10 +808,21 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
       child: SafeArea(
         top: false,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(18),
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 22),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 12),
+                  decoration: BoxDecoration(
+                    color: p.border,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+              ),
               Row(
                 children: [
                   Icon(tool.icon, size: 18, color: p.accent),
@@ -304,28 +832,61 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
                       tool.title,
                       style: TextStyle(
                         color: p.textPrimary,
-                        fontSize: 15,
+                        fontSize: 14.5,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
-                  Text(
-                    tool.status,
-                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: statusColor.withAlpha(24),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(
+                      tool.statusLabel,
+                      style: TextStyle(
+                        color: statusColor,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ],
               ),
-              if (tool.rawInputPreview != null && tool.rawInputPreview!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Input', style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-                const SizedBox(height: 4),
+              if (tool.rawInputPreview != null &&
+                  tool.rawInputPreview!.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      '输入参数',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: Icon(Icons.copy_rounded, size: 14, color: p.textMuted),
+                      onPressed: () {
+                        Clipboard.setData(
+                            ClipboardData(text: tool.rawInputPreview!));
+                      },
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '复制输入',
+                    ),
+                  ],
+                ),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
-                    color: p.surfaceElevated,
+                    color: p.codeBg,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.border),
+                    border: Border.all(color: p.borderEtched),
                   ),
                   child: SelectableText(
                     tool.rawInputPreview!,
@@ -333,21 +894,43 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
                       fontFamily: 'JetBrainsMono',
                       fontSize: 11.5,
                       color: p.textPrimary,
+                      height: 1.45,
                     ),
                   ),
                 ),
               ],
-              if (tool.rawOutputPreview != null && tool.rawOutputPreview!.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text('Output', style: TextStyle(color: p.textSecondary, fontSize: 11.5)),
-                const SizedBox(height: 4),
+              if (tool.rawOutputPreview != null &&
+                  tool.rawOutputPreview!.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    Text(
+                      '输出结果',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const Spacer(),
+                    IconButton(
+                      icon: Icon(Icons.copy_rounded, size: 14, color: p.textMuted),
+                      onPressed: () {
+                        Clipboard.setData(
+                            ClipboardData(text: tool.rawOutputPreview!));
+                      },
+                      visualDensity: VisualDensity.compact,
+                      tooltip: '复制输出',
+                    ),
+                  ],
+                ),
                 Container(
                   width: double.infinity,
-                  padding: const EdgeInsets.all(10),
+                  padding: const EdgeInsets.all(11),
                   decoration: BoxDecoration(
-                    color: p.surfaceElevated,
+                    color: p.codeBg,
                     borderRadius: BorderRadius.circular(10),
-                    border: Border.all(color: p.border),
+                    border: Border.all(color: p.borderEtched),
                   ),
                   child: SelectableText(
                     tool.rawOutputPreview!,
@@ -355,6 +938,7 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
                       fontFamily: 'JetBrainsMono',
                       fontSize: 11.5,
                       color: p.textPrimary,
+                      height: 1.45,
                     ),
                   ),
                 ),
@@ -365,4 +949,9 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
       ),
     ),
   );
+}
+
+String _fmtCharCount(int len) {
+  if (len >= 1000) return '${(len / 1000).toStringAsFixed(1)}k 字';
+  return '$len 字';
 }

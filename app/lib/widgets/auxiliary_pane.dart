@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
+
 import '../core_client.dart';
 import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
+import 'context_vial.dart';
+import 'step_tracker_bar.dart';
 
 class AuxiliaryPane extends StatelessWidget {
   final List<PlanStep> plan;
   final List<QuotaItem> quotaItems;
   final List<ToolCallItem> recentTools;
+  final int? usageUsed;
+  final int? usageSize;
   final bool quotaLoading;
+  final String? quotaError;
   final VoidCallback onRefreshQuota;
+  final VoidCallback onCompact;
   final ValueChanged<ToolCallItem> onInspectTool;
 
   const AuxiliaryPane({
@@ -16,163 +23,168 @@ class AuxiliaryPane extends StatelessWidget {
     required this.plan,
     required this.quotaItems,
     required this.recentTools,
+    required this.usageUsed,
+    required this.usageSize,
     required this.quotaLoading,
+    this.quotaError,
     required this.onRefreshQuota,
+    required this.onCompact,
     required this.onInspectTool,
   });
 
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
+    final ctxRatio = (usageUsed != null && usageSize != null && usageSize! > 0)
+        ? (usageUsed! / usageSize!).clamp(0.0, 1.0)
+        : 0.0;
+
+    int doneSteps = 0;
+    for (final s in plan) {
+      final st = s.status.toLowerCase();
+      if (st == 'done' || st == 'completed') doneSteps++;
+    }
+
     return Container(
-      width: 300,
+      width: 288,
       color: p.sidebar,
       child: ListView(
-        padding: const EdgeInsets.all(14),
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 18),
         children: [
           _SectionCard(
-            title: 'Execution Plan',
+            title: '配额监控',
+            icon: Icons.speed_rounded,
+            trailing: IconButton(
+              icon: quotaLoading
+                  ? SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: p.accent,
+                      ),
+                    )
+                  : Icon(
+                      Icons.refresh_rounded,
+                      size: 16,
+                      color: p.textSecondary,
+                    ),
+              onPressed: quotaLoading ? null : onRefreshQuota,
+              visualDensity: VisualDensity.compact,
+              tooltip: '刷新配额',
+            ),
+            child: _buildQuotaBody(p),
+          ),
+          const SizedBox(height: 10),
+          _SectionCard(
+            title: '上下文窗口',
+            icon: Icons.science_outlined,
+            trailing: TextButton(
+              onPressed: onCompact,
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                minimumSize: Size.zero,
+              ),
+              child: const Text('压缩', style: TextStyle(fontSize: 11.5)),
+            ),
+            child: Row(
+              children: [
+                BorosilicateVial(
+                  ratio: ctxRatio,
+                  width: 22,
+                  height: 46,
+                  showTicks: true,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (usageUsed != null && usageSize != null && usageSize! > 0)
+                            ? '${_fmtTokens(usageUsed!)} / ${_fmtTokens(usageSize!)}'
+                            : '暂无用量统计',
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          color: p.textPrimary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(3),
+                        child: LinearProgressIndicator(
+                          value: ctxRatio,
+                          minHeight: 5,
+                          backgroundColor: p.surfaceElevated,
+                          valueColor: AlwaysStoppedAnimation<Color>(
+                            ctxRatio >= 0.85
+                                ? p.danger
+                                : (ctxRatio >= 0.62 ? p.warning : p.accent),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        (usageUsed != null && usageSize != null && usageSize! > 0)
+                            ? '已占用 ${(ctxRatio * 100).round()}%'
+                            : '发送消息后自动同步',
+                        style: TextStyle(color: p.textMuted, fontSize: 11),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 10),
+          _SectionCard(
+            title: plan.isEmpty ? '分步任务' : '分步任务 ($doneSteps/${plan.length})',
             icon: Icons.checklist_rounded,
             child: plan.isEmpty
                 ? Text(
-                    'No active checklist steps.',
-                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                    '当前无进行中的分步计划',
+                    style: TextStyle(color: p.textMuted, fontSize: 12),
                   )
-                : Column(
-                    children: plan.map((step) {
-                      final done = step.status == 'completed';
-                      final active = step.status == 'in_progress';
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 7),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Icon(
-                              done
-                                  ? Icons.check_circle_rounded
-                                  : (active
-                                      ? Icons.timelapse_rounded
-                                      : Icons.radio_button_unchecked_rounded),
-                              size: 15,
-                              color: done
-                                  ? p.success
-                                  : (active ? p.accent : p.textSecondary),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Text(
-                                step.content,
-                                style: TextStyle(
-                                  color: done ? p.textSecondary : p.textPrimary,
-                                  fontSize: 12,
-                                  decoration: done ? TextDecoration.lineThrough : null,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
+                : StepChecklistList(steps: plan, dense: true),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           _SectionCard(
-            title: 'Quota Monitor',
-            icon: Icons.speed_rounded,
-            trailing: IconButton(
-              icon: Icon(
-                Icons.refresh_rounded,
-                size: 16,
-                color: quotaLoading ? p.accent : p.textSecondary,
-              ),
-              onPressed: quotaLoading ? null : onRefreshQuota,
-              visualDensity: VisualDensity.compact,
-            ),
-            child: quotaItems.isEmpty
-                ? Text(
-                    'Tap refresh to inspect 5h / weekly quota.',
-                    style: TextStyle(color: p.textSecondary, fontSize: 12),
-                  )
-                : Column(
-                    children: quotaItems.take(4).map((q) {
-                      final pct = (q.percent ?? 0.0).clamp(0.0, 1.0);
-                      return Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    '${q.group} · ${q.limitName}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: p.textPrimary,
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w500,
-                                    ),
-                                  ),
-                                ),
-                                Text(
-                                  q.remaining,
-                                  style: TextStyle(
-                                    color: p.accent,
-                                    fontSize: 11,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 4),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(3),
-                              child: LinearProgressIndicator(
-                                value: pct,
-                                minHeight: 5,
-                                backgroundColor: p.bg,
-                                valueColor: AlwaysStoppedAnimation<Color>(p.accent),
-                              ),
-                            ),
-                          ],
-                        ),
-                      );
-                    }).toList(),
-                  ),
-          ),
-          const SizedBox(height: 12),
-          _SectionCard(
-            title: 'Recent Tools (${recentTools.length})',
+            title: '最近工具 (${recentTools.length})',
             icon: Icons.build_circle_outlined,
             child: recentTools.isEmpty
                 ? Text(
-                    'Tool calls from the current turn appear here.',
-                    style: TextStyle(color: p.textSecondary, fontSize: 12),
+                    '本轮调用的工具记录将显示在此处',
+                    style: TextStyle(color: p.textMuted, fontSize: 12),
                   )
                 : Column(
                     children: recentTools.take(8).map((t) {
                       return InkWell(
-                        borderRadius: BorderRadius.circular(8),
+                        borderRadius: BorderRadius.circular(7),
                         onTap: () => onInspectTool(t),
                         child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          padding: const EdgeInsets.symmetric(vertical: 4.5),
                           child: Row(
                             children: [
                               Icon(
                                 t.icon,
-                                size: 14,
+                                size: 13.5,
                                 color: t.isCompleted
                                     ? p.success
                                     : (t.isFailed ? p.danger : p.accent),
                               ),
-                              const SizedBox(width: 8),
+                              const SizedBox(width: 7),
                               Expanded(
                                 child: Text(
                                   t.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(color: p.textPrimary, fontSize: 12),
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 12,
+                                  ),
                                 ),
                               ),
                             ],
@@ -184,6 +196,137 @@ class AuxiliaryPane extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildQuotaBody(PrismPalette p) {
+    if (quotaLoading && quotaItems.isEmpty) {
+      return Row(
+        children: [
+          SizedBox(
+            width: 14,
+            height: 14,
+            child: CircularProgressIndicator(strokeWidth: 2, color: p.accent),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            '正在拉取 5 小时 / 每周配额…',
+            style: TextStyle(color: p.textSecondary, fontSize: 12),
+          ),
+        ],
+      );
+    }
+
+    if (quotaError != null && quotaItems.isEmpty) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            quotaError!,
+            maxLines: 3,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p.danger, fontSize: 11.5),
+          ),
+          const SizedBox(height: 6),
+          OutlinedButton.icon(
+            onPressed: quotaLoading ? null : onRefreshQuota,
+            icon: const Icon(Icons.refresh_rounded, size: 14),
+            label: const Text('重试查询', style: TextStyle(fontSize: 11.5)),
+            style: OutlinedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              side: BorderSide(color: p.border),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (quotaItems.isEmpty) {
+      return InkWell(
+        onTap: onRefreshQuota,
+        borderRadius: BorderRadius.circular(8),
+        child: Text(
+          '点击右上角刷新按钮查看实时配额',
+          style: TextStyle(color: p.textMuted, fontSize: 12),
+        ),
+      );
+    }
+
+    return Column(
+      children: quotaItems.map((q) {
+        final pct = (q.percent ?? 0.0).clamp(0.0, 1.0);
+        final Color barColor;
+        if (q.disabled) {
+          barColor = p.textMuted;
+        } else if (pct <= 0.15) {
+          barColor = p.danger;
+        } else if (pct <= 0.35) {
+          barColor = p.warning;
+        } else {
+          barColor = q.group.toLowerCase().contains('claude')
+              ? p.poolClaude
+              : p.poolGemini;
+        }
+
+        final windowLabel = q.window == '5h'
+            ? '5 小时额度'
+            : (q.window == 'weekly' ? '每周限额' : q.limitName);
+        final resetText = formatQuotaResetTime(q.resetAt);
+
+        return Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${q.group} · $windowLabel',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    q.disabled ? '已暂停' : q.remaining,
+                    style: TextStyle(
+                      fontFamily: 'JetBrainsMono',
+                      color: barColor,
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              if (!q.disabled) ...[
+                const SizedBox(height: 4),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(3),
+                  child: LinearProgressIndicator(
+                    value: pct,
+                    minHeight: 4.5,
+                    backgroundColor: p.surfaceElevated,
+                    valueColor: AlwaysStoppedAnimation<Color>(barColor),
+                  ),
+                ),
+              ],
+              if (resetText.isNotEmpty) ...[
+                const SizedBox(height: 3),
+                Text(
+                  resetText,
+                  style: TextStyle(color: p.textMuted, fontSize: 10.5),
+                ),
+              ],
+            ],
+          ),
+        );
+      }).toList(),
     );
   }
 }
@@ -206,11 +349,7 @@ class _SectionCard extends StatelessWidget {
     final p = PrismPalette.of(context);
     return Container(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: p.border),
-      ),
+      decoration: prismSurfaceDecoration(p, radius: 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -231,10 +370,16 @@ class _SectionCard extends StatelessWidget {
               if (trailing != null) trailing!,
             ],
           ),
-          const SizedBox(height: 10),
+          const SizedBox(height: 9),
           child,
         ],
       ),
     );
   }
+}
+
+String _fmtTokens(int n) {
+  if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
+  if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}k';
+  return '$n';
 }

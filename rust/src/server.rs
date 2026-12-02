@@ -89,41 +89,256 @@ async fn get_quota(State(state): State<AppState>) -> impl IntoResponse {
             Json(json!({ "error": format!("{e:#}"), "items": [] })),
         );
     }
-    let cmd = chroot_shell_cmd(&rootfs, "agy -p /usage 2>/dev/null");
-    let (ok, out) = match run_su(&cmd).await {
-        Ok(res) => res,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("{e:#}"), "items": [] })),
-            );
+
+    // Primary: structured JSON output with stdin closed so agy never hangs waiting for TTY/stdin.
+    let json_cmd = chroot_shell_cmd(&rootfs, "agy usage --json </dev/null 2>/dev/null");
+    let mut raw_combined = String::new();
+    let mut err_diag: Option<String> = None;
+
+    match run_su(&json_cmd).await {
+        Ok((ok, out)) => {
+            raw_combined = out.clone();
+            if let Some(items) = parse_quota_json(&out) {
+                if !items.is_empty() {
+                    return (
+                        StatusCode::OK,
+                        Json(json!({ "ok": true, "items": items, "raw": out })),
+                    );
+                }
+            }
+            // Fallback: if JSON returned a plain text `response` field, try parsing it.
+            if let Some(json_start) = out.find('{') {
+                if let Ok(v) = serde_json::from_str::<Value>(&out[json_start..]) {
+                    if let Some(resp_text) = v.get("response").and_then(|r| r.as_str()) {
+                        let items = parse_quota_text(resp_text);
+                        if !items.is_empty() {
+                            return (
+                                StatusCode::OK,
+                                Json(json!({ "ok": true, "items": items, "raw": resp_text })),
+                            );
+                        }
+                    }
+                    if let Some(err_s) = v.get("error").and_then(|e| e.as_str()) {
+                        err_diag = Some(err_s.to_string());
+                    }
+                }
+            }
+            if !ok && err_diag.is_none() && !out.trim().is_empty() {
+                err_diag = Some(out.trim().to_string());
+            }
         }
-    };
+        Err(e) => {
+            err_diag = Some(format!("{e:#}"));
+        }
+    }
+
+    // Fallback: `agy -p /usage </dev/null 2>&1` TSV or multi-space text table.
+    let text_cmd = chroot_shell_cmd(&rootfs, "agy -p /usage </dev/null 2>&1");
+    match run_su(&text_cmd).await {
+        Ok((ok, out)) => {
+            let items = parse_quota_text(&out);
+            if !items.is_empty() {
+                return (
+                    StatusCode::OK,
+                    Json(json!({ "ok": true, "items": items, "raw": out })),
+                );
+            }
+            let fallback_err = if !out.trim().is_empty() {
+                out.lines()
+                    .filter(|l| !l.trim().is_empty())
+                    .take(3)
+                    .collect::<Vec<_>>()
+                    .join(" | ")
+            } else {
+                err_diag.unwrap_or_else(|| "未返回任何配额数据".to_string())
+            };
+            (
+                StatusCode::OK,
+                Json(json!({
+                    "ok": ok && !items.is_empty(),
+                    "items": items,
+                    "error": fallback_err,
+                    "raw": if raw_combined.is_empty() { out } else { raw_combined },
+                })),
+            )
+        }
+        Err(e) => (
+            StatusCode::OK,
+            Json(json!({
+                "ok": false,
+                "items": [],
+                "error": format!("{e:#}"),
+                "raw": raw_combined,
+            })),
+        ),
+    }
+}
+
+fn parse_quota_json(out: &str) -> Option<Vec<QuotaItem>> {
+    let start = out.find('{')?;
+    let v: Value = serde_json::from_str(&out[start..]).ok()?;
+    let groups = v.pointer("/command/data/groups")?.as_array()?;
     let mut items = Vec::new();
-    for line in out.lines() {
-        let parts: Vec<&str> = line.split('\t').collect();
+    for g in groups {
+        let group = g
+            .get("name")
+            .and_then(|x| x.as_str())
+            .unwrap_or("Model Quota")
+            .trim()
+            .to_string();
+        let Some(buckets) = g.get("buckets").and_then(|x| x.as_array()) else {
+            continue;
+        };
+        for b in buckets {
+            let limit_name = b
+                .get("name")
+                .and_then(|x| x.as_str())
+                .unwrap_or("Limit")
+                .trim()
+                .to_string();
+            let window = b
+                .get("window")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let disabled = b.get("disabled").and_then(|x| x.as_bool()).unwrap_or(false);
+            let frac = b.get("remaining_fraction").and_then(|x| x.as_f64());
+            let remaining = if disabled {
+                "disabled".to_string()
+            } else if let Some(f) = frac {
+                format!("{}%", (f.clamp(0.0, 1.0) * 100.0).round() as i64)
+            } else {
+                "--".to_string()
+            };
+            let percent = if disabled {
+                None
+            } else {
+                frac.map(|f| f.clamp(0.0, 1.0))
+            };
+            let reset_at = b
+                .get("reset_time")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            let description = b
+                .get("description")
+                .and_then(|x| x.as_str())
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            items.push(QuotaItem {
+                group: group.clone(),
+                limit_name,
+                remaining,
+                percent,
+                reset_at,
+                window,
+                disabled,
+                description,
+            });
+        }
+    }
+    Some(items)
+}
+
+fn strip_ansi(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut chars = input.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            if matches!(chars.peek(), Some('[')) {
+                chars.next();
+                for nc in chars.by_ref() {
+                    if nc.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+fn parse_quota_text(out: &str) -> Vec<QuotaItem> {
+    let mut items = Vec::new();
+    for raw_line in out.lines() {
+        let segment = raw_line.rsplit('\r').next().unwrap_or(raw_line);
+        let cleaned = strip_ansi(segment);
+        let trimmed = cleaned.trim();
+        if trimmed.is_empty()
+            || trimmed.eq_ignore_ascii_case("quota:")
+            || trimmed.contains("Fetching usage")
+        {
+            continue;
+        }
+        let parts: Vec<String> = if trimmed.contains('\t') {
+            trimmed
+                .split('\t')
+                .map(|s| s.trim().to_string())
+                .collect()
+        } else {
+            // Split runs of 2+ spaces cleanly.
+            let mut cols = Vec::new();
+            let mut cur = String::new();
+            let mut space_run = 0usize;
+            for ch in trimmed.chars() {
+                if ch == ' ' {
+                    space_run += 1;
+                } else {
+                    if space_run >= 2 && !cur.is_empty() {
+                        cols.push(cur.trim().to_string());
+                        cur.clear();
+                    } else if space_run == 1 && !cur.is_empty() {
+                        cur.push(' ');
+                    }
+                    space_run = 0;
+                    cur.push(ch);
+                }
+            }
+            if !cur.trim().is_empty() {
+                cols.push(cur.trim().to_string());
+            }
+            cols
+        };
         if parts.len() >= 3 {
-            let group = parts[0].trim().to_string();
-            let limit_name = parts[1].trim().to_string();
-            let remaining = parts[2].trim().to_string();
-            let reset_at = parts.get(3).map(|s| s.trim().to_string()).unwrap_or_default();
-            let percent = remaining
-                .strip_suffix('%')
-                .and_then(|s| s.trim().parse::<f64>().ok())
-                .map(|v| (v / 100.0).clamp(0.0, 1.0));
+            let group = parts[0].clone();
+            let limit_name = parts[1].clone();
+            let remaining = parts[2].clone();
+            let reset_at = parts.get(3).cloned().unwrap_or_default();
+            let disabled = remaining.eq_ignore_ascii_case("disabled");
+            let percent = if disabled {
+                None
+            } else {
+                remaining
+                    .strip_suffix('%')
+                    .and_then(|s| s.trim().parse::<f64>().ok())
+                    .map(|v| (v / 100.0).clamp(0.0, 1.0))
+            };
+            let lower_limit = limit_name.to_lowercase();
+            let window = if lower_limit.contains("five hour") || lower_limit.contains("5h") {
+                "5h".to_string()
+            } else if lower_limit.contains("weekly") {
+                "weekly".to_string()
+            } else {
+                String::new()
+            };
             items.push(QuotaItem {
                 group,
                 limit_name,
                 remaining,
                 percent,
                 reset_at,
+                window,
+                disabled,
+                description: String::new(),
             });
         }
     }
-    (
-        StatusCode::OK,
-        Json(json!({ "ok": ok, "items": items, "raw": out })),
-    )
+    items
 }
 
 #[derive(Deserialize)]

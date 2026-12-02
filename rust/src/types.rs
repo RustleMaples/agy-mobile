@@ -52,6 +52,12 @@ pub struct QuotaItem {
     pub remaining: String,
     pub percent: Option<f64>,
     pub reset_at: String,
+    #[serde(default)]
+    pub window: String,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub description: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -111,6 +117,9 @@ pub enum CoreEvent {
     },
     PlanUpdate {
         steps: Vec<PlanStep>,
+    },
+    SessionInfoUpdate {
+        title: String,
     },
     UsageUpdate {
         used: Option<u64>,

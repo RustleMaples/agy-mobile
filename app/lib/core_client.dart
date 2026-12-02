@@ -58,7 +58,7 @@ class PermissionOption {
 
   factory PermissionOption.fromJson(Map<String, dynamic> j) => PermissionOption(
         optionId: (j['option_id'] ?? '').toString(),
-        name: (j['name'] ?? 'Allow').toString(),
+        name: (j['name'] ?? '允许').toString(),
         kind: (j['kind'] ?? 'allow_once').toString(),
       );
 }
@@ -91,7 +91,7 @@ class PlanStep {
   final String priority;
   const PlanStep({required this.content, required this.status, required this.priority});
   factory PlanStep.fromJson(Map<String, dynamic> j) => PlanStep(
-        content: (j['content'] ?? '').toString(),
+        content: (j['content'] ?? j['title'] ?? '').toString(),
         status: (j['status'] ?? 'pending').toString(),
         priority: (j['priority'] ?? 'medium').toString(),
       );
@@ -127,6 +127,9 @@ class QuotaItem {
   final String remaining;
   final double? percent;
   final String resetAt;
+  final String window;
+  final bool disabled;
+  final String description;
 
   const QuotaItem({
     required this.group,
@@ -134,6 +137,9 @@ class QuotaItem {
     required this.remaining,
     required this.percent,
     required this.resetAt,
+    this.window = '',
+    this.disabled = false,
+    this.description = '',
   });
 
   factory QuotaItem.fromJson(Map<String, dynamic> j) => QuotaItem(
@@ -142,7 +148,17 @@ class QuotaItem {
         remaining: (j['remaining'] ?? '').toString(),
         percent: (j['percent'] is num) ? (j['percent'] as num).toDouble() : null,
         resetAt: (j['reset_at'] ?? '').toString(),
+        window: (j['window'] ?? '').toString(),
+        disabled: j['disabled'] == true,
+        description: (j['description'] ?? '').toString(),
       );
+}
+
+class QuotaResponse {
+  final List<QuotaItem> items;
+  final String? error;
+
+  const QuotaResponse({required this.items, this.error});
 }
 
 class SessionSummary {
@@ -158,7 +174,7 @@ class SessionSummary {
   });
   factory SessionSummary.fromJson(Map<String, dynamic> j) => SessionSummary(
         sessionId: (j['session_id'] ?? '').toString(),
-        title: (j['title'] ?? 'Untitled').toString(),
+        title: (j['title'] ?? '未命名对话').toString(),
         cwd: (j['cwd'] ?? '').toString(),
         updatedAt: (j['updated_at'] ?? '').toString(),
       );
@@ -322,7 +338,7 @@ class CoreClient {
           });
         }
       } catch (e) {
-        _eventCtrl.add({'type': 'error', 'message': 'Failed to spawn libagy_core.so: $e'});
+        _eventCtrl.add({'type': 'error', 'message': '启动核心守护进程失败: $e'});
       }
     }
 
@@ -334,7 +350,7 @@ class CoreClient {
       }
       await Future.delayed(const Duration(milliseconds: 250));
     }
-    _eventCtrl.add({'type': 'error', 'message': 'agy-core daemon did not start on :18421'});
+    _eventCtrl.add({'type': 'error', 'message': 'agy-core 未能在 :18421 端口响应'});
   }
 
   Future<bool> _checkHealth() async {
@@ -372,21 +388,37 @@ class CoreClient {
   Future<EnvStatus> getStatus() async {
     final res = await http.get(Uri.parse('$baseUrl/api/status'));
     if (res.statusCode != 200) {
-      throw Exception('Status HTTP ${res.statusCode}');
+      throw Exception('状态接口 HTTP ${res.statusCode}');
     }
     return EnvStatus.fromJson(jsonDecode(res.body) as Map<String, dynamic>);
   }
 
-  Future<List<QuotaItem>> getQuota() async {
-    final res = await http
-        .get(Uri.parse('$baseUrl/api/quota'))
-        .timeout(const Duration(seconds: 20));
-    if (res.statusCode != 200) return const [];
-    final body = jsonDecode(res.body) as Map<String, dynamic>;
-    return (body['items'] as List? ?? [])
-        .whereType<Map<String, dynamic>>()
-        .map(QuotaItem.fromJson)
-        .toList();
+  Future<QuotaResponse> getQuota() async {
+    try {
+      final res = await http
+          .get(Uri.parse('$baseUrl/api/quota'))
+          .timeout(const Duration(seconds: 35));
+      final body = jsonDecode(res.body) as Map<String, dynamic>;
+      final items = (body['items'] as List? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .map(QuotaItem.fromJson)
+          .toList();
+      final err = body['error']?.toString();
+      if (res.statusCode != 200) {
+        return QuotaResponse(
+          items: items,
+          error: (err != null && err.isNotEmpty) ? err : 'HTTP ${res.statusCode}',
+        );
+      }
+      return QuotaResponse(
+        items: items,
+        error: (items.isEmpty && err != null && err.isNotEmpty) ? err : null,
+      );
+    } on TimeoutException {
+      return const QuotaResponse(items: [], error: '配额查询超时（请检查网络与代理）');
+    } catch (e) {
+      return QuotaResponse(items: const [], error: '配额查询异常: $e');
+    }
   }
 
   Future<void> bootstrapRootfs({String? tarballUrl}) async {
@@ -444,7 +476,7 @@ class CoreClient {
     );
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
-      throw Exception(body['error'] ?? 'Failed to start session');
+      throw Exception(body['error'] ?? '启动 ACP 会话失败');
     }
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
@@ -474,7 +506,7 @@ class CoreClient {
     );
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
-      throw Exception(body['error'] ?? 'Failed to create new session');
+      throw Exception(body['error'] ?? '创建新对话失败');
     }
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
@@ -489,7 +521,7 @@ class CoreClient {
         .timeout(const Duration(seconds: 45));
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
-      throw Exception(body['error'] ?? 'Failed to load session');
+      throw Exception(body['error'] ?? '加载历史对话失败');
     }
     return SessionLoadSnapshot.fromJson(body);
   }
@@ -502,7 +534,7 @@ class CoreClient {
     );
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
-      throw Exception(body['error'] ?? 'Failed to set model');
+      throw Exception(body['error'] ?? '切换模型失败');
     }
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
@@ -515,7 +547,7 @@ class CoreClient {
     );
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
-      throw Exception(body['error'] ?? 'Failed to set mode');
+      throw Exception(body['error'] ?? '切换执行模式失败');
     }
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
