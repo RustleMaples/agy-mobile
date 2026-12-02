@@ -3,7 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
-import 'core_client.dart';
+import '../core_client.dart';
 
 class ToolCallItem {
   final String id;
