@@ -200,6 +200,93 @@ class SessionMeta {
       );
 }
 
+class ReplayToolCall {
+  final String id;
+  final String title;
+  final String status;
+  final String? kind;
+  final String? rawInputPreview;
+  final String? rawOutputPreview;
+
+  const ReplayToolCall({
+    required this.id,
+    required this.title,
+    required this.status,
+    this.kind,
+    this.rawInputPreview,
+    this.rawOutputPreview,
+  });
+
+  factory ReplayToolCall.fromJson(Map<String, dynamic> j) => ReplayToolCall(
+        id: (j['id'] ?? 'tool').toString(),
+        title: (j['title'] ?? 'Tool').toString(),
+        status: (j['status'] ?? 'completed').toString(),
+        kind: j['kind']?.toString(),
+        rawInputPreview: j['raw_input_preview']?.toString(),
+        rawOutputPreview: j['raw_output_preview']?.toString(),
+      );
+}
+
+class ReplayMessage {
+  final String role;
+  final String text;
+  final String thought;
+  final List<ReplayToolCall> toolCalls;
+  final int imageCount;
+
+  const ReplayMessage({
+    required this.role,
+    required this.text,
+    required this.thought,
+    required this.toolCalls,
+    required this.imageCount,
+  });
+
+  factory ReplayMessage.fromJson(Map<String, dynamic> j) => ReplayMessage(
+        role: (j['role'] ?? 'agent').toString(),
+        text: (j['text'] ?? '').toString(),
+        thought: (j['thought'] ?? '').toString(),
+        toolCalls: (j['tool_calls'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(ReplayToolCall.fromJson)
+            .toList(),
+        imageCount: (j['image_count'] is num) ? (j['image_count'] as num).toInt() : 0,
+      );
+}
+
+class SessionLoadSnapshot {
+  final SessionMeta meta;
+  final List<ReplayMessage> messages;
+  final int totalMessages;
+  final List<PlanStep> plan;
+  final int? usageUsed;
+  final int? usageSize;
+
+  const SessionLoadSnapshot({
+    required this.meta,
+    required this.messages,
+    required this.totalMessages,
+    required this.plan,
+    this.usageUsed,
+    this.usageSize,
+  });
+
+  factory SessionLoadSnapshot.fromJson(Map<String, dynamic> j) => SessionLoadSnapshot(
+        meta: SessionMeta.fromJson((j['meta'] as Map<String, dynamic>?) ?? const {}),
+        messages: (j['messages'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(ReplayMessage.fromJson)
+            .toList(),
+        totalMessages: (j['total_messages'] is num) ? (j['total_messages'] as num).toInt() : 0,
+        plan: (j['plan'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(PlanStep.fromJson)
+            .toList(),
+        usageUsed: (j['usage_used'] is num) ? (j['usage_used'] as num).toInt() : null,
+        usageSize: (j['usage_size'] is num) ? (j['usage_size'] as num).toInt() : null,
+      );
+}
+
 class CoreClient {
   static const _channel = MethodChannel('agy.mobile/core');
   static const String baseUrl = 'http://127.0.0.1:18421';
@@ -392,17 +479,19 @@ class CoreClient {
     return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
   }
 
-  Future<SessionMeta> loadSession(String sessionId, {String? cwd}) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/api/session/load'),
-      headers: {'Content-Type': 'application/json'},
-      body: jsonEncode({'session_id': sessionId, 'cwd': cwd}),
-    );
+  Future<SessionLoadSnapshot> loadSession(String sessionId, {String? cwd}) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/session/load'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'session_id': sessionId, 'cwd': cwd}),
+        )
+        .timeout(const Duration(seconds: 45));
     final body = jsonDecode(res.body) as Map<String, dynamic>;
     if (res.statusCode != 200) {
       throw Exception(body['error'] ?? 'Failed to load session');
     }
-    return SessionMeta.fromJson(body['meta'] as Map<String, dynamic>);
+    return SessionLoadSnapshot.fromJson(body);
   }
 
   Future<SessionMeta> setModel(String modelId) async {

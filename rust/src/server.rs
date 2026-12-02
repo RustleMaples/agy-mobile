@@ -405,7 +405,7 @@ async fn post_session_load(
         );
     };
     match sess.load_session(&req.session_id, &cwd, &state.events).await {
-        Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
+        Ok(snapshot) => (StatusCode::OK, Json(json!(snapshot))),
         Err(e) => (
             StatusCode::INTERNAL_SERVER_ERROR,
             Json(json!({"error": format!("{e:#}")})),

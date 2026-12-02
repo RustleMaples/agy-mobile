@@ -1,7 +1,7 @@
 use crate::chroot::{chroot_shell_cmd, ensure_mounted};
 use crate::types::{
-    AttachmentInput, CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, SessionMeta,
-    SessionSummary,
+    AttachmentInput, CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, ReplayMessage,
+    ReplayToolCall, SessionLoadSnapshot, SessionMeta, SessionSummary,
 };
 use anyhow::{anyhow, Context, Result};
 use serde_json::{json, Value};
@@ -19,6 +19,7 @@ pub struct AcpSession {
     stdin: Mutex<ChildStdin>,
     next_id: AtomicU64,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
+    replay: Arc<std::sync::Mutex<Option<ReplayAccumulator>>>,
     pub session_id: String,
     pub workspace: String,
     pub meta: Mutex<SessionMeta>,
@@ -54,6 +55,8 @@ impl AcpSession {
 
         let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>> =
             Arc::new(Mutex::new(HashMap::new()));
+        let replay: Arc<std::sync::Mutex<Option<ReplayAccumulator>>> =
+            Arc::new(std::sync::Mutex::new(None));
 
         let tx_err = tx.clone();
         tokio::spawn(async move {
@@ -66,6 +69,7 @@ impl AcpSession {
         });
 
         let pending_reader = Arc::clone(&pending);
+        let replay_reader = Arc::clone(&replay);
         let tx_reader = tx.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -99,7 +103,21 @@ impl AcpSession {
                 if let Some(method) = msg.get("method").and_then(|v| v.as_str()) {
                     let params = msg.get("params").cloned().unwrap_or(Value::Null);
                     match method {
-                        "session/update" => handle_session_update(&params, &tx_reader),
+                        "session/update" => {
+                            let handled_in_replay = if let Ok(mut guard) = replay_reader.lock() {
+                                if let Some(acc) = guard.as_mut() {
+                                    apply_replay_update(acc, &params);
+                                    true
+                                } else {
+                                    false
+                                }
+                            } else {
+                                false
+                            };
+                            if !handled_in_replay {
+                                handle_session_update(&params, &tx_reader);
+                            }
+                        }
                         "session/request_permission" => {
                             let rpc_id = msg.get("id").cloned().unwrap_or(Value::Null);
                             handle_permission_request(rpc_id, &params, &tx_reader);
@@ -128,6 +146,7 @@ impl AcpSession {
             stdin: Mutex::new(stdin),
             next_id: AtomicU64::new(1),
             pending,
+            replay,
             session_id: String::new(),
             workspace: workspace.to_string(),
             meta: Mutex::new(empty_meta),
@@ -263,8 +282,16 @@ impl AcpSession {
         session_id: &str,
         cwd: &str,
         tx: &broadcast::Sender<CoreEvent>,
-    ) -> Result<SessionMeta> {
-        let res = self
+    ) -> Result<SessionLoadSnapshot> {
+        const MAX_HISTORY_MESSAGES: usize = 40;
+
+        {
+            if let Ok(mut guard) = self.replay.lock() {
+                *guard = Some(ReplayAccumulator::default());
+            }
+        }
+
+        let rpc_res = self
             .request(
                 "session/load",
                 json!({
@@ -273,7 +300,16 @@ impl AcpSession {
                     "mcpServers": []
                 }),
             )
-            .await?;
+            .await;
+
+        let acc = self
+            .replay
+            .lock()
+            .ok()
+            .and_then(|mut guard| guard.take())
+            .unwrap_or_default();
+
+        let res = rpc_res?;
         let mut meta = parse_session_meta(&res, cwd);
         if meta.session_id == "default" || meta.session_id.is_empty() {
             meta.session_id = session_id.to_string();
@@ -296,7 +332,22 @@ impl AcpSession {
         }
         *self.meta.lock().await = meta.clone();
         let _ = tx.send(CoreEvent::SessionStarted { meta: meta.clone() });
-        Ok(meta)
+
+        let total_messages = acc.messages.len();
+        let messages = if total_messages > MAX_HISTORY_MESSAGES {
+            acc.messages[total_messages - MAX_HISTORY_MESSAGES..].to_vec()
+        } else {
+            acc.messages
+        };
+
+        Ok(SessionLoadSnapshot {
+            meta,
+            messages,
+            total_messages,
+            plan: acc.plan,
+            usage_used: acc.usage_used,
+            usage_size: acc.usage_size,
+        })
     }
 
     pub async fn get_meta(&self) -> SessionMeta {
@@ -698,4 +749,202 @@ fn handle_permission_request(rpc_id: Value, params: &Value, tx: &broadcast::Send
         title,
         options,
     });
+}
+
+#[derive(Default)]
+pub struct ReplayAccumulator {
+    pub messages: Vec<ReplayMessage>,
+    pub plan: Vec<PlanStep>,
+    pub usage_used: Option<u64>,
+    pub usage_size: Option<u64>,
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> String {
+    if s.len() <= max_bytes {
+        return s.to_string();
+    }
+    let mut end = 0;
+    for (idx, _) in s.char_indices() {
+        if idx > max_bytes {
+            break;
+        }
+        end = idx;
+    }
+    let mut out = s[..end].to_string();
+    out.push_str("\n… [truncated]");
+    out
+}
+
+fn append_capped(buf: &mut String, chunk: &str, max_bytes: usize) {
+    if buf.len() >= max_bytes {
+        return;
+    }
+    let remaining = max_bytes - buf.len();
+    if chunk.len() <= remaining {
+        buf.push_str(chunk);
+    } else {
+        buf.push_str(&truncate_utf8(chunk, remaining));
+    }
+}
+
+impl ReplayAccumulator {
+    fn ensure_role(&mut self, role: &str) -> &mut ReplayMessage {
+        let need_new = self
+            .messages
+            .last()
+            .map(|m| m.role != role)
+            .unwrap_or(true);
+        if need_new {
+            self.messages.push(ReplayMessage {
+                role: role.to_string(),
+                text: String::new(),
+                thought: String::new(),
+                tool_calls: Vec::new(),
+                image_count: 0,
+            });
+        }
+        self.messages.last_mut().unwrap()
+    }
+
+    pub fn push_user_text(&mut self, text: &str) {
+        let msg = self.ensure_role("user");
+        append_capped(&mut msg.text, text, 24_000);
+    }
+
+    pub fn push_user_image(&mut self) {
+        let msg = self.ensure_role("user");
+        msg.image_count += 1;
+    }
+
+    pub fn push_agent_text(&mut self, text: &str) {
+        let msg = self.ensure_role("agent");
+        append_capped(&mut msg.text, text, 32_000);
+    }
+
+    pub fn push_agent_thought(&mut self, text: &str) {
+        let msg = self.ensure_role("agent");
+        append_capped(&mut msg.thought, text, 12_000);
+    }
+
+    pub fn push_tool_call(
+        &mut self,
+        id: String,
+        title: String,
+        status: String,
+        kind: Option<String>,
+        raw_input: Option<Value>,
+        raw_output: Option<Value>,
+    ) {
+        let msg = self.ensure_role("agent");
+        let input_preview = raw_input.map(|v| truncate_utf8(&v.to_string(), 1_500));
+        let output_preview = raw_output.map(|v| truncate_utf8(&v.to_string(), 1_500));
+
+        if let Some(existing) = msg.tool_calls.iter_mut().find(|t| t.id == id) {
+            existing.title = title;
+            existing.status = status;
+            if kind.is_some() {
+                existing.kind = kind;
+            }
+            if input_preview.is_some() {
+                existing.raw_input_preview = input_preview;
+            }
+            if output_preview.is_some() {
+                existing.raw_output_preview = output_preview;
+            }
+        } else if msg.tool_calls.len() < 40 {
+            msg.tool_calls.push(ReplayToolCall {
+                id,
+                title,
+                status,
+                kind,
+                raw_input_preview: input_preview,
+                raw_output_preview: output_preview,
+            });
+        }
+    }
+}
+
+fn apply_replay_update(acc: &mut ReplayAccumulator, params: &Value) {
+    let update = params.get("update").unwrap_or(params);
+    let kind = update
+        .get("sessionUpdate")
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+
+    match kind {
+        "user_message_chunk" => {
+            if let Some(content) = update.get("content") {
+                if content.get("type").and_then(|v| v.as_str()) == Some("image") {
+                    acc.push_user_image();
+                    return;
+                }
+            }
+            if let Some(text) = extract_chunk_text(update) {
+                acc.push_user_text(&text);
+            }
+        }
+        "agent_message_chunk" => {
+            if let Some(text) = extract_chunk_text(update) {
+                acc.push_agent_text(&text);
+            }
+        }
+        "agent_thought_chunk" => {
+            if let Some(text) = extract_chunk_text(update) {
+                acc.push_agent_thought(&text);
+            }
+        }
+        "tool_call" | "tool_call_update" => {
+            let id = update
+                .get("toolCallId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool")
+                .to_string();
+            let title = update
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Tool")
+                .to_string();
+            let status = update
+                .get("status")
+                .and_then(|v| v.as_str())
+                .unwrap_or("in_progress")
+                .to_string();
+            let tool_kind = update.get("kind").and_then(|v| v.as_str()).map(String::from);
+            let raw_input = update.get("rawInput").cloned();
+            let raw_output = update.get("rawOutput").cloned();
+            acc.push_tool_call(id, title, status, tool_kind, raw_input, raw_output);
+        }
+        "plan" => {
+            acc.plan = update
+                .get("entries")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .map(|e| PlanStep {
+                            content: e
+                                .get("content")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            status: e
+                                .get("status")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("pending")
+                                .to_string(),
+                            priority: e
+                                .get("priority")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("medium")
+                                .to_string(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+        }
+        "usage_update" => {
+            acc.usage_used = update.get("used").and_then(|v| v.as_u64());
+            acc.usage_size = update.get("size").and_then(|v| v.as_u64());
+        }
+        _ => {}
+    }
 }

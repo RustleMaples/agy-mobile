@@ -137,3 +137,32 @@ pub struct PermissionOption {
     pub name: String,
     pub kind: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplayToolCall {
+    pub id: String,
+    pub title: String,
+    pub status: String,
+    pub kind: Option<String>,
+    pub raw_input_preview: Option<String>,
+    pub raw_output_preview: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplayMessage {
+    pub role: String,
+    pub text: String,
+    pub thought: String,
+    pub tool_calls: Vec<ReplayToolCall>,
+    pub image_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionLoadSnapshot {
+    pub meta: SessionMeta,
+    pub messages: Vec<ReplayMessage>,
+    pub total_messages: usize,
+    pub plan: Vec<PlanStep>,
+    pub usage_used: Option<u64>,
+    pub usage_size: Option<u64>,
+}
