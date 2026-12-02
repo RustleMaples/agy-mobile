@@ -1,4 +1,59 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+/// Tactile press-scale spring wrapper for floating Islands, pills, and buttons.
+/// Zero background controllers — runs on demand via implicit animations.
+class SpringTap extends StatefulWidget {
+  final Widget child;
+  final VoidCallback? onTap;
+  final BorderRadius borderRadius;
+  final bool haptic;
+
+  const SpringTap({
+    super.key,
+    required this.child,
+    this.onTap,
+    this.borderRadius = const BorderRadius.all(Radius.circular(18)),
+    this.haptic = false,
+  });
+
+  @override
+  State<SpringTap> createState() => _SpringTapState();
+}
+
+class _SpringTapState extends State<SpringTap> {
+  bool _pressed = false;
+
+  void _setPressed(bool v) {
+    if (_pressed == v || !mounted) return;
+    setState(() => _pressed = v);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedScale(
+      scale: _pressed ? 0.962 : 1.0,
+      duration: Duration(milliseconds: _pressed ? 85 : 210),
+      curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: widget.borderRadius,
+          onTapDown: widget.onTap == null ? null : (_) => _setPressed(true),
+          onTapCancel: () => _setPressed(false),
+          onTap: widget.onTap == null
+              ? null
+              : () {
+                  _setPressed(false);
+                  if (widget.haptic) HapticFeedback.selectionClick();
+                  widget.onTap?.call();
+                },
+          child: widget.child,
+        ),
+      ),
+    );
+  }
+}
 
 /// CLI-style horizontal shimmer sweep for active tool calls and thinking status.
 class ShimmerText extends StatefulWidget {

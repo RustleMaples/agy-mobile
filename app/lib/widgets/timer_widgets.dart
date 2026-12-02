@@ -28,17 +28,12 @@ class ActiveTimersStrip extends StatelessWidget {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      decoration: BoxDecoration(
-        color: p.surfaceElevated,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.accent.withAlpha(90), width: 1),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withAlpha(p.brightness == Brightness.dark ? 64 : 18),
-            blurRadius: 12,
-            offset: const Offset(0, 4),
-          ),
-        ],
+      decoration: islandDecoration(
+        p,
+        radius: 18,
+        fill: p.surfaceElevated,
+        borderColor: p.accent.withAlpha(90),
+        shadowScale: 0.75,
       ),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(18),

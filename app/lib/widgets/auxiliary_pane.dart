@@ -88,17 +88,11 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
     }
 
     final BoxDecoration containerDecoration = widget.isFloating
-        ? BoxDecoration(
-            color: p.surfaceElevated,
-            borderRadius: BorderRadius.circular(24),
-            border: Border.all(color: p.border, width: 1),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withAlpha(isDark ? 115 : 32),
-                blurRadius: 26,
-                offset: const Offset(0, 10),
-              ),
-            ],
+        ? islandDecoration(
+            p,
+            radius: 22,
+            fill: p.surfaceElevated,
+            shadowScale: 1.25,
           )
         : BoxDecoration(
             color: p.surface,
@@ -110,7 +104,7 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
       decoration: containerDecoration,
       child: ClipRRect(
         borderRadius: widget.isFloating
-            ? BorderRadius.circular(24)
+            ? BorderRadius.circular(22)
             : const BorderRadius.vertical(top: Radius.circular(24)),
         child: Column(
           children: [
@@ -210,18 +204,23 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
             Divider(height: 1, color: p.borderEtched),
 
             Expanded(
-              child: IndexedStack(
-                index: _tab,
-                children: [
-                  _buildQuotaTab(p),
-                  ScheduledTasksPanel(
-                    timers: widget.activeTimers,
-                    onCancelTimer: widget.onCancelTimer,
-                    onCreateLocalTimer: widget.onCreateLocalTimer,
-                  ),
-                  _buildStepsTab(p),
-                  _buildToolsTab(p),
-                ],
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 180),
+                switchInCurve: Curves.easeOut,
+                switchOutCurve: Curves.easeIn,
+                child: KeyedSubtree(
+                  key: ValueKey(_tab),
+                  child: switch (_tab) {
+                    0 => _buildQuotaTab(p),
+                    1 => ScheduledTasksPanel(
+                        timers: widget.activeTimers,
+                        onCancelTimer: widget.onCancelTimer,
+                        onCreateLocalTimer: widget.onCreateLocalTimer,
+                      ),
+                    2 => _buildStepsTab(p),
+                    _ => _buildToolsTab(p),
+                  },
+                ),
               ),
             ),
           ],
@@ -701,9 +700,13 @@ class _WorkbenchTabPill extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
     return Expanded(
-      child: GestureDetector(
+      child: SpringTap(
+        haptic: true,
+        borderRadius: BorderRadius.circular(999),
         onTap: onTap,
-        child: Container(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
           padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
           decoration: BoxDecoration(
             color: active ? p.accent : Colors.transparent,

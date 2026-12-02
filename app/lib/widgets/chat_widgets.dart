@@ -159,11 +159,15 @@ class PrismCodeBlockBuilder extends MarkdownElementBuilder {
 class MessageBubble extends StatefulWidget {
   final ChatMessage message;
   final ValueChanged<ToolCallItem> onInspectTool;
+  final double maxProseWidth;
+  final double verticalPadding;
 
   const MessageBubble({
     super.key,
     required this.message,
     required this.onInspectTool,
+    this.maxProseWidth = 760,
+    this.verticalPadding = 7,
   });
 
   @override
@@ -196,9 +200,12 @@ class _MessageBubbleState extends State<MessageBubble> {
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740),
+          constraints: BoxConstraints(maxWidth: widget.maxProseWidth),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+            padding: EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: widget.verticalPadding,
+            ),
             child: isUser ? _buildUserBubble(p, m) : _buildAgentTurn(p, m),
           ),
         ),
@@ -338,13 +345,14 @@ class _MessageBubbleState extends State<MessageBubble> {
       a: TextStyle(
         color: p.accent,
         decoration: TextDecoration.underline,
+        decorationColor: p.accent.withAlpha(140),
       ),
       listBullet: proseStyle,
       code: TextStyle(
         fontFamily: 'JetBrainsMono',
         fontSize: 12.5,
-        color: isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8),
-        backgroundColor: p.surfaceElevated,
+        color: isDark ? const Color(0xFFE2E8F0) : p.textPrimary,
+        backgroundColor: p.codeBg,
       ),
       codeblockPadding: const EdgeInsets.all(12),
       codeblockDecoration: BoxDecoration(

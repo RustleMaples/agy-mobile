@@ -231,7 +231,7 @@ class _StudioHomeState extends State<StudioHome> {
 
     return Center(
       child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(18, 20, 18, 18),
+        padding: const EdgeInsets.fromLTRB(18, 68, 18, 22),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 700),
           child: Column(
@@ -363,7 +363,8 @@ class _StudioHomeState extends State<StudioHome> {
                     children: starters.map((s) {
                       return SizedBox(
                         width: itemW,
-                        child: InkWell(
+                        child: SpringTap(
+                          haptic: true,
                           borderRadius: BorderRadius.circular(20),
                           onTap: () {
                             if (!widget.status.sessionActive &&
@@ -375,10 +376,11 @@ class _StudioHomeState extends State<StudioHome> {
                           },
                           child: Container(
                             padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: p.surface,
-                              borderRadius: BorderRadius.circular(20),
-                              border: Border.all(color: p.borderEtched),
+                            decoration: islandDecoration(
+                              p,
+                              radius: 20,
+                              fill: p.surface,
+                              shadowScale: 0.65,
                             ),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -468,11 +470,7 @@ class _StudioHomeState extends State<StudioHome> {
         .toList();
 
     return Container(
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(22),
-        border: Border.all(color: p.borderEtched),
-      ),
+      decoration: islandDecoration(p, radius: 22, fill: p.surface),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -782,7 +780,8 @@ class _TelemetryPill extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
-    return InkWell(
+    return SpringTap(
+      haptic: true,
       onTap: onTap,
       borderRadius: BorderRadius.circular(999),
       child: Container(

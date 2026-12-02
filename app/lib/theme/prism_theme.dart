@@ -208,10 +208,10 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   /// Quadrant 1 (Flagship): Obsidian Neutral · Dark
   static const obsidianDark = PrismPalette(
     brightness: Brightness.dark,
-    bg: Color(0xFF0E0E11),
-    sidebar: Color(0xFF09090B),
-    surface: Color(0xFF151519),
-    surfaceElevated: Color(0xFF1C1C21),
+    bg: Color(0xFF101115),
+    sidebar: Color(0xFF08080A),
+    surface: Color(0xFF17181E),
+    surfaceElevated: Color(0xFF1F2129),
     surfaceHover: Color(0xFF24242B),
     codeBg: Color(0xFF09090B),
     codeHeaderBg: Color(0x08FFFFFF),
@@ -249,10 +249,10 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   /// Quadrant 2 (Alt Dark): Warm Charcoal · Dark
   static const warmCharcoal = PrismPalette(
     brightness: Brightness.dark,
-    bg: Color(0xFF141413),
-    sidebar: Color(0xFF10100F),
-    surface: Color(0xFF1B1A18),
-    surfaceElevated: Color(0xFF22201D),
+    bg: Color(0xFF151413),
+    sidebar: Color(0xFF0E0E0D),
+    surface: Color(0xFF1D1C1A),
+    surfaceElevated: Color(0xFF252320),
     surfaceHover: Color(0xFF2A2824),
     codeBg: Color(0xFF0F0F0E),
     codeHeaderBg: Color(0x09F5F0E6),
@@ -290,10 +290,10 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   /// Quadrant 3 (Default Light): Daylight Crystal · Light
   static const daylightCrystal = PrismPalette(
     brightness: Brightness.light,
-    bg: Color(0xFFF4F7FB),
-    sidebar: Color(0xFFE8EEF6),
+    bg: Color(0xFFF9FBFE),
+    sidebar: Color(0xFFEAEFF6),
     surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFEDF2F9),
+    surfaceElevated: Color(0xFFF1F5FB),
     surfaceHover: Color(0xFFE1E9F4),
     codeBg: Color(0xFFEDF2F9),
     codeHeaderBg: Color(0x090F172A),
@@ -331,10 +331,10 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   /// Quadrant 4 (Alt Light): Warm Alabaster · Light
   static const warmAlabaster = PrismPalette(
     brightness: Brightness.light,
-    bg: Color(0xFFF6F4EE),
-    sidebar: Color(0xFFEBE6DC),
+    bg: Color(0xFFFAF8F4),
+    sidebar: Color(0xFFEFECE5),
     surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF1EEE5),
+    surfaceElevated: Color(0xFFF4F1EA),
     surfaceHover: Color(0xFFE5E0D3),
     codeBg: Color(0xFFEFEAE0),
     codeHeaderBg: Color(0x092A2014),
@@ -692,6 +692,44 @@ BoxDecoration prismSurfaceDecoration(
           color: const Color(0xFF0F172A).withAlpha(elevated ? 22 : 14),
           blurRadius: elevated ? 20 : 10,
           offset: Offset(0, elevated ? 6 : 2),
+        ),
+    ],
+  );
+}
+
+/// JetBrains IDE "Islands" floating panel decoration calibrated separately for
+/// light & dark surfaces against the recessed matte backdrop (`p.sidebar`).
+BoxDecoration islandDecoration(
+  PrismPalette p, {
+  double radius = 22,
+  Color? fill,
+  Color? borderColor,
+  double shadowScale = 1.0,
+}) {
+  final isDark = p.brightness == Brightness.dark;
+  return BoxDecoration(
+    color: fill ?? p.surface,
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(
+      color: borderColor ??
+          (isDark ? const Color(0x1EFFFFFF) : const Color(0x160F172A)),
+      width: 1,
+    ),
+    boxShadow: [
+      BoxShadow(
+        color: isDark
+            ? Colors.black.withAlpha((108 * shadowScale).round().clamp(0, 255))
+            : const Color(0xFF0F172A)
+                .withAlpha((20 * shadowScale).round().clamp(0, 255)),
+        blurRadius: isDark ? 24 * shadowScale : 20 * shadowScale,
+        offset: Offset(0, 6 * shadowScale),
+      ),
+      if (!isDark)
+        BoxShadow(
+          color: const Color(0xFF0F172A)
+              .withAlpha((10 * shadowScale).round().clamp(0, 255)),
+          blurRadius: 6 * shadowScale,
+          offset: const Offset(0, 1),
         ),
     ],
   );

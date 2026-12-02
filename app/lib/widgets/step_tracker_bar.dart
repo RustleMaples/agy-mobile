@@ -153,11 +153,7 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
       return Container(
         margin: const EdgeInsets.only(bottom: 6),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: p.borderEtched),
-        ),
+        decoration: islandDecoration(p, radius: 18, shadowScale: 0.70),
         child: Row(
           children: [
             PulseDot(color: p.accent, pulse: true),
@@ -229,7 +225,7 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
-      decoration: prismSurfaceDecoration(p, radius: 18),
+      decoration: islandDecoration(p, radius: 18, shadowScale: 0.75),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

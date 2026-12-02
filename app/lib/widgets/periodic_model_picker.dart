@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core_client.dart';
 import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
+import 'm3e_widgets.dart';
 
 class PeriodicElementSpec {
   final String atomicNumber;
@@ -24,6 +26,16 @@ PeriodicElementSpec classifyModelElement(
   PrismPalette p,
 ) {
   final s = '$id $name'.toLowerCase();
+  // Check Orchestrator BEFORE element names (Neon/Carbon/Argon) so Orchestrator
+  // doesn't steal element keycap 10 Ne / 6 C / 18 Ar.
+  if (s.contains('orchestrator')) {
+    return const PeriodicElementSpec(
+      atomicNumber: '0',
+      symbol: 'Or',
+      family: '双核编排',
+      color: Color(0xFF8B5CF6),
+    );
+  }
   if (s.contains('hydrogen')) {
     return const PeriodicElementSpec(
       atomicNumber: '1',
@@ -56,14 +68,6 @@ PeriodicElementSpec classifyModelElement(
       color: Color(0xFF9370F8),
     );
   }
-  if (s.contains('orchestrator')) {
-    return const PeriodicElementSpec(
-      atomicNumber: 'Or',
-      symbol: 'Or',
-      family: '双核编排',
-      color: Color(0xFFA78BFA),
-    );
-  }
   if (s.contains('flash')) {
     return const PeriodicElementSpec(
       atomicNumber: 'Fl',
@@ -72,7 +76,23 @@ PeriodicElementSpec classifyModelElement(
       color: Color(0xFFF2B84B),
     );
   }
-  if (s.contains('claude') || s.contains('sonnet') || s.contains('opus')) {
+  if (s.contains('opus')) {
+    return const PeriodicElementSpec(
+      atomicNumber: 'Op',
+      symbol: 'Op',
+      family: 'Claude Opus',
+      color: Color(0xFFD97757),
+    );
+  }
+  if (s.contains('sonnet')) {
+    return const PeriodicElementSpec(
+      atomicNumber: 'Sn',
+      symbol: 'Sn',
+      family: 'Claude Sonnet',
+      color: Color(0xFF10B981),
+    );
+  }
+  if (s.contains('claude') || s.contains('haiku')) {
     return const PeriodicElementSpec(
       atomicNumber: 'Cl',
       symbol: 'Cl',
@@ -324,7 +344,7 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
   ModelFamily? _focusedFamily;
   _PeriodicSlot? _inspectedBlindSlot;
   int _effortIndex = 0;
-  bool _showPeriodicTable = false;
+  bool _showPeriodicTable = true;
 
   @override
   void initState() {
@@ -413,10 +433,10 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
 
   String _modeLabel(ModeInfo mode) {
     final lower = mode.id.toLowerCase();
-    if (lower.contains('auto')) return '自动 (auto)';
-    if (lower.contains('plan')) return '规划 (plan)';
+    if (lower.contains('auto')) return '自动';
+    if (lower.contains('plan')) return '规划';
     if (lower.contains('accept')) return '确认编辑';
-    if (lower == 'default') return '默认确认';
+    if (lower == 'default') return '默认';
     return mode.name;
   }
 
@@ -445,19 +465,23 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
     return Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 790,
+          maxWidth: 860,
           maxHeight: media.size.height * 0.90,
         ),
         child: Container(
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
-            border: Border(top: BorderSide(color: p.border, width: 1)),
+          margin: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          decoration: islandDecoration(
+            p,
+            radius: 26,
+            fill: p.surface,
+            shadowScale: 1.25,
           ),
-          child: SafeArea(
-            top: false,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(26),
+            child: SafeArea(
+              top: false,
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -547,19 +571,19 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 _PickerViewPill(
-                                  icon: Icons.auto_awesome_outlined,
-                                  label: '快捷卡片',
-                                  active: !_showPeriodicTable,
-                                  onTap: () => setState(
-                                    () => _showPeriodicTable = false,
-                                  ),
-                                ),
-                                _PickerViewPill(
                                   icon: Icons.grid_view_rounded,
                                   label: '元素周期表',
                                   active: _showPeriodicTable,
                                   onTap: () => setState(
                                     () => _showPeriodicTable = true,
+                                  ),
+                                ),
+                                _PickerViewPill(
+                                  icon: Icons.auto_awesome_outlined,
+                                  label: '快捷卡片',
+                                  active: !_showPeriodicTable,
+                                  onTap: () => setState(
+                                    () => _showPeriodicTable = false,
                                   ),
                                 ),
                               ],
@@ -645,79 +669,138 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                         spec: focusedSpec,
                       ),
 
-                    // Aux Rail (#0 ORCH / Claude / GPT-OSS / Flash)
+                    // Lanthanide-Style Docked Extension Rail (#0 ORCH / Claude 5.5 / Flash)
                     if (_auxFamilies.isNotEmpty) ...[
-                      const SizedBox(height: 8),
+                      const SizedBox(height: 12),
                       Container(
-                        padding: const EdgeInsets.only(top: 9),
+                        padding: const EdgeInsets.only(top: 10),
                         decoration: BoxDecoration(
                           border: Border(
                             top: BorderSide(color: p.borderEtched),
                           ),
                         ),
-                        child: SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: _auxFamilies.map((fam) {
-                              final spec = classifyModelElement(
-                                fam.baseId,
-                                fam.displayName,
-                                p,
-                              );
-                              final isSel = focused?.baseId == fam.baseId;
-                              final isLive = fam.variants.any(
-                                (v) => v.$2 == widget.meta.currentModel,
-                              );
-                              final isOrch = fam.displayName
-                                  .toLowerCase()
-                                  .contains('orchestrator');
-
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: InkWell(
-                                  borderRadius: BorderRadius.circular(6),
-                                  onTap: () =>
-                                      _focusFamily(fam, closeIfSame: true),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 9,
-                                      vertical: 5,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 7),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    '副族扩展模型 · 编排与 Claude 系列',
+                                    style: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w600,
                                     ),
-                                    decoration: BoxDecoration(
-                                      color: isSel
-                                          ? p.selectionWash
-                                          : Colors.transparent,
-                                      borderRadius: BorderRadius.circular(6),
-                                      border: Border(
-                                        bottom: BorderSide(
-                                          color: (isSel || isLive)
-                                              ? (isOrch
-                                                  ? const Color(0xFFEAB308)
-                                                  : spec.color)
-                                              : Colors.transparent,
-                                          width: 1.8,
+                                  ),
+                                ],
+                              ),
+                            ),
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: Row(
+                                children: _auxFamilies.map((fam) {
+                                  final spec = classifyModelElement(
+                                    fam.baseId,
+                                    fam.displayName,
+                                    p,
+                                  );
+                                  final isSel = _inspectedBlindSlot == null &&
+                                      focused?.baseId == fam.baseId;
+                                  final isLive = fam.variants.any(
+                                    (v) => v.$2 == widget.meta.currentModel,
+                                  );
+                                  final isDark =
+                                      p.brightness == Brightness.dark;
+
+                                  return Padding(
+                                    padding: const EdgeInsets.only(right: 8),
+                                    child: SpringTap(
+                                      haptic: true,
+                                      borderRadius: BorderRadius.circular(14),
+                                      onTap: () =>
+                                          _focusFamily(fam, closeIfSame: true),
+                                      child: AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 160),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 10,
+                                          vertical: 7,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: isSel
+                                              ? spec.color.withAlpha(
+                                                  isDark ? 45 : 28)
+                                              : p.surfaceElevated,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          border: Border.all(
+                                            color: isSel
+                                                ? spec.color
+                                                : (isLive
+                                                    ? spec.color.withAlpha(140)
+                                                    : p.borderEtched),
+                                            width: isSel ? 1.4 : 1,
+                                          ),
+                                        ),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 5,
+                                                vertical: 2.5,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: spec.color.withAlpha(32),
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                border: Border.all(
+                                                  color:
+                                                      spec.color.withAlpha(120),
+                                                  width: 0.8,
+                                                ),
+                                              ),
+                                              child: Text(
+                                                '${spec.atomicNumber} ${spec.symbol}',
+                                                style: TextStyle(
+                                                  fontFamily: 'JetBrainsMono',
+                                                  color: spec.color,
+                                                  fontSize: 9.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 7),
+                                            Text(
+                                              fam.displayName,
+                                              style: TextStyle(
+                                                color: p.textPrimary,
+                                                fontSize: 12,
+                                                fontWeight: (isSel || isLive)
+                                                    ? FontWeight.w600
+                                                    : FontWeight.w500,
+                                              ),
+                                            ),
+                                            if (isLive) ...[
+                                              const SizedBox(width: 5),
+                                              Icon(
+                                                Icons.check_circle_rounded,
+                                                size: 13.5,
+                                                color: spec.color,
+                                              ),
+                                            ],
+                                          ],
                                         ),
                                       ),
                                     ),
-                                    child: Text(
-                                      isOrch
-                                          ? '#0 ORCH'
-                                          : '${spec.symbol} · ${fam.displayName}',
-                                      style: TextStyle(
-                                        color: isSel || isLive
-                                            ? p.textPrimary
-                                            : p.textSecondary,
-                                        fontSize: 11.5,
-                                        fontWeight: isSel || isLive
-                                            ? FontWeight.w600
-                                            : FontWeight.w400,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }).toList(),
-                          ),
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ],
                         ),
                       ),
                     ],
@@ -785,8 +868,39 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
             ),
           ),
         ),
+        ),
       ),
     );
+  }
+
+  Color _slotGroupColor(_PeriodicSlot slot, bool isDark) {
+    if (slot.col == 18) {
+      return isDark ? const Color(0xFFA78BFA) : const Color(0xFF7C3AED);
+    }
+    if (slot.col == 17) {
+      return isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0D9488);
+    }
+    if (slot.col <= 2) {
+      return isDark ? const Color(0xFFF59E0B) : const Color(0xFFD97706);
+    }
+    if (slot.col == 1 ||
+        slot.z == 6 ||
+        slot.z == 7 ||
+        slot.z == 8 ||
+        slot.z == 15 ||
+        slot.z == 16 ||
+        slot.z == 34) {
+      return isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    }
+    if (slot.z == 5 ||
+        slot.z == 14 ||
+        slot.z == 32 ||
+        slot.z == 33 ||
+        slot.z == 51 ||
+        slot.z == 52) {
+      return isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
+    }
+    return isDark ? const Color(0xFF64748B) : const Color(0xFF475569);
   }
 
   Widget _buildPeriodicGrid18x7({
@@ -796,9 +910,9 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
     required PeriodicElementSpec focusedSpec,
     required (String, String)? focusedVariant,
   }) {
-    const double gap = 2.5;
+    const double gap = 3.0;
     final double cellW = (width - gap * 17) / 18;
-    final double cellH = (cellW * 0.90).clamp(24.0, 34.0);
+    final double cellH = (cellW * 0.94).clamp(26.0, 40.0);
     final double totalH = cellH * 7 + gap * 6;
     final isDark = p.brightness == Brightness.dark;
 
@@ -853,45 +967,50 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
 
     if (!isAvail) {
       final isInspected = _inspectedBlindSlot?.z == slot.z;
+      final grpColor = _slotGroupColor(slot, isDark);
       return GestureDetector(
-        onTap: () => setState(() => _inspectedBlindSlot = slot),
-        child: Container(
+        onTap: () {
+          HapticFeedback.selectionClick();
+          setState(() => _inspectedBlindSlot = slot);
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 140),
           decoration: BoxDecoration(
             color: isInspected
-                ? p.selectionWash
-                : (isDark
-                    ? Colors.white.withAlpha(6)
-                    : Colors.black.withAlpha(7)),
-            borderRadius: BorderRadius.circular(4),
+                ? grpColor.withAlpha(isDark ? 68 : 48)
+                : grpColor.withAlpha(isDark ? 20 : 24),
+            borderRadius: BorderRadius.circular(5),
             border: Border.all(
-              color: isInspected ? p.border : Colors.transparent,
-              width: 0.8,
+              color: isInspected
+                  ? grpColor
+                  : grpColor.withAlpha(isDark ? 55 : 70),
+              width: isInspected ? 1.1 : 0.7,
             ),
           ),
           child: Stack(
             children: [
               Positioned(
-                top: 1.5,
-                left: 2.5,
+                top: 2,
+                left: 3,
                 child: Text(
                   slot.numLabel,
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 6.5,
-                    color: p.placeholder.withAlpha(170),
+                    color: p.textMuted.withAlpha(isDark ? 190 : 210),
                     height: 1,
                   ),
                 ),
               ),
               Center(
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 4),
+                  padding: const EdgeInsets.only(top: 5),
                   child: Text(
                     slot.symbol,
                     style: TextStyle(
-                      fontSize: 9.5,
-                      fontWeight: FontWeight.w500,
-                      color: isInspected ? p.textSecondary : p.placeholder,
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: isInspected ? p.textPrimary : p.textSecondary,
                       height: 1,
                     ),
                   ),
@@ -910,35 +1029,38 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
         fam.variants.any((v) => v.$2 == widget.meta.currentModel);
 
     return GestureDetector(
-      onTap: () => _focusFamily(fam, closeIfSame: true),
+      onTap: () {
+        HapticFeedback.selectionClick();
+        _focusFamily(fam, closeIfSame: true);
+      },
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 140),
+        duration: const Duration(milliseconds: 160),
+        curve: Curves.easeOutCubic,
         decoration: BoxDecoration(
           gradient: isFocused
               ? LinearGradient(
                   begin: Alignment.topLeft,
                   end: Alignment.bottomRight,
                   colors: [
-                    spec.color.withAlpha(isDark ? 215 : 225),
-                    Color.lerp(spec.color, Colors.black, 0.25)!
-                        .withAlpha(isDark ? 225 : 235),
+                    spec.color,
+                    Color.lerp(spec.color, Colors.black, 0.25)!,
                   ],
                 )
               : null,
-          color: isFocused ? null : spec.color.withAlpha(isDark ? 28 : 22),
-          borderRadius: BorderRadius.circular(4),
+          color: isFocused ? null : spec.color.withAlpha(isDark ? 42 : 34),
+          borderRadius: BorderRadius.circular(5),
           border: Border.all(
             color: isFocused
-                ? Colors.white.withAlpha(185)
-                : spec.color.withAlpha(isActiveLive ? 190 : 105),
-            width: isFocused ? 1.2 : 0.9,
+                ? Colors.white.withAlpha(210)
+                : spec.color.withAlpha(isActiveLive ? 230 : 145),
+            width: isFocused ? 1.4 : 1.0,
           ),
-          boxShadow: isFocused
+          boxShadow: isFocused || isActiveLive
               ? [
                   BoxShadow(
-                    color: spec.color.withAlpha(95),
-                    blurRadius: 10,
-                    spreadRadius: 0.5,
+                    color: spec.color.withAlpha(isFocused ? 120 : 55),
+                    blurRadius: isFocused ? 12 : 6,
+                    spreadRadius: isFocused ? 0.8 : 0,
                   ),
                 ]
               : null,
@@ -946,27 +1068,40 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
         child: Stack(
           children: [
             Positioned(
-              top: 1.5,
-              left: 2.5,
+              top: 2,
+              left: 3,
               child: Text(
                 slot.numLabel,
                 style: TextStyle(
                   fontFamily: 'JetBrainsMono',
                   fontSize: 6.5,
-                  fontWeight: FontWeight.w600,
+                  fontWeight: FontWeight.w700,
                   color: isFocused ? Colors.white.withAlpha(220) : spec.color,
                   height: 1,
                 ),
               ),
             ),
+            if (isActiveLive)
+              Positioned(
+                top: 2.5,
+                right: 2.5,
+                child: Container(
+                  width: 4.5,
+                  height: 4.5,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: isFocused ? Colors.white : spec.color,
+                  ),
+                ),
+              ),
             Center(
               child: Padding(
-                padding: const EdgeInsets.only(top: 3),
+                padding: const EdgeInsets.only(top: 4),
                 child: Text(
                   slot.symbol,
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
-                    fontSize: 10.5,
+                    fontSize: 11,
                     fontWeight: FontWeight.w700,
                     color: isFocused ? Colors.white : spec.color,
                     height: 1,
@@ -977,13 +1112,13 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
             Align(
               alignment: Alignment.bottomCenter,
               child: Container(
-                margin: const EdgeInsets.only(bottom: 1.5),
-                width: 12,
-                height: 1.5,
+                margin: const EdgeInsets.only(bottom: 2),
+                width: 13,
+                height: 1.8,
                 decoration: BoxDecoration(
                   color: isFocused
-                      ? Colors.white.withAlpha(200)
-                      : spec.color.withAlpha(190),
+                      ? Colors.white.withAlpha(215)
+                      : spec.color.withAlpha(200),
                   borderRadius: BorderRadius.circular(1),
                 ),
               ),
@@ -1000,9 +1135,11 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
     required PeriodicElementSpec focusedSpec,
     required (String, String)? focusedVariant,
   }) {
+    Widget content;
     if (_inspectedBlindSlot != null) {
       final b = _inspectedBlindSlot!;
-      return Column(
+      content = Column(
+        key: ValueKey('blind_${b.z}'),
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           Text(
@@ -1011,117 +1148,151 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: p.textPrimary,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w600,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
             ),
           ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 5),
           Text(
-            '标准元素周期表参考节点（点击高亮晶体节点切换在线模型）',
+            '门捷列夫周期表参考元素（点击高亮发光晶体切换模型）',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(color: p.textMuted, fontSize: 10.5),
           ),
         ],
       );
-    }
-
-    if (focused == null || focusedVariant == null) {
-      return Center(
+    } else if (focused == null || focusedVariant == null) {
+      content = Center(
+        key: const ValueKey('empty_well'),
         child: Text(
           '点击周期表中的高亮晶体节点',
           style: TextStyle(color: p.textMuted, fontSize: 12),
         ),
       );
-    }
-
-    return Column(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '${focusedSpec.atomicNumber} ${focusedSpec.symbol}',
-                style: TextStyle(
-                  fontFamily: 'JetBrainsMono',
-                  color: focusedSpec.color,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Text(
-                focused.displayName,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          _familySubtitle(focused, focusedSpec),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(color: p.textMuted, fontSize: 10.5),
-        ),
-        const SizedBox(height: 6),
-        if (focused.variants.length > 1)
+    } else {
+      content = Column(
+        key: ValueKey('fam_${focused.baseId}'),
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
           FittedBox(
             fit: BoxFit.scaleDown,
-            child: Container(
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: p.borderEtched)),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: List.generate(focused.variants.length, (i) {
-                  final v = focused.variants[i];
-                  final sel = i == _effortIndex;
-                  final label = kEffortShortLabels[v.$1] ?? v.$1;
-                  return InkWell(
-                    onTap: () => setState(() => _effortIndex = i),
-                    child: Container(
-                      padding: const EdgeInsets.fromLTRB(9, 2, 9, 4),
-                      decoration: BoxDecoration(
-                        border: Border(
-                          bottom: BorderSide(
-                            color:
-                                sel ? focusedSpec.color : Colors.transparent,
-                            width: 2,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: focusedSpec.color.withAlpha(30),
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(
+                      color: focusedSpec.color.withAlpha(110),
+                      width: 0.8,
+                    ),
+                  ),
+                  child: Text(
+                    '${focusedSpec.atomicNumber} ${focusedSpec.symbol}',
+                    style: TextStyle(
+                      fontFamily: 'JetBrainsMono',
+                      color: focusedSpec.color,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  focused.displayName,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            _familySubtitle(focused, focusedSpec),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: p.textMuted, fontSize: 10.5),
+          ),
+          const SizedBox(height: 7),
+          if (focused.variants.length > 1)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: p.borderEtched)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: List.generate(focused.variants.length, (i) {
+                    final v = focused.variants[i];
+                    final sel = i == _effortIndex;
+                    final label = kEffortShortLabels[v.$1] ?? v.$1;
+                    return InkWell(
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() => _effortIndex = i);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.fromLTRB(9, 2, 9, 4),
+                        decoration: BoxDecoration(
+                          border: Border(
+                            bottom: BorderSide(
+                              color:
+                                  sel ? focusedSpec.color : Colors.transparent,
+                              width: 2,
+                            ),
+                          ),
+                        ),
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            color: sel ? p.textPrimary : p.textMuted,
+                            fontSize: 11,
+                            fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
                           ),
                         ),
                       ),
-                      child: Text(
-                        label,
-                        style: TextStyle(
-                          color: sel ? p.textPrimary : p.textMuted,
-                          fontSize: 11,
-                          fontWeight: sel ? FontWeight.w600 : FontWeight.w400,
-                        ),
-                      ),
-                    ),
-                  );
-                }),
+                    );
+                  }),
+                ),
               ),
+            )
+          else
+            Text(
+              '自适应推理 · 点击应用',
+              style: TextStyle(color: p.placeholder, fontSize: 10),
             ),
-          )
-        else
-          Text(
-            '自适应推理 · 点击应用',
-            style: TextStyle(color: p.placeholder, fontSize: 10),
-          ),
-      ],
+        ],
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: p.surfaceElevated.withAlpha(180),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: p.borderEtched),
+      ),
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 190),
+        transitionBuilder: (child, anim) => FadeTransition(
+          opacity: anim,
+          child: child,
+        ),
+        child: content,
+      ),
     );
   }
 
-  /// Cosmic Ionization Effort Track inspired by `optics.webp`.
+  /// Cosmic Ionization Effort Track inspired by `optics.webp` (tap + horizontal drag).
   Widget _buildCosmicEffortCard({
     required PrismPalette p,
     required ModelFamily focused,
@@ -1134,11 +1305,22 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
         ? 0.5
         : (_effortIndex / (variants.length - 1)).clamp(0.0, 1.0);
 
+    void updateFromDx(double dx, double usableW, double knobSize) {
+      final raw =
+          ((dx - knobSize / 2) / (usableW <= 0 ? 1 : usableW)).clamp(0.0, 1.0);
+      final idx =
+          (raw * (variants.length - 1)).round().clamp(0, variants.length - 1);
+      if (idx != _effortIndex) {
+        HapticFeedback.selectionClick();
+        setState(() => _effortIndex = idx);
+      }
+    }
+
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+      padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
       decoration: BoxDecoration(
         color: p.surfaceElevated,
-        borderRadius: BorderRadius.circular(11),
+        borderRadius: BorderRadius.circular(16),
         border: Border.all(color: p.borderEtched),
       ),
       child: Column(
@@ -1157,9 +1339,9 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
               const SizedBox(width: 8),
               Text(
                 effFull,
-                style: TextStyle(
+                style: const TextStyle(
                   fontFamily: 'JetBrainsMono',
-                  color: const Color(0xFFA78BFA),
+                  color: Color(0xFF9B72CB),
                   fontSize: 12,
                   fontWeight: FontWeight.w700,
                 ),
@@ -1167,6 +1349,7 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
               const Spacer(),
               ElevatedButton(
                 onPressed: () {
+                  HapticFeedback.lightImpact();
                   Navigator.pop(context);
                   widget.onSelectModel(variants[_effortIndex].$2);
                 },
@@ -1174,14 +1357,11 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                   backgroundColor: spec.color,
                   foregroundColor: Colors.white,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 5,
+                    horizontal: 14,
+                    vertical: 6,
                   ),
                   minimumSize: Size.zero,
                   tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(7),
-                  ),
                 ),
                 child: const Text(
                   '应用模型',
@@ -1190,7 +1370,7 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
               ),
             ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 9),
           LayoutBuilder(
             builder: (ctx, c) {
               const double knobSize = 22;
@@ -1198,16 +1378,12 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
               final usableW = (trackW - knobSize).clamp(0.0, trackW);
               final knobLeft = usableW * frac;
               return GestureDetector(
-                onTapDown: (d) {
-                  final raw =
-                      ((d.localPosition.dx - knobSize / 2) / (usableW <= 0 ? 1 : usableW))
-                          .clamp(0.0, 1.0);
-                  final idx =
-                      (raw * (variants.length - 1)).round().clamp(0, variants.length - 1);
-                  setState(() => _effortIndex = idx);
-                },
+                onTapDown: (d) =>
+                    updateFromDx(d.localPosition.dx, usableW, knobSize),
+                onHorizontalDragUpdate: (d) =>
+                    updateFromDx(d.localPosition.dx, usableW, knobSize),
                 child: Container(
-                  height: 26,
+                  height: 28,
                   decoration: BoxDecoration(
                     borderRadius: BorderRadius.circular(999),
                     gradient: LinearGradient(
@@ -1218,25 +1394,24 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                       ],
                     ),
                     border: Border.all(
-                      color: const Color(0xFF9B72CB).withAlpha(110),
+                      color: const Color(0xFF9B72CB).withAlpha(120),
                     ),
                   ),
                   child: Stack(
                     alignment: Alignment.centerLeft,
                     children: [
-                      // Subtle stop ticks
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: List.generate(
                           variants.length,
                           (i) => Container(
-                            margin: const EdgeInsets.symmetric(horizontal: 10),
-                            width: 3,
-                            height: 3,
+                            margin: const EdgeInsets.symmetric(horizontal: 11),
+                            width: 3.5,
+                            height: 3.5,
                             decoration: BoxDecoration(
                               shape: BoxShape.circle,
                               color: Colors.white.withAlpha(
-                                  i == _effortIndex ? 220 : 110),
+                                  i == _effortIndex ? 235 : 115),
                             ),
                           ),
                         ),
@@ -1245,16 +1420,16 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                         duration: const Duration(milliseconds: 160),
                         curve: Curves.easeOutCubic,
                         left: knobLeft + 2,
-                        top: 2,
+                        top: 2.5,
                         child: Container(
-                          width: knobSize - 2,
-                          height: knobSize - 2,
+                          width: knobSize - 1,
+                          height: knobSize - 1,
                           decoration: BoxDecoration(
                             color: Colors.white,
                             shape: BoxShape.circle,
                             boxShadow: [
                               BoxShadow(
-                                color: Colors.white.withAlpha(150),
+                                color: Colors.white.withAlpha(165),
                                 blurRadius: 8,
                               ),
                             ],
@@ -1266,6 +1441,32 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                 ),
               );
             },
+          ),
+          const SizedBox(height: 6),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: List.generate(variants.length, (i) {
+              final sel = i == _effortIndex;
+              final label = kEffortShortLabels[variants[i].$1] ?? variants[i].$1;
+              return GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  setState(() => _effortIndex = i);
+                },
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: sel ? p.textPrimary : p.textMuted,
+                      fontSize: 10.5,
+                      fontWeight: sel ? FontWeight.w700 : FontWeight.w400,
+                    ),
+                  ),
+                ),
+              );
+            }),
           ),
         ],
       ),
