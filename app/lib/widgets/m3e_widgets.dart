@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+import '../theme/prism_theme.dart';
 
 /// Unified Obsidian Prism motion tokens inspired by DSH Go's calm, fast,
 /// hand-aligned interaction physics. Respects OS "Remove Animations".
@@ -664,7 +667,7 @@ class _PulseDotState extends State<PulseDot>
             decoration: BoxDecoration(
               shape: BoxShape.circle,
               color: widget.color,
-              boxShadow: widget.pulse
+            boxShadow: widget.pulse
                   ? [
                       BoxShadow(
                         color: widget.color.withAlpha((110 * _ctrl.value).round()),
@@ -677,6 +680,194 @@ class _PulseDotState extends State<PulseDot>
           ),
         );
       },
+    );
+  }
+}
+
+/// DSH Go-inspired frosted glass chrome container (`chrome` tier only: top bar
+/// capsules & composer, NEVER inside scrolling list items).
+class DshGlassChrome extends StatelessWidget {
+  final Widget child;
+  final double radius;
+  final EdgeInsetsGeometry? padding;
+  final Color? tintFill;
+  final Color? borderColor;
+  final double blurSigma;
+  final double shadowScale;
+
+  const DshGlassChrome({
+    super.key,
+    required this.child,
+    this.radius = 999,
+    this.padding,
+    this.tintFill,
+    this.borderColor,
+    this.blurSigma = 16,
+    this.shadowScale = 0.72,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final isDark = p.brightness == Brightness.dark;
+    final fill = tintFill ??
+        (isDark
+            ? p.surface.withAlpha(196)
+            : Colors.white.withAlpha(188));
+    final hairline = borderColor ??
+        (isDark
+            ? Colors.white.withAlpha(24)
+            : const Color(0xFF0B152D).withAlpha(20));
+    final rim = isDark
+        ? Colors.white.withAlpha(28)
+        : Colors.white.withAlpha(220);
+    final shadowInk =
+        isDark ? const Color(0xFF03060D) : const Color(0xFF0B152D);
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        boxShadow: [
+          BoxShadow(
+            color: shadowInk
+                .withAlpha(((isDark ? 92 : 20) * shadowScale).round().clamp(0, 255)),
+            blurRadius: (isDark ? 22 : 18) * shadowScale,
+            offset: Offset(0, 6 * shadowScale),
+          ),
+          BoxShadow(
+            color: shadowInk
+                .withAlpha(((isDark ? 64 : 11) * shadowScale).round().clamp(0, 255)),
+            blurRadius: 3,
+            offset: const Offset(0, 1),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: BackdropFilter(
+          filter: ImageFilter.blur(sigmaX: blurSigma, sigmaY: blurSigma),
+          child: CustomPaint(
+            foregroundPainter: _GlassRimPainter(
+              radius: radius,
+              hairline: hairline,
+              rim: rim,
+            ),
+            child: Container(
+              padding: padding,
+              color: fill,
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GlassRimPainter extends CustomPainter {
+  final double radius;
+  final Color hairline;
+  final Color rim;
+
+  const _GlassRimPainter({
+    required this.radius,
+    required this.hairline,
+    required this.rim,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final rect = Offset.zero & size;
+    final rrect = RRect.fromRectAndRadius(rect.deflate(0.4), Radius.circular(radius));
+    // Subtle top specular rim fading down 45%
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.9
+      ..shader = LinearGradient(
+        begin: Alignment.topCenter,
+        end: Alignment.bottomCenter,
+        stops: const [0.0, 0.45, 1.0],
+        colors: [rim, Colors.transparent, Colors.transparent],
+      ).createShader(rect);
+    canvas.drawRRect(rrect, rimPaint);
+
+    // Crisp hairline border
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.7
+        ..color = hairline,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _GlassRimPainter old) =>
+      old.radius != radius || old.hairline != hairline || old.rim != rim;
+}
+
+/// DSH Go-inspired calm atmospheric backdrop with vertical gradient & soft corner glows.
+class DshCanvasBackdrop extends StatelessWidget {
+  const DshCanvasBackdrop({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final isDark = p.brightness == Brightness.dark;
+    final topCol = Color.lerp(p.bg, p.accent, isDark ? 0.04 : 0.035)!;
+    final botCol = p.bg;
+
+    return IgnorePointer(
+      child: RepaintBoundary(
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [topCol, botCol],
+                ),
+              ),
+            ),
+            Positioned(
+              top: -90,
+              right: -70,
+              width: 320,
+              height: 320,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      p.ambientGlowA.withAlpha(isDark ? 24 : 26),
+                      p.ambientGlowA.withAlpha(0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              bottom: -110,
+              left: -80,
+              width: 340,
+              height: 340,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: RadialGradient(
+                    colors: [
+                      p.ambientGlowB.withAlpha(isDark ? 18 : 20),
+                      p.ambientGlowB.withAlpha(0),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

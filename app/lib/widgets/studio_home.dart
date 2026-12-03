@@ -59,14 +59,23 @@ class StudioHome extends StatefulWidget {
 
 class _StudioHomeState extends State<StudioHome> {
   _TrajectoryRange _range = _TrajectoryRange.days30;
+  int _tipIndex = 0;
+
+  static const List<String> _tips = [
+    '💡 长按任意消息点「全选」仅选中该条消息，不会误选整段对话',
+    '💡 点击顶栏模型胶囊可打开 18×7 元素周期表与思考强度滑块',
+    '💡 输入框上方 Dock 支持左右或上下滑动切换状态、步骤与定时器',
+    '💡 点击像素桌宠可以和它互动；在「外观与空间设置」可切换样式',
+    '💡 输入 / 可快速新建对话、定时提醒或打开配额与光学瓶',
+  ];
 
   String _timeGreeting() {
     final h = DateTime.now().hour;
-    if (h < 6) return '凌晨好，准备构建什么？';
-    if (h < 11) return '早上好，准备构建什么？';
-    if (h < 14) return '中午好，准备构建什么？';
-    if (h < 18) return '下午好，准备构建什么？';
-    return '晚上好，准备构建什么？';
+    if (h < 6) return '夜深了';
+    if (h < 11) return '早上好';
+    if (h < 14) return '中午好';
+    if (h < 18) return '下午好';
+    return '晚上好';
   }
 
   String _shortWorkspace(String raw) {
@@ -157,58 +166,54 @@ class _StudioHomeState extends State<StudioHome> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. Calm DSH Go Greeting Hero (no heavy boxed logo)
-              Row(
+              // 1. Calm Centered DSH Go Greeting Hero
+              Column(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          widget.status.sessionActive
-                              ? _timeGreeting()
-                              : '准备开始工作',
-                          style: flexStyle(
-                            useFlex: widget.useFlex,
-                            fontSize: width >= 600 ? 27 : 22.5,
-                            wght: 580,
-                            rond: 85,
-                            wdth: 101,
-                            color: p.textPrimary,
-                            letterSpacing: -0.35,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          widget.status.sessionActive
-                              ? '工作区 ${widget.workspace} 已就绪 · 下方可直接输入或挑选场景'
-                              : '请先初始化 Ubuntu Chroot、登录账号并启动 ACP 会话',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textMuted,
-                            fontSize: 12.5,
-                            height: 1.4,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
                   if (widget.showMascot) ...[
-                    const SizedBox(width: 12),
                     PixelMascot(
                       style: widget.mascotStyle,
                       mood: MascotMood.idle,
-                      scale: 1.15,
+                      scale: 1.25,
                     ),
+                    const SizedBox(height: 10),
                   ],
+                  Text(
+                    widget.status.sessionActive
+                        ? _timeGreeting()
+                        : '准备开始工作',
+                    textAlign: TextAlign.center,
+                    style: flexStyle(
+                      useFlex: widget.useFlex,
+                      fontSize: width >= 600 ? 28 : 24,
+                      wght: 580,
+                      rond: 85,
+                      wdth: 101,
+                      color: p.textPrimary,
+                      letterSpacing: -0.35,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    widget.status.sessionActive
+                        ? '今天想做点什么？'
+                        : '请先初始化 Ubuntu Chroot、登录账号并启动 ACP 会话',
+                    textAlign: TextAlign.center,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textMuted,
+                      fontSize: 13.5,
+                      height: 1.4,
+                    ),
+                  ),
                 ],
               ),
               const SizedBox(height: 14),
 
-              // 2. Live Telemetry Pill Bar (never uses baseline alignment on Wrap)
+              // 2. Centered Quiet Telemetry Pill Bar
               Wrap(
+                alignment: WrapAlignment.center,
                 spacing: 8,
                 runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
@@ -344,7 +349,32 @@ class _StudioHomeState extends State<StudioHome> {
                   );
                 },
               ),
-              const SizedBox(height: 16),
+              const SizedBox(height: 12),
+
+              // Rotating DSH Go Tip Line
+              Center(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => setState(
+                    () => _tipIndex = (_tipIndex + 1) % _tips.length,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    child: Text(
+                      '${_tips[_tipIndex % _tips.length]}  ·  ${(_tipIndex % _tips.length) + 1}/${_tips.length} ›',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 11.5,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
 
               // 4. Compact Activity Trajectory & Quota Telemetry Card
               _buildActivityAndQuotaCard(p, activeModelName),

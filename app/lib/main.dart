@@ -135,6 +135,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   final ValueNotifier<int> _auxRevision = ValueNotifier<int>(0);
   final ValueNotifier<int> _liveClockTick = ValueNotifier<int>(0);
   final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
+  final ValueNotifier<double> _scrolledUnder = ValueNotifier<double>(0.0);
 
   StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _flushTimer;
@@ -261,6 +262,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     _auxRevision.dispose();
     _liveClockTick.dispose();
     _showScrollToBottom.dispose();
+    _scrolledUnder.dispose();
     _client.dispose();
     super.dispose();
   }
@@ -287,10 +289,15 @@ class _WorkspaceShellState extends State<WorkspaceShell>
 
   void _onScroll() {
     if (!_scrollCtrl.hasClients) return;
-    final dist = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset;
+    final offset = _scrollCtrl.offset;
+    final dist = _scrollCtrl.position.maxScrollExtent - offset;
     final show = dist > 240 && _messages.isNotEmpty;
     if (show != _showScrollToBottom.value) {
       _showScrollToBottom.value = show;
+    }
+    final nextUnder = _messages.isEmpty ? 0.0 : (offset / 24.0).clamp(0.0, 1.0);
+    if ((nextUnder - _scrolledUnder.value).abs() > 0.04) {
+      _scrolledUnder.value = nextUnder;
     }
   }
 
@@ -449,6 +456,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       );
       if (!mounted) return;
       _showScrollToBottom.value = false;
+      _scrolledUnder.value = 0.0;
       setState(() {
         _meta = meta;
         _status = _status.copyWith(
@@ -520,6 +528,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       final meta = await _client.newSession(workspace: _workspace);
       if (!mounted) return;
       _showScrollToBottom.value = false;
+      _scrolledUnder.value = 0.0;
       setState(() {
         _meta = meta;
         _messages.clear();
@@ -648,6 +657,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       }).toList();
 
       _showScrollToBottom.value = false;
+      _scrolledUnder.value = 0.0;
       setState(() {
         _meta = snap.meta;
         if (snap.meta.workspace.isNotEmpty) {
@@ -1300,6 +1310,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         return true;
       case '/clear':
         _showScrollToBottom.value = false;
+      _scrolledUnder.value = 0.0;
         setState(() {
           _messages.clear();
         });
@@ -2193,6 +2204,11 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                 clipBehavior: Clip.antiAlias,
                 child: Stack(
                   children: [
+                    // Layer 0: DSH Go Calm Atmospheric Backdrop
+                    const Positioned.fill(
+                      child: DshCanvasBackdrop(),
+                    ),
+
                     // Layer 1: Main Scrollable Conversation Canvas + Docked Bottom Composer Island
                     Column(
                       children: [
@@ -2236,15 +2252,14 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                                     },
                                     onOpenSettings: _openSettings,
                                   )
-                                : SelectionArea(
-                                    child: ListView.builder(
+                                : ListView.builder(
                                       controller: _scrollCtrl,
                                       cacheExtent: 600,
                                       addAutomaticKeepAlives: false,
                                       addRepaintBoundaries: false,
                                       padding: const EdgeInsets.fromLTRB(
                                         6,
-                                        62,
+                                        66,
                                         6,
                                         14,
                                       ),
@@ -2298,7 +2313,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                                         );
                                       },
                                     ),
-                                  ),
                           ),
                         ),
                         if (_pendingPermission != null)
@@ -2308,24 +2322,29 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                       ],
                     ),
 
-                    // Layer 2: Subtle top fade scrim + Neural Stream Glow
+                    // Layer 2: Scroll-reactive DSH Go TopFade + Neural Stream Glow
                     Positioned(
                       top: 0,
                       left: 0,
                       right: 0,
                       child: IgnorePointer(
-                        child: Container(
-                          height: 58,
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                p.bg.withAlpha(235),
-                                p.bg.withAlpha(140),
-                                p.bg.withAlpha(0),
-                              ],
-                              stops: const [0.0, 0.55, 1.0],
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _scrolledUnder,
+                          builder: (_, t, child) =>
+                              Opacity(opacity: t, child: child),
+                          child: Container(
+                            height: 64,
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  p.bg.withAlpha(235),
+                                  p.bg.withAlpha(155),
+                                  p.bg.withAlpha(0),
+                                ],
+                                stops: const [0.0, 0.58, 1.0],
+                              ),
                             ),
                           ),
                         ),
@@ -2539,81 +2558,103 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             haptic: true,
             borderRadius: BorderRadius.circular(999),
             onTap: () => _scaffoldKey.currentState?.openDrawer(),
-            child: Container(
-              width: 38,
-              height: 38,
-              decoration: islandDecoration(
-                p,
-                radius: 999,
-                fill: pillBg,
-                shadowScale: 0.68,
+            child: DshGlassChrome(
+              radius: 999,
+              tintFill: pillBg,
+              shadowScale: 0.68,
+              child: SizedBox(
+                width: 42,
+                height: 42,
+                child: Icon(Icons.menu_rounded, size: 19, color: p.textPrimary),
               ),
-              alignment: Alignment.center,
-              child: Icon(Icons.menu_rounded, size: 19, color: p.textPrimary),
             ),
           ),
           const SizedBox(width: 7),
         ],
 
-        // Session Title Capsule (left, flexes cleanly without overflow)
+        // DSH Go Two-Line Glass Session Title Capsule
         Expanded(
           child: Align(
             alignment: Alignment.centerLeft,
-            child: Container(
-              height: 38,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: islandDecoration(
-                p,
+            child: SpringTap(
+              haptic: true,
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => _openWorkbench(tab: workbenchOpen ? null : 0),
+              child: DshGlassChrome(
                 radius: 999,
-                fill: pillBg,
+                tintFill: pillBg,
                 shadowScale: 0.68,
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  PulseDot(
-                    color: _isStreaming
-                        ? p.accent
-                        : (_status.sessionActive ? p.success : p.warning),
-                    pulse: _isStreaming,
-                    size: 6,
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                child: SizedBox(
+                  height: 42,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Flexible(
+                            child: Text(
+                              _resolveHeaderTitle(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textPrimary,
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                                height: 1.15,
+                              ),
+                            ),
+                          ),
+                          if (_loadingHistory) ...[
+                            const SizedBox(width: 6),
+                            SizedBox(
+                              width: 10,
+                              height: 10,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.6,
+                                color: p.accent,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                      const SizedBox(height: 1.5),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PulseDot(
+                            color: _isStreaming
+                                ? p.accent
+                                : (_status.sessionActive
+                                    ? p.success
+                                    : p.warning),
+                            pulse: _isStreaming,
+                            size: 5.5,
+                          ),
+                          const SizedBox(width: 5),
+                          Flexible(
+                            child: Text(
+                              _isStreaming
+                                  ? '生成中'
+                                  : (_status.sessionActive
+                                      ? '本机 · ${_shortWorkspaceName()}'
+                                      : '未启动 ACP'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 10.5,
+                                height: 1.1,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 7),
-                  Flexible(
-                    child: Text(
-                      _resolveHeaderTitle(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  if (viewportWidth >= 680) ...[
-                    const SizedBox(width: 6),
-                    Text(
-                      '· ${_shortWorkspaceName()}',
-                      style: TextStyle(
-                        fontFamily: 'JetBrainsMono',
-                        color: p.textMuted,
-                        fontSize: 10.5,
-                      ),
-                    ),
-                  ],
-                  if (_loadingHistory) ...[
-                    const SizedBox(width: 7),
-                    SizedBox(
-                      width: 11,
-                      height: 11,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.7,
-                        color: p.accent,
-                      ),
-                    ),
-                  ],
-                ],
+                ),
               ),
             ),
           ),
@@ -2628,47 +2669,46 @@ class _WorkspaceShellState extends State<WorkspaceShell>
               haptic: true,
               borderRadius: BorderRadius.circular(999),
               onTap: _openModelPicker,
-              child: Container(
-                height: 38,
+              child: DshGlassChrome(
+                radius: 999,
+                tintFill: pillBg,
+                shadowScale: 0.68,
                 padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
-                decoration: islandDecoration(
-                  p,
-                  radius: 999,
-                  fill: pillBg,
-                  shadowScale: 0.68,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    MiniPeriodicKeycap(
-                      modelId: _meta.currentModel,
-                      modelName: rawModelName,
-                    ),
-                    const SizedBox(width: 5),
-                    ConstrainedBox(
-                      constraints: BoxConstraints(
-                        maxWidth: viewportWidth >= 520
-                            ? 145
-                            : (viewportWidth >= 390 ? 86 : 64),
+                child: SizedBox(
+                  height: 42,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      MiniPeriodicKeycap(
+                        modelId: _meta.currentModel,
+                        modelName: rawModelName,
                       ),
-                      child: Text(
-                        modelLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
+                      const SizedBox(width: 5),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: viewportWidth >= 520
+                              ? 145
+                              : (viewportWidth >= 390 ? 84 : 62),
+                        ),
+                        child: Text(
+                          modelLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: p.textPrimary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 2),
-                    Icon(
-                      Icons.keyboard_arrow_down_rounded,
-                      size: 15,
-                      color: p.textMuted,
-                    ),
-                  ],
+                      const SizedBox(width: 2),
+                      Icon(
+                        Icons.keyboard_arrow_down_rounded,
+                        size: 15,
+                        color: p.textMuted,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -2677,51 +2717,49 @@ class _WorkspaceShellState extends State<WorkspaceShell>
               haptic: true,
               borderRadius: BorderRadius.circular(999),
               onTap: () => _openWorkbench(tab: workbenchOpen ? null : 0),
-              child: Container(
-                height: 38,
+              child: DshGlassChrome(
+                radius: 999,
+                tintFill: workbenchOpen ? p.accent.withAlpha(32) : pillBg,
+                borderColor: workbenchOpen ? p.accent.withAlpha(110) : null,
+                shadowScale: 0.68,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: islandDecoration(
-                  p,
-                  radius: 999,
-                  fill: workbenchOpen ? p.accent.withAlpha(28) : pillBg,
-                  borderColor:
-                      workbenchOpen ? p.accent.withAlpha(110) : null,
-                  shadowScale: 0.68,
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (_loadingQuota && _quota.isEmpty)
-                      SizedBox(
-                        width: 10,
-                        height: 10,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 1.5,
-                          color: p.accent,
+                child: SizedBox(
+                  height: 42,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_loadingQuota && _quota.isEmpty)
+                        SizedBox(
+                          width: 10,
+                          height: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: p.accent,
+                          ),
+                        )
+                      else
+                        Container(
+                          width: 6.5,
+                          height: 6.5,
+                          decoration: BoxDecoration(
+                            color: quotaDotColor,
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      )
-                    else
-                      Container(
-                        width: 6.5,
-                        height: 6.5,
-                        decoration: BoxDecoration(
-                          color: quotaDotColor,
-                          shape: BoxShape.circle,
+                      if (quotaLabel.isNotEmpty) ...[
+                        const SizedBox(width: 5),
+                        Text(
+                          quotaLabel,
+                          style: TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            color: workbenchOpen ? p.accent : p.textPrimary,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                    if (quotaLabel.isNotEmpty) ...[
-                      const SizedBox(width: 5),
-                      Text(
-                        quotaLabel,
-                        style: TextStyle(
-                          fontFamily: 'JetBrainsMono',
-                          color: workbenchOpen ? p.accent : p.textPrimary,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),
@@ -2732,7 +2770,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                 borderRadius: BorderRadius.circular(999),
                 onTap: () => _startAcpSession(),
                 child: Container(
-                  height: 38,
+                  height: 42,
                   padding: const EdgeInsets.symmetric(horizontal: 11),
                   decoration: BoxDecoration(
                     color: p.accent,
@@ -2762,20 +2800,18 @@ class _WorkspaceShellState extends State<WorkspaceShell>
               haptic: true,
               borderRadius: BorderRadius.circular(999),
               onTap: _newConversation,
-              child: Container(
-                width: 38,
-                height: 38,
-                decoration: islandDecoration(
-                  p,
-                  radius: 999,
-                  fill: pillBg,
-                  shadowScale: 0.68,
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  Icons.edit_outlined,
-                  size: 17.5,
-                  color: p.textPrimary,
+              child: DshGlassChrome(
+                radius: 999,
+                tintFill: pillBg,
+                shadowScale: 0.68,
+                child: SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: p.textPrimary,
+                  ),
                 ),
               ),
             ),
@@ -2996,45 +3032,25 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                   mascotPaused: _appPaused,
                 ),
 
-                // DSH Go Concentric Stadium Composer Capsule (focus-scoped listener, zero whole-shell rebuilds)
+                // DSH Go Concentric Frosted Glass Stadium Composer Capsule
                 ListenableBuilder(
                   listenable: _promptFocus,
                   builder: (ctx, child) {
                     final prismActive = _promptFocus.hasFocus || _isStreaming;
-                    return AnimatedContainer(
-                      duration: PrismMotion.of(ctx, PrismMotion.quick),
-                      curve: Curves.easeOutCubic,
-                      decoration: BoxDecoration(
-                        color: p.surface,
-                        borderRadius: BorderRadius.circular(26),
-                        border: Border.all(
-                          color: prismActive
-                              ? p.accent.withAlpha(_isStreaming ? 150 : 105)
-                              : (isDark
-                                  ? const Color(0x26FFFFFF)
-                                  : const Color(0x1C0B152D)),
-                          width: prismActive ? 1.25 : 1.0,
-                        ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: (isDark
-                                    ? const Color(0xFF03060D)
-                                    : const Color(0xFF0B152D))
-                                .withAlpha(isDark ? 96 : 16),
-                            blurRadius: prismActive ? 22 : 16,
-                            offset: const Offset(0, 5),
-                          ),
-                        ],
-                      ),
-                      child: child,
+                    return DshGlassChrome(
+                      radius: 26,
+                      blurSigma: 16,
+                      shadowScale: prismActive ? 0.92 : 0.72,
+                      borderColor: prismActive
+                          ? p.accent.withAlpha(_isStreaming ? 160 : 115)
+                          : null,
+                      child: child!,
                     );
                   },
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(25),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
                         SmoothReveal(
                           open: _attachments.isNotEmpty,
                           duration: PrismMotion.collapse,
@@ -3307,7 +3323,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                         ),
                       ],
                     ),
-                  ),
                 ),
               ],
             ),

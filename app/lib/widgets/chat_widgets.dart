@@ -486,12 +486,14 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                 ),
               if (displayText.isNotEmpty)
-                Text(
-                  displayText,
-                  style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 14.5,
-                    height: 1.56,
+                SelectionArea(
+                  child: Text(
+                    displayText,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 14.5,
+                      height: 1.56,
+                    ),
                   ),
                 )
               else if (m.images.isEmpty &&
@@ -562,16 +564,18 @@ class _MessageBubbleState extends State<MessageBubble> {
           // Editorial borderless Markdown prose + Obsidian Prism fenced Code Cards
           if (visibleText.isNotEmpty) ...[
             if (hasProcess) const SizedBox(height: 6),
-            MarkdownBody(
-              data: visibleText,
-              selectable: false,
-              styleSheet: mdStyle,
-              builders: {
-                'pre': PrismCodeBlockBuilder(
-                  palette: p,
-                  onCopy: (code) => _copyText(code, '已复制代码块'),
-                ),
-              },
+            SelectionArea(
+              child: MarkdownBody(
+                data: visibleText,
+                selectable: false,
+                styleSheet: mdStyle,
+                builders: {
+                  'pre': PrismCodeBlockBuilder(
+                    palette: p,
+                    onCopy: (code) => _copyText(code, '已复制代码块'),
+                  ),
+                },
+              ),
             ),
             if (m.text.length > _foldThreshold && !m.isStreaming)
               Padding(
