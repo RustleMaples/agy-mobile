@@ -198,6 +198,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       !_isPlanFinished;
 
   DateTime? _phaseStartedAt;
+  DateTime? _turnStartedAt;
+  String? _queuedPrompt;
+  bool _hasDraftText = false;
   String _activePhaseLabel = '';
   Duration _phaseElapsed = Duration.zero;
 
@@ -250,8 +253,12 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   void _onPromptChanged() {
     final text = _promptCtrl.text;
     final shouldShow = text.startsWith('/') && !text.contains(' ');
-    if (shouldShow != _showSlashMenu) {
-      setState(() => _showSlashMenu = shouldShow);
+    final hasDraft = text.trim().isNotEmpty;
+    if (shouldShow != _showSlashMenu || hasDraft != _hasDraftText) {
+      setState(() {
+        _showSlashMenu = shouldShow;
+        _hasDraftText = hasDraft;
+      });
     }
   }
 
@@ -386,6 +393,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _stepsOrbExpanded = false;
         _stepsDismissed = false;
         _showAuxPane = false;
+        _queuedPrompt = null;
+        _turnStartedAt = null;
         _clearAllTimers();
         _hiddenHistoryCount = null;
         _currentSessionTitle = null;
@@ -442,6 +451,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _stepsOrbExpanded = false;
         _stepsDismissed = false;
         _showAuxPane = false;
+        _queuedPrompt = null;
+        _turnStartedAt = null;
         _clearAllTimers();
         _hiddenHistoryCount = null;
         _pendingPermission = null;
@@ -506,6 +517,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _stepsOrbExpanded = false;
         _stepsDismissed = false;
         _showAuxPane = false;
+        _queuedPrompt = null;
+        _turnStartedAt = null;
         _clearAllTimers();
         _usageUsed = snap.usageUsed;
         _usageSize = snap.usageSize;
@@ -868,10 +881,19 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       case 'turn_complete':
         _flushStreamBuffers();
         _stopPhaseTimer();
+        final turnElapsed = _turnStartedAt != null
+            ? DateTime.now().difference(_turnStartedAt!)
+            : null;
+        _turnStartedAt = null;
+        final queued = _queuedPrompt;
         setState(() {
           _isStreaming = false;
+          _queuedPrompt = null;
           if (_messages.isNotEmpty && _messages.last.role == 'agent') {
             _messages.last.isStreaming = false;
+            if (turnElapsed != null) {
+              _messages.last.turnDuration = turnElapsed;
+            }
           }
           if (_isPlanFinished) {
             _stepsOrbExpanded = false;
@@ -879,13 +901,24 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         });
         _notifyAux();
         _refreshSessions();
+        if (queued != null && queued.trim().isNotEmpty) {
+          Future<void>.delayed(const Duration(milliseconds: 120), () {
+            if (mounted && !_isStreaming) {
+              _sendPrompt(queued);
+            }
+          });
+        }
         break;
       case 'error':
         _flushStreamBuffers();
         _stopPhaseTimer();
+        _turnStartedAt = null;
         final msg = (evt['message'] ?? '未知错误').toString();
         _appendLog('[error] $msg');
-        setState(() => _isStreaming = false);
+        setState(() {
+          _isStreaming = false;
+          _queuedPrompt = null;
+        });
         _showSnack(msg);
         break;
     }
@@ -1035,7 +1068,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     }
 
     final atts = List<PendingAttachment>.from(_attachments);
-    _promptCtrl.clear();
+    if (overrideText == null) _promptCtrl.clear();
 
     setState(() {
       _attachments.clear();
@@ -1047,6 +1080,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _stepsMinimizedByUser = false;
       }
       _isStreaming = true;
+      _turnStartedAt = DateTime.now();
       _messages.add(ChatMessage(
         id: 'u_${DateTime.now().microsecondsSinceEpoch}',
         role: 'user',
@@ -1336,6 +1370,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      sheetAnimationStyle: PrismMotion.sheetStyle(context),
       builder: (sheetCtx) => SizedBox(
         height: MediaQuery.of(context).size.height * 0.80,
         child: ListenableBuilder(
@@ -1443,6 +1478,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       context: context,
       backgroundColor: Colors.transparent,
       isScrollControlled: true,
+      sheetAnimationStyle: PrismMotion.sheetStyle(context),
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
         child: Container(
@@ -1597,6 +1633,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
+      sheetAnimationStyle: PrismMotion.sheetStyle(context),
       builder: (sheetCtx) => Container(
         margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
         decoration: islandDecoration(p, radius: 24, shadowScale: 1.2),
@@ -1824,6 +1861,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         },
         onOpenQuota: () {
           if (isDrawer) Navigator.of(context).maybePop();
+          if (_showAuxPane) setState(() => _showAuxPane = false);
           _openContextQuotaSheet();
         },
         onOpenSettings: () {
@@ -2122,8 +2160,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       right: 12,
                       bottom: 14,
                       child: AnimatedSwitcher(
-                        duration: const Duration(milliseconds: 240),
-                        switchInCurve: Curves.easeOutCubic,
+                        duration: PrismMotion.of(
+                          context,
+                          PrismMotion.emphasized,
+                        ),
+                        switchInCurve: PrismMotion.glide,
                         switchOutCurve: Curves.easeInCubic,
                         transitionBuilder: (child, anim) {
                           final slide = Tween<Offset>(
@@ -2627,6 +2668,116 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                   onOpenPanel: () => _openWorkbench(tab: 1),
                   onCancelTimer: _cancelTimer,
                 ),
+                if (_queuedPrompt != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 11,
+                      vertical: 6,
+                    ),
+                    decoration: islandDecoration(
+                      p,
+                      radius: 16,
+                      fill: p.surfaceElevated,
+                      shadowScale: 0.65,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.schedule_send_rounded,
+                          size: 14,
+                          color: p.accent,
+                        ),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '排队中 · ${_queuedPrompt!.replaceAll(RegExp(r'\s+'), ' ')}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontSize: 11.5,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            final q = _queuedPrompt;
+                            if (q == null || q.trim().isEmpty) return;
+                            HapticFeedback.lightImpact();
+                            _client.cancelTurn();
+                            _stopPhaseTimer();
+                            setState(() {
+                              _queuedPrompt = null;
+                              _isStreaming = false;
+                              _turnStartedAt = null;
+                              if (_messages.isNotEmpty &&
+                                  _messages.last.role == 'agent') {
+                                _messages.last.isStreaming = false;
+                              }
+                            });
+                            Future<void>.delayed(
+                              const Duration(milliseconds: 180),
+                              () {
+                                if (mounted && !_isStreaming) {
+                                  _sendPrompt(q);
+                                }
+                              },
+                            );
+                          },
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: p.accent.withAlpha(24),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '立即发送',
+                              style: TextStyle(
+                                color: p.accent,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(999),
+                          onTap: () {
+                            final q = _queuedPrompt;
+                            setState(() => _queuedPrompt = null);
+                            if (q != null && q.isNotEmpty) {
+                              _promptCtrl.text = q;
+                              _promptCtrl.selection =
+                                  TextSelection.fromPosition(
+                                TextPosition(offset: q.length),
+                              );
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 6,
+                              vertical: 3,
+                            ),
+                            child: Text(
+                              '撤回',
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 Padding(
                   padding: EdgeInsets.only(top: _showMascots ? 12 : 0),
                   child: Stack(
@@ -2783,9 +2934,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                                           border: InputBorder.none,
                                           enabledBorder: InputBorder.none,
                                           focusedBorder: InputBorder.none,
-                                          hintText: _status.sessionActive
-                                              ? '向 Antigravity 提问，或输入 / 呼出指令…'
-                                              : '请先启动 ACP 或在设置页初始化环境…',
+                                          hintText: _isStreaming
+                                              ? '生成中 · 可先输入并排队发送…'
+                                              : (_status.sessionActive
+                                                  ? '向 Antigravity 提问，或输入 / 呼出指令…'
+                                                  : '请先启动 ACP 或在设置页初始化环境…'),
                                           hintStyle: TextStyle(
                                             color: p.placeholder,
                                             fontSize: 14.5,
@@ -2922,6 +3075,41 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                                             onTap: _openContextQuotaSheet,
                                           ),
                                           const Spacer(),
+                                          if (_isStreaming && _hasDraftText) ...[
+                                            Tooltip(
+                                              message: '排队发送（本轮完成后自动发）',
+                                              child: SpringTap(
+                                                haptic: true,
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                                onTap: () {
+                                                  final draft =
+                                                      _promptCtrl.text.trim();
+                                                  if (draft.isEmpty) return;
+                                                  HapticFeedback
+                                                      .selectionClick();
+                                                  _promptCtrl.clear();
+                                                  setState(() =>
+                                                      _queuedPrompt = draft);
+                                                },
+                                                child: Container(
+                                                  width: 34,
+                                                  height: 34,
+                                                  decoration: BoxDecoration(
+                                                    color: p.accent,
+                                                    shape: BoxShape.circle,
+                                                  ),
+                                                  alignment: Alignment.center,
+                                                  child: const Icon(
+                                                    Icons.arrow_upward_rounded,
+                                                    color: Colors.white,
+                                                    size: 18,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 6),
+                                          ],
                                           SpringTap(
                                             haptic: true,
                                             borderRadius:
@@ -2930,6 +3118,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                                               if (_isStreaming) {
                                                 _client.cancelTurn();
                                                 _stopPhaseTimer();
+                                                _turnStartedAt = null;
                                                 setState(
                                                     () => _isStreaming = false);
                                               } else {

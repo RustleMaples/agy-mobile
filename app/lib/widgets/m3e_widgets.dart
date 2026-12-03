@@ -1,5 +1,41 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+
+/// Unified Obsidian Prism motion tokens inspired by DSH Go's calm, fast,
+/// hand-aligned interaction physics. Respects OS "Remove Animations".
+abstract final class PrismMotion {
+  static const press = Duration(milliseconds: 90);
+  static const quick = Duration(milliseconds: 160);
+  static const standard = Duration(milliseconds: 240);
+  static const collapse = Duration(milliseconds: 280);
+  static const emphasized = Duration(milliseconds: 340);
+  static const sheetIn = Duration(milliseconds: 360);
+  static const sheetOut = Duration(milliseconds: 250);
+
+  static const Curve std = Curves.easeInOutCubic;
+  static const Curve collapseCurve = Curves.easeInOutCubic;
+  static const Curve glide = Cubic(0.32, 0.72, 0.0, 1.0);
+  static const Curve sheetRise = Cubic(0.2, 0.9, 0.25, 1.0);
+  static const Curve sheetFall = Curves.easeOutCubic;
+
+  static bool reduced(BuildContext context) =>
+      MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+
+  static Duration of(BuildContext context, Duration duration) =>
+      reduced(context) ? Duration.zero : duration;
+
+  static AnimationStyle sheetStyle(BuildContext context) {
+    if (reduced(context)) return AnimationStyle.noAnimation;
+    return const AnimationStyle(
+      duration: sheetIn,
+      reverseDuration: sheetOut,
+      curve: sheetRise,
+      reverseCurve: sheetFall,
+    );
+  }
+}
 
 /// Tactile press-scale spring wrapper for floating Islands, pills, and buttons.
 /// Zero background controllers — runs on demand via implicit animations.
@@ -32,9 +68,12 @@ class _SpringTapState extends State<SpringTap> {
   @override
   Widget build(BuildContext context) {
     return AnimatedScale(
-      scale: _pressed ? 0.962 : 1.0,
-      duration: Duration(milliseconds: _pressed ? 85 : 210),
-      curve: _pressed ? Curves.easeOut : Curves.easeOutBack,
+      scale: _pressed ? 0.97 : 1.0,
+      duration: PrismMotion.of(
+        context,
+        _pressed ? PrismMotion.press : PrismMotion.quick,
+      ),
+      curve: Curves.easeOutCubic,
       child: Material(
         color: Colors.transparent,
         child: InkWell(
@@ -49,6 +88,223 @@ class _SpringTapState extends State<SpringTap> {
                   widget.onTap?.call();
                 },
           child: widget.child,
+        ),
+      ),
+    );
+  }
+}
+
+/// Expand / collapse container with synchronized height glide and content fade.
+/// Zero idle controller allocation when initially collapsed (`open == false`).
+class SmoothReveal extends StatefulWidget {
+  final bool open;
+  final Widget child;
+  final Duration duration;
+  final Curve curve;
+
+  const SmoothReveal({
+    super.key,
+    required this.open,
+    required this.child,
+    this.duration = PrismMotion.collapse,
+    this.curve = PrismMotion.collapseCurve,
+  });
+
+  @override
+  State<SmoothReveal> createState() => _SmoothRevealState();
+}
+
+class _SmoothRevealState extends State<SmoothReveal>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  CurvedAnimation? _size;
+  CurvedAnimation? _fade;
+
+  void _ensureController(double initialValue) {
+    if (_ctrl != null) return;
+    final ctrl = AnimationController(
+      vsync: this,
+      duration: widget.duration,
+      value: initialValue,
+    )..addStatusListener((status) {
+        if (status == AnimationStatus.dismissed && mounted) {
+          setState(() {});
+        }
+      });
+    _ctrl = ctrl;
+    _size = CurvedAnimation(
+      parent: ctrl,
+      curve: widget.curve,
+      reverseCurve: widget.curve.flipped,
+    );
+    _fade = CurvedAnimation(
+      parent: ctrl,
+      curve: const Interval(0.28, 1.0, curve: Curves.easeOut),
+    );
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.open) {
+      _ensureController(1.0);
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_ctrl != null) {
+      _ctrl!.duration = PrismMotion.of(context, widget.duration);
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant SmoothReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final dur = PrismMotion.of(context, widget.duration);
+    if (widget.open != oldWidget.open) {
+      if (dur == Duration.zero) {
+        if (_ctrl != null) {
+          _ctrl!.duration = Duration.zero;
+          _ctrl!.value = widget.open ? 1.0 : 0.0;
+        }
+        if (mounted) setState(() {});
+        return;
+      }
+      _ensureController(oldWidget.open ? 1.0 : 0.0);
+      _ctrl!.duration = dur;
+      if (widget.open) {
+        _ctrl!.forward();
+      } else {
+        _ctrl!.reverse();
+      }
+    } else if (_ctrl != null) {
+      _ctrl!.duration = dur;
+    }
+  }
+
+  @override
+  void dispose() {
+    _fade?.dispose();
+    _size?.dispose();
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!widget.open && (_ctrl == null || _ctrl!.isDismissed)) {
+      return const SizedBox.shrink();
+    }
+    if (widget.open && _ctrl == null) {
+      return widget.child;
+    }
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        Widget inner = FadeTransition(opacity: _fade!, child: widget.child);
+        if (constraints.hasBoundedWidth) {
+          inner = SizedBox(width: constraints.maxWidth, child: inner);
+        }
+        return SizeTransition(
+          sizeFactor: _size!,
+          alignment: AlignmentDirectional.topStart,
+          child: inner,
+        );
+      },
+    );
+  }
+}
+
+/// Tactile copy button that cross-fades to a check mark for 1.6s after copying.
+class AnimatedCopyButton extends StatefulWidget {
+  final VoidCallback onCopy;
+  final double size;
+  final Color? color;
+  final Color? successColor;
+  final String tooltip;
+  final String? label;
+
+  const AnimatedCopyButton({
+    super.key,
+    required this.onCopy,
+    this.size = 14,
+    this.color,
+    this.successColor,
+    this.tooltip = '复制',
+    this.label,
+  });
+
+  @override
+  State<AnimatedCopyButton> createState() => _AnimatedCopyButtonState();
+}
+
+class _AnimatedCopyButtonState extends State<AnimatedCopyButton> {
+  bool _copied = false;
+  Timer? _resetTimer;
+
+  void _trigger() {
+    HapticFeedback.selectionClick();
+    widget.onCopy();
+    _resetTimer?.cancel();
+    setState(() => _copied = true);
+    _resetTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final fg = _copied
+        ? (widget.successColor ?? const Color(0xFF50A37B))
+        : (widget.color ?? Theme.of(context).iconTheme.color ?? Colors.grey);
+
+    return Tooltip(
+      message: _copied ? '已复制' : widget.tooltip,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(6),
+        onTap: _trigger,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AnimatedSwitcher(
+                duration: PrismMotion.of(context, PrismMotion.quick),
+                transitionBuilder: (child, anim) => ScaleTransition(
+                  scale: anim,
+                  child: FadeTransition(opacity: anim, child: child),
+                ),
+                child: Icon(
+                  _copied ? Icons.check_rounded : Icons.copy_rounded,
+                  key: ValueKey(_copied),
+                  size: widget.size,
+                  color: fg,
+                ),
+              ),
+              if (widget.label != null) ...[
+                const SizedBox(width: 4),
+                AnimatedSwitcher(
+                  duration: PrismMotion.of(context, PrismMotion.quick),
+                  child: Text(
+                    _copied ? '已复制' : widget.label!,
+                    key: ValueKey(_copied),
+                    style: TextStyle(
+                      color: fg,
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ),
     );

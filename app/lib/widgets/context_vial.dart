@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core_client.dart';
 import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
+import 'm3e_widgets.dart';
 
 /// Composer bottom-right circular progress ring + percentage (`◯ 47%`)
 /// matching `social-preview.png` & `companions.webp`.
@@ -521,6 +522,7 @@ Future<void> showContextQuotaPopover({
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
+    sheetAnimationStyle: PrismMotion.sheetStyle(context),
     builder: (ctx) => Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(

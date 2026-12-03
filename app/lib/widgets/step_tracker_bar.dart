@@ -157,10 +157,11 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
       return const SizedBox.shrink();
     }
 
-    // Streaming with no explicit step checklist yet: sleek compact phase bar.
+    // Streaming with no explicit step checklist yet: sleek compact phase pill.
     if (steps.isEmpty && widget.isStreaming) {
       return Container(
         margin: const EdgeInsets.only(bottom: 6),
+        constraints: const BoxConstraints(minHeight: 36),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
         decoration: islandDecoration(p, radius: 18, shadowScale: 0.70),
         child: Row(
@@ -289,64 +290,64 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: widget.isStreaming
-                        ? Row(
-                            children: [
-                              Expanded(
-                                child: ShimmerText(
-                                  text: widget.activePhaseLabel.isNotEmpty
-                                      ? widget.activePhaseLabel
-                                      : (activeIdx >= 0
-                                          ? steps[activeIdx].content
-                                          : '正在执行计划…'),
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: p.textSecondary,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                  baseColor: p.textSecondary,
-                                  highlightColor: p.textPrimary,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Text(
-                                formatElapsedShort(widget.phaseElapsed),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: widget.isStreaming
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: ShimmerText(
+                                text: widget.activePhaseLabel.isNotEmpty
+                                    ? widget.activePhaseLabel
+                                    : (activeIdx >= 0
+                                        ? steps[activeIdx].content
+                                        : '正在执行计划…'),
                                 style: TextStyle(
-                                  fontFamily: 'JetBrainsMono',
-                                  fontSize: 10.5,
-                                  color: p.textMuted,
+                                  fontSize: 12,
+                                  color: p.textSecondary,
+                                  fontWeight: FontWeight.w500,
                                 ),
+                                baseColor: p.textSecondary,
+                                highlightColor: p.textPrimary,
                               ),
-                            ],
-                          )
-                        : Row(
-                            children: [
-                              Expanded(
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(3),
-                                  child: LinearProgressIndicator(
-                                    value: progress,
-                                    minHeight: 4,
-                                    backgroundColor: p.surfaceElevated,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      failedCount > 0 ? p.danger : p.success,
-                                    ),
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              formatElapsedShort(widget.phaseElapsed),
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                fontSize: 10.5,
+                                color: p.textMuted,
+                              ),
+                            ),
+                          ],
+                        )
+                      : Row(
+                          children: [
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(3),
+                                child: LinearProgressIndicator(
+                                  value: progress,
+                                  minHeight: 4,
+                                  backgroundColor: p.surfaceElevated,
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    failedCount > 0 ? p.danger : p.success,
                                   ),
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Text(
-                                allFinished ? '全部完成' : '任务已暂停',
-                                style: TextStyle(
-                                  color: p.textMuted,
-                                  fontSize: 11.5,
-                                ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              allFinished ? '全部完成' : '任务已暂停',
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 11.5,
                               ),
-                            ],
-                          ),
-                  ),
+                            ),
+                          ],
+                        ),
+                ),
                   const SizedBox(width: 4),
                   if (widget.onMinimizeToOrb != null)
                     Tooltip(
@@ -388,10 +389,10 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
                         ),
                       ),
                     ),
-                  AnimatedRotation(
+          AnimatedRotation(
                     turns: _expanded ? 0.5 : 0.0,
-                    duration: const Duration(milliseconds: 200),
-                    curve: Curves.easeOutCubic,
+                    duration: PrismMotion.of(context, PrismMotion.collapse),
+                    curve: PrismMotion.collapseCurve,
                     child: Icon(
                       Icons.expand_more_rounded,
                       size: 17,
@@ -402,72 +403,76 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
               ),
             ),
           ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: _expanded
-                ? Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
-                    decoration: BoxDecoration(
-                      border: Border(top: BorderSide(color: p.borderEtched)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SizedBox(height: 6),
-                        if (hiddenBefore > 0)
-                          InkWell(
-                            onTap: () => setState(() => _showAllSteps = true),
-                            child: Padding(
-                              padding: const EdgeInsets.only(bottom: 5),
-                              child: Text(
-                                '⋮ 前面还有 $hiddenBefore 项步骤（点击展开）',
-                                style: TextStyle(
-                                  color: p.textMuted,
-                                  fontSize: 11,
-                                  fontFamily: 'JetBrainsMono',
-                                ),
+          SmoothReveal(
+            open: _expanded,
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: p.borderEtched)),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 210),
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 6),
+                      if (hiddenBefore > 0)
+                        InkWell(
+                          onTap: () => setState(() => _showAllSteps = true),
+                          child: Padding(
+                            padding: const EdgeInsets.only(bottom: 5),
+                            child: Text(
+                              '⋮ 前面还有 $hiddenBefore 项步骤（点击展开）',
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 11,
+                                fontFamily: 'JetBrainsMono',
                               ),
                             ),
                           ),
-                        StepChecklistList(steps: visible),
-                        if (hiddenAfter > 0)
-                          InkWell(
-                            onTap: () => setState(() => _showAllSteps = true),
-                            child: Padding(
-                              padding: const EdgeInsets.only(top: 2),
-                              child: Text(
-                                '⋮ 后续还有 $hiddenAfter 项步骤（点击展开）',
-                                style: TextStyle(
-                                  color: p.textMuted,
-                                  fontSize: 11,
-                                  fontFamily: 'JetBrainsMono',
-                                ),
+                        ),
+                      StepChecklistList(steps: visible),
+                      if (hiddenAfter > 0)
+                        InkWell(
+                          onTap: () => setState(() => _showAllSteps = true),
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '⋮ 后续还有 $hiddenAfter 项步骤（点击展开）',
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 11,
+                                fontFamily: 'JetBrainsMono',
                               ),
                             ),
                           ),
-                        if (_showAllSteps && total > 7)
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: () =>
-                                  setState(() => _showAllSteps = false),
-                              style: TextButton.styleFrom(
-                                visualDensity: VisualDensity.compact,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 2,
-                                ),
+                        ),
+                      if (_showAllSteps && total > 7)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () =>
+                                setState(() => _showAllSteps = false),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 2,
                               ),
-                              child: const Text('收起多余步骤', style: TextStyle(fontSize: 11)),
+                            ),
+                            child: const Text(
+                              '收起多余步骤',
+                              style: TextStyle(fontSize: 11),
                             ),
                           ),
-                      ],
-                    ),
-                  )
-                : const SizedBox.shrink(),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           ),
         ],
       ),

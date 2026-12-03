@@ -493,7 +493,10 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                 )
               : Column(
                   children: widget.recentTools.take(24).map((t) {
-                    final preview = extractToolPreviewLine(t);
+                    final preview = extractToolCompactTarget(t);
+                    final isCode = isToolCodeSummary(t);
+                    final showSub =
+                        preview.isNotEmpty && preview != t.title;
                     return InkWell(
                       borderRadius: BorderRadius.circular(12),
                       onTap: () => widget.onInspectTool(t),
@@ -527,14 +530,15 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                                       fontWeight: FontWeight.w500,
                                     ),
                                   ),
-                                  if (preview != null) ...[
+                                  if (showSub) ...[
                                     const SizedBox(height: 2),
                                     Text(
                                       preview,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
-                                        fontFamily: 'JetBrainsMono',
+                                        fontFamily:
+                                            isCode ? 'JetBrainsMono' : null,
                                         color: p.textMuted,
                                         fontSize: 10.5,
                                       ),

@@ -316,6 +316,7 @@ Future<void> showPeriodicModelPicker({
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
+    sheetAnimationStyle: PrismMotion.sheetStyle(context),
     builder: (ctx) => _PeriodicModelSheet(
       meta: meta,
       onSelectModel: onSelectModel,
@@ -905,7 +906,6 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
               ),
             ),
           ),
-        ),
         ),
       ),
     );

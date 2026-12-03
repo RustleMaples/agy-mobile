@@ -100,38 +100,18 @@ class PrismCodeBlockBuilder extends MarkdownElementBuilder {
                   ),
                 ),
                 const Spacer(),
-                InkWell(
-                  borderRadius: BorderRadius.circular(6),
-                  onTap: () => onCopy(code),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: palette.selectionWash,
-                      borderRadius: BorderRadius.circular(6),
-                      border: Border.all(color: palette.borderEtched),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          Icons.copy_rounded,
-                          size: 11.5,
-                          color: palette.textSecondary,
-                        ),
-                        const SizedBox(width: 4),
-                        Text(
-                          '复制',
-                          style: TextStyle(
-                            color: palette.textSecondary,
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
+                Container(
+                  decoration: BoxDecoration(
+                    color: palette.selectionWash,
+                    borderRadius: BorderRadius.circular(6),
+                    border: Border.all(color: palette.borderEtched),
+                  ),
+                  child: AnimatedCopyButton(
+                    label: '复制',
+                    size: 11.5,
+                    color: palette.textSecondary,
+                    successColor: palette.success,
+                    onCopy: () => onCopy(code),
                   ),
                 ),
               ],
@@ -416,93 +396,116 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                 ),
               ],
-              const Spacer(),
-              if (m.text.isNotEmpty)
-                InkWell(
-                  borderRadius: BorderRadius.circular(5),
-                  onTap: () => _copyText(m.text, '已复制完整回复'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 5,
-                      vertical: 2,
-                    ),
-                    child: Icon(
-                      Icons.copy_rounded,
-                      size: 13.5,
-                      color: p.placeholder,
-                    ),
-                  ),
-                ),
             ],
           ),
 
-          // Minimal inline thinking pill
+          // Aligned 24dp-column Thinking row & collapsible thread rail
           if (m.thought.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            InkWell(
-              borderRadius: BorderRadius.circular(5),
-              onTap: () =>
-                  setState(() => _thoughtExpanded = !_thoughtExpanded),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Icon(
-                      Icons.auto_awesome_outlined,
-                      size: 12.5,
-                      color: p.accentSecondary,
-                    ),
-                    const SizedBox(width: 5),
-                    Text(
-                      '已思考 · ${_fmtCharCount(m.thought.length)}',
-                      style: TextStyle(
-                        color: p.textMuted,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w400,
-                      ),
-                    ),
-                    const SizedBox(width: 3),
-                    AnimatedRotation(
-                      turns: _thoughtExpanded ? 0.25 : 0.0,
-                      duration: const Duration(milliseconds: 180),
-                      curve: Curves.easeOutCubic,
-                      child: Icon(
-                        Icons.chevron_right_rounded,
-                        size: 14.5,
-                        color: p.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            AnimatedSize(
-              duration: const Duration(milliseconds: 220),
-              curve: Curves.easeOutCubic,
-              alignment: Alignment.topLeft,
-              child: _thoughtExpanded
-                  ? Container(
-                      margin: const EdgeInsets.only(top: 4, bottom: 4, left: 4),
-                      padding: const EdgeInsets.fromLTRB(11, 5, 8, 5),
-                      decoration: BoxDecoration(
-                        border: Border(
-                          left: BorderSide(
-                            color: p.accent.withAlpha(90),
-                            width: 1.5,
+            const SizedBox(height: 6),
+            Builder(
+              builder: (_) {
+                final snippet = _extractThoughtSnippet(m.thought);
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: () =>
+                      setState(() => _thoughtExpanded = !_thoughtExpanded),
+                  child: Padding(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: p.accentSecondary
+                                .withAlpha(isDark ? 30 : 20),
+                            borderRadius: BorderRadius.circular(7.5),
+                          ),
+                          alignment: Alignment.center,
+                          child: Icon(
+                            Icons.auto_awesome_outlined,
+                            size: 13.5,
+                            color: p.accentSecondary,
                           ),
                         ),
-                      ),
-                      child: Text(
-                        m.thought,
-                        style: TextStyle(
-                          color: p.textMuted,
-                          fontSize: 12,
-                          height: 1.5,
+                        const SizedBox(width: 8),
+                        Text(
+                          '思考',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
+                        if (snippet.isNotEmpty) ...[
+                          Container(
+                            width: 3,
+                            height: 3,
+                            margin: const EdgeInsets.symmetric(horizontal: 6),
+                            decoration: BoxDecoration(
+                              color: p.textMuted,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          Expanded(
+                            child: Text(
+                              snippet,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 12,
+                              ),
+                            ),
+                          ),
+                        ] else
+                          const Spacer(),
+                        const SizedBox(width: 8),
+                        Text(
+                          _fmtCharCount(m.thought.length),
+                          style: TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            color: p.placeholder,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                        const SizedBox(width: 4),
+                        AnimatedRotation(
+                          turns: _thoughtExpanded ? 0.5 : 0.0,
+                          duration: PrismMotion.of(
+                            context,
+                            PrismMotion.collapse,
+                          ),
+                          curve: PrismMotion.collapseCurve,
+                          child: Icon(
+                            Icons.expand_more_rounded,
+                            size: 16,
+                            color: p.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+            SmoothReveal(
+              open: _thoughtExpanded,
+              child: _ThreadRail(
+                color: p.accentSecondary.withAlpha(85),
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 4, bottom: 6),
+                  child: Text(
+                    m.thought,
+                    style: TextStyle(
+                      color: p.textMuted,
+                      fontSize: 12.2,
+                      height: 1.55,
+                    ),
+                  ),
+                ),
+              ),
             ),
           ],
 
@@ -554,6 +557,42 @@ class _MessageBubbleState extends State<MessageBubble> {
                   ),
                 ),
               ),
+            if (!m.isStreaming)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Builder(
+                  builder: (_) {
+                    final metaParts = <String>[
+                      if (m.turnDuration != null &&
+                          m.turnDuration!.inSeconds > 0)
+                        _fmtTurnDuration(m.turnDuration!),
+                      if (m.toolCalls.isNotEmpty)
+                        '${m.toolCalls.length} 次工具',
+                      _fmtCharCount(m.text.length),
+                    ];
+                    return Row(
+                      children: [
+                        AnimatedCopyButton(
+                          size: 15,
+                          color: p.textMuted,
+                          successColor: p.success,
+                          tooltip: '复制回复',
+                          onCopy: () => _copyText(m.text, '已复制完整回复'),
+                        ),
+                        const Spacer(),
+                        Text(
+                          metaParts.join(' · '),
+                          style: TextStyle(
+                            fontFamily: 'JetBrainsMono',
+                            fontSize: 11,
+                            color: p.placeholder,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
           ] else if (m.isStreaming &&
               m.toolCalls.isEmpty &&
               m.thought.isEmpty) ...[
@@ -588,6 +627,51 @@ Color _toolCategoryColor(String cat, PrismPalette p) {
   }
 }
 
+class _ThreadRail extends StatelessWidget {
+  final Color color;
+  final Widget child;
+
+  const _ThreadRail({
+    required this.color,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      painter: _ThreadRailPainter(color),
+      child: Padding(
+        padding: const EdgeInsets.only(left: 30),
+        child: child,
+      ),
+    );
+  }
+}
+
+class _ThreadRailPainter extends CustomPainter {
+  final Color color;
+
+  const _ThreadRailPainter(this.color);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.height <= 8) return;
+    const x = 12.0;
+    canvas.drawLine(
+      const Offset(x, 4),
+      Offset(x, size.height - 4),
+      Paint()
+        ..color = color
+        ..strokeWidth = 1.0
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _ThreadRailPainter oldDelegate) =>
+      oldDelegate.color != color;
+}
+
 class _ToolCallTimeline extends StatefulWidget {
   final List<ToolCallItem> toolCalls;
   final bool isStreaming;
@@ -605,6 +689,24 @@ class _ToolCallTimeline extends StatefulWidget {
 
 class _ToolCallTimelineState extends State<_ToolCallTimeline> {
   bool _expanded = false;
+  final Set<String> _openDetailIds = {};
+
+  void _toggleOrInspect(ToolCallItem t) {
+    final hasDetails =
+        (t.rawInputPreview?.isNotEmpty ?? false) ||
+        (t.rawOutputPreview?.isNotEmpty ?? false);
+    if (!hasDetails) {
+      widget.onInspectTool(t);
+      return;
+    }
+    setState(() {
+      if (_openDetailIds.contains(t.id)) {
+        _openDetailIds.remove(t.id);
+      } else {
+        _openDetailIds.add(t.id);
+      }
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -618,7 +720,6 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
 
     final failedCount = doneTools.where((t) => t.isFailed).length;
     final hasFailed = failedCount > 0;
-    final doneLeadColor = hasFailed ? p.danger : p.success;
 
     final Map<String, int> catCounts = {};
     for (final t in doneTools) {
@@ -635,355 +736,540 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
           Builder(
             builder: (_) {
               final catColor = _toolCategoryColor(t.categoryLabel, p);
-              final preview = extractToolPreviewLine(t);
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 6),
-                child: SpringTap(
-                  haptic: true,
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => widget.onInspectTool(t),
-                  child: Container(
+              final target = extractToolCompactTarget(t);
+              final isCode = isToolCodeSummary(t);
+              final inlineOpen = _openDetailIds.contains(t.id);
+              final hasDetails =
+                  (t.rawInputPreview?.isNotEmpty ?? false) ||
+                  (t.rawOutputPreview?.isNotEmpty ?? false);
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 4),
                     decoration: BoxDecoration(
-                      color: catColor.withAlpha(isDark ? 26 : 16),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: catColor.withAlpha(110)),
+                      color: catColor.withAlpha(isDark ? 22 : 14),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: catColor.withAlpha(90)),
                     ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(16),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const PrismTopFilament(
-                            leftFraction: 0.08,
-                            widthFraction: 0.45,
-                            opacity: 0.65,
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 8,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(12),
+                      onTap: () => _toggleOrInspect(t),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                color: catColor.withAlpha(isDark ? 38 : 24),
+                                borderRadius: BorderRadius.circular(7),
+                              ),
+                              alignment: Alignment.center,
+                              child: Icon(t.icon, size: 13.5, color: catColor),
                             ),
-                            child: Row(
-                              children: [
-                                SizedBox(
-                                  width: 14,
-                                  height: 14,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: catColor,
-                                  ),
-                                ),
-                                const SizedBox(width: 8),
-                                Icon(t.icon, size: 14.5, color: catColor),
-                                const SizedBox(width: 6),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      ShimmerText(
-                                        text: '${t.categoryLabel} · ${t.title}',
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 12.2,
-                                          fontWeight: FontWeight.w600,
-                                        ),
-                                        baseColor: catColor,
-                                        highlightColor: p.textPrimary,
-                                      ),
-                                      if (preview != null)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(top: 2),
-                                          child: Text(
-                                            preview,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontFamily: 'JetBrainsMono',
-                                              fontSize: 10.5,
-                                              color: p.textMuted,
-                                            ),
-                                          ),
-                                        ),
-                                    ],
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Icon(
-                                  Icons.chevron_right_rounded,
-                                  size: 16,
-                                  color: p.textMuted,
-                                ),
-                              ],
+                            const SizedBox(width: 8),
+                            Text(
+                              t.categoryLabel,
+                              style: TextStyle(
+                                color: catColor,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
                             ),
-                          ),
-                        ],
+                            Container(
+                              width: 3,
+                              height: 3,
+                              margin:
+                                  const EdgeInsets.symmetric(horizontal: 6),
+                              decoration: BoxDecoration(
+                                color: catColor.withAlpha(180),
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            Expanded(
+                              child: ShimmerText(
+                                text: target,
+                                style: TextStyle(
+                                  fontFamily: isCode ? 'JetBrainsMono' : null,
+                                  color: p.textPrimary,
+                                  fontSize: isCode ? 12 : 12.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                                baseColor: catColor,
+                                highlightColor: p.textPrimary,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 1.7,
+                                color: catColor,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
+                  if (hasDetails)
+                    SmoothReveal(
+                      open: inlineOpen,
+                      child: _ToolCodeWellDrawer(
+                        tool: t,
+                        onInspect: () => widget.onInspectTool(t),
+                      ),
+                    ),
+                ],
               );
             },
           ),
-        if (doneTools.isNotEmpty)
-          Container(
-            decoration: BoxDecoration(
-              color: p.surface.withAlpha(isDark ? 215 : 235),
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(
-                color: hasFailed ? p.danger.withAlpha(95) : p.borderEtched,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => setState(() => _expanded = !_expanded),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 8,
+        if (doneTools.isNotEmpty) ...[
+          InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => setState(() => _expanded = !_expanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: Center(
+                      child: Icon(
+                        hasFailed
+                            ? Icons.warning_amber_rounded
+                            : Icons.check_circle_outline_rounded,
+                        size: 17,
+                        color: hasFailed ? p.danger : p.textMuted,
+                      ),
                     ),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 22,
-                          height: 22,
-                          decoration: BoxDecoration(
-                            color: doneLeadColor.withAlpha(26),
-                            shape: BoxShape.circle,
-                          ),
-                          child: Icon(
-                            hasFailed
-                                ? Icons.warning_amber_rounded
-                                : Icons.check_rounded,
-                            size: 13.5,
-                            color: doneLeadColor,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: Text(
-                            summaryText,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 12.2,
-                              fontWeight: FontWeight.w500,
-                            ),
-                          ),
-                        ),
-                        if (!_expanded)
-                          ...catCounts.entries.take(2).map((e) => Container(
-                                margin: const EdgeInsets.only(left: 4),
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5.5,
-                                  vertical: 1.5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: p.surfaceElevated,
-                                  borderRadius: BorderRadius.circular(5),
-                                  border: Border.all(color: p.borderEtched),
-                                ),
-                                child: Text(
-                                  '${e.key} ${e.value}',
-                                  style: TextStyle(
-                                    color: p.textMuted,
-                                    fontSize: 9.5,
-                                    fontFamily: 'JetBrainsMono',
-                                  ),
-                                ),
-                              )),
-                        Container(
-                          margin: const EdgeInsets.only(left: 5),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      summaryText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: hasFailed ? p.danger : p.textSecondary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  if (!_expanded)
+                    ...catCounts.entries.take(2).map((e) => Container(
+                          margin: const EdgeInsets.only(left: 4),
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 6.5,
+                            horizontal: 5.5,
                             vertical: 1.5,
                           ),
                           decoration: BoxDecoration(
                             color: p.surfaceElevated,
-                            borderRadius: BorderRadius.circular(999),
+                            borderRadius: BorderRadius.circular(5),
                             border: Border.all(color: p.borderEtched),
                           ),
                           child: Text(
-                            '${doneTools.length}',
+                            '${e.key} ${e.value}',
                             style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 10,
-                              fontWeight: FontWeight.w600,
+                              color: p.textMuted,
+                              fontSize: 9.5,
                               fontFamily: 'JetBrainsMono',
                             ),
                           ),
+                        )),
+                  const SizedBox(width: 4),
+                  AnimatedRotation(
+                    turns: _expanded ? 0.5 : 0.0,
+                    duration: PrismMotion.of(context, PrismMotion.collapse),
+                    curve: PrismMotion.collapseCurve,
+                    child: Icon(
+                      Icons.expand_more_rounded,
+                      size: 16.5,
+                      color: p.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SmoothReveal(
+            open: _expanded,
+            child: _ThreadRail(
+              color: p.border.withAlpha(isDark ? 120 : 140),
+              child: Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final t in doneTools)
+                      _ToolStreamRow(
+                        tool: t,
+                        inlineOpen: _openDetailIds.contains(t.id),
+                        onTap: () => _toggleOrInspect(t),
+                        onInspect: () => widget.onInspectTool(t),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _ToolStreamRow extends StatelessWidget {
+  final ToolCallItem tool;
+  final bool inlineOpen;
+  final VoidCallback onTap;
+  final VoidCallback onInspect;
+
+  const _ToolStreamRow({
+    required this.tool,
+    required this.inlineOpen,
+    required this.onTap,
+    required this.onInspect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final isDark = p.brightness == Brightness.dark;
+    final catColor = _toolCategoryColor(tool.categoryLabel, p);
+    final target = extractToolCompactTarget(tool);
+    final isCode = isToolCodeSummary(tool);
+    final hasDetails =
+        (tool.rawInputPreview?.isNotEmpty ?? false) ||
+        (tool.rawOutputPreview?.isNotEmpty ?? false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 34),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 5),
+              child: Row(
+                children: [
+                  Container(
+                    width: 22,
+                    height: 22,
+                    decoration: BoxDecoration(
+                      color: catColor.withAlpha(isDark ? 32 : 22),
+                      borderRadius: BorderRadius.circular(6.5),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(tool.icon, size: 13, color: catColor),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    tool.categoryLabel,
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  Container(
+                    width: 3,
+                    height: 3,
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: p.textMuted,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      target,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: isCode
+                          ? TextStyle(
+                              fontFamily: 'JetBrainsMono',
+                              fontSize: 12,
+                              color: tool.isFailed ? p.danger : p.textMuted,
+                            )
+                          : TextStyle(
+                              fontSize: 12.2,
+                              color: tool.isFailed ? p.danger : p.textMuted,
+                            ),
+                    ),
+                  ),
+                  if (tool.isFailed) ...[
+                    const SizedBox(width: 6),
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 15,
+                      color: p.danger,
+                    ),
+                  ],
+                  if (hasDetails) ...[
+                    const SizedBox(width: 4),
+                    AnimatedRotation(
+                      turns: inlineOpen ? 0.5 : 0.0,
+                      duration: PrismMotion.of(context, PrismMotion.collapse),
+                      curve: PrismMotion.collapseCurve,
+                      child: Icon(
+                        Icons.expand_more_rounded,
+                        size: 15,
+                        color: p.placeholder,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (hasDetails)
+          SmoothReveal(
+            open: inlineOpen,
+            child: _ToolCodeWellDrawer(
+              tool: tool,
+              onInspect: onInspect,
+            ),
+          ),
+      ],
+    );
+  }
+}
+
+class _ToolCodeWellDrawer extends StatelessWidget {
+  final ToolCallItem tool;
+  final VoidCallback onInspect;
+
+  const _ToolCodeWellDrawer({
+    required this.tool,
+    required this.onInspect,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final hasInput =
+        tool.rawInputPreview != null && tool.rawInputPreview!.isNotEmpty;
+    final hasOutput =
+        tool.rawOutputPreview != null && tool.rawOutputPreview!.isNotEmpty;
+    final statusColor =
+        tool.isCompleted ? p.success : (tool.isFailed ? p.danger : p.warning);
+    final sampleText = tool.rawOutputPreview ?? tool.rawInputPreview ?? '';
+    final lineCount =
+        sampleText.isEmpty ? 0 : sampleText.trimRight().split('\n').length;
+    final hasTerminalCmd =
+        tool.categoryLabel == '终端' && extractToolPreviewLine(tool) != null;
+
+    return Container(
+      margin: const EdgeInsets.only(left: 30, top: 3, bottom: 7),
+      decoration: BoxDecoration(
+        color: p.codeBg,
+        borderRadius: BorderRadius.circular(11),
+        border: Border.all(
+          color: tool.isFailed ? p.danger.withAlpha(100) : p.borderEtched,
+        ),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (hasInput)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 6, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '输入参数',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      const Spacer(),
+                      AnimatedCopyButton(
+                        size: 13,
+                        color: p.textMuted,
+                        successColor: p.success,
+                        tooltip: '复制输入',
+                        onCopy: () => Clipboard.setData(
+                          ClipboardData(text: tool.rawInputPreview!),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 110),
+                    child: SingleChildScrollView(
+                      child: hasTerminalCmd
+                          ? Text.rich(
+                              TextSpan(
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  fontSize: 11,
+                                  color: p.textSecondary,
+                                  height: 1.45,
+                                ),
+                                children: [
+                                  TextSpan(
+                                    text: r'$ ',
+                                    style: TextStyle(
+                                      color: p.warning,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                  TextSpan(text: tool.rawInputPreview!),
+                                ],
+                              ),
+                            )
+                          : Text(
+                              tool.rawInputPreview!,
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                fontSize: 11,
+                                color: p.textSecondary,
+                                height: 1.45,
+                              ),
+                            ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          if (hasInput && hasOutput)
+            Divider(height: 1, thickness: 0.5, color: p.borderEtched),
+          if (hasOutput)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 6, 6, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Text(
+                        '输出结果',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0.3,
+                        ),
+                      ),
+                      const Spacer(),
+                      AnimatedCopyButton(
+                        size: 13,
+                        color: p.textMuted,
+                        successColor: p.success,
+                        tooltip: '复制输出',
+                        onCopy: () => Clipboard.setData(
+                          ClipboardData(text: tool.rawOutputPreview!),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 3),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 130),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        tool.rawOutputPreview!,
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          fontSize: 11,
+                          color: p.textPrimary,
+                          height: 1.45,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: p.codeHeaderBg,
+              border: Border(top: BorderSide(color: p.borderEtched)),
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    color: statusColor,
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                const SizedBox(width: 5),
+                Text(
+                  lineCount > 0
+                      ? '${tool.statusLabel} · $lineCount 行'
+                      : tool.statusLabel,
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    fontSize: 10,
+                    color: p.textMuted,
+                  ),
+                ),
+                const Spacer(),
+                InkWell(
+                  borderRadius: BorderRadius.circular(6),
+                  onTap: onInspect,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 2,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          '全屏查看',
+                          style: TextStyle(
+                            color: p.accent,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                         const SizedBox(width: 4),
-                        AnimatedRotation(
-                          turns: _expanded ? 0.5 : 0.0,
-                          duration: const Duration(milliseconds: 180),
-                          curve: Curves.easeOutCubic,
-                          child: Icon(
-                            Icons.expand_more_rounded,
-                            size: 16,
-                            color: p.textMuted,
-                          ),
+                        Icon(
+                          Icons.open_in_full_rounded,
+                          size: 12,
+                          color: p.accent,
                         ),
                       ],
                     ),
                   ),
                 ),
-                AnimatedSize(
-                  duration: const Duration(milliseconds: 220),
-                  curve: Curves.easeOutCubic,
-                  alignment: Alignment.topCenter,
-                  child: _expanded
-                      ? Container(
-                          decoration: BoxDecoration(
-                            border: Border(
-                              top: BorderSide(color: p.borderEtched),
-                            ),
-                          ),
-                          padding: const EdgeInsets.fromLTRB(8, 6, 8, 8),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: List.generate(doneTools.length, (i) {
-                              final t = doneTools[i];
-                              final catColor =
-                                  _toolCategoryColor(t.categoryLabel, p);
-                              final preview = extractToolPreviewLine(t);
-                              final statusColor =
-                                  t.isFailed ? p.danger : p.success;
-
-                              return Padding(
-                                padding: EdgeInsets.only(top: i == 0 ? 0 : 5),
-                                child: SpringTap(
-                                  haptic: true,
-                                  borderRadius: BorderRadius.circular(13),
-                                  onTap: () => widget.onInspectTool(t),
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 10,
-                                      vertical: 8,
-                                    ),
-                                    decoration: BoxDecoration(
-                                      color: p.surfaceElevated
-                                          .withAlpha(isDark ? 210 : 190),
-                                      borderRadius: BorderRadius.circular(13),
-                                      border: Border.all(
-                                        color: t.isFailed
-                                            ? p.danger.withAlpha(110)
-                                            : p.borderEtched,
-                                      ),
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Container(
-                                          width: 28,
-                                          height: 28,
-                                          decoration: BoxDecoration(
-                                            color: catColor.withAlpha(26),
-                                            borderRadius:
-                                                BorderRadius.circular(9),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Icon(
-                                            t.icon,
-                                            size: 15,
-                                            color: catColor,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 9),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Container(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(
-                                                      horizontal: 5,
-                                                      vertical: 1,
-                                                    ),
-                                                    decoration: BoxDecoration(
-                                                      color: catColor
-                                                          .withAlpha(24),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                        5,
-                                                      ),
-                                                    ),
-                                                    child: Text(
-                                                      t.categoryLabel,
-                                                      style: TextStyle(
-                                                        color: catColor,
-                                                        fontSize: 9.8,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  Expanded(
-                                                    child: Text(
-                                                      t.title,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: p.textPrimary,
-                                                        fontSize: 12.2,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              if (preview != null) ...[
-                                                const SizedBox(height: 2.5),
-                                                Text(
-                                                  preview,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    fontFamily: 'JetBrainsMono',
-                                                    fontSize: 10.5,
-                                                    color: p.textMuted,
-                                                  ),
-                                                ),
-                                              ],
-                                            ],
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        Icon(
-                                          t.isFailed
-                                              ? Icons.error_outline_rounded
-                                              : Icons.check_circle_rounded,
-                                          size: 15.5,
-                                          color: statusColor,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                              );
-                            }),
-                          ),
-                        )
-                      : const SizedBox.shrink(),
-                ),
               ],
             ),
           ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -1014,6 +1300,7 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
+    sheetAnimationStyle: PrismMotion.sheetStyle(context),
     builder: (ctx) => Center(
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -1113,25 +1400,15 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
                               ),
                               const Spacer(),
                               if (allDetails.isNotEmpty)
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  icon: Icon(
-                                    Icons.copy_rounded,
-                                    size: 17,
-                                    color: p.textSecondary,
-                                  ),
+                                AnimatedCopyButton(
+                                  size: 16,
+                                  color: p.textSecondary,
+                                  successColor: p.success,
                                   tooltip: '复制全部',
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(text: allDetails),
-                                    );
-                                    HapticFeedback.selectionClick();
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('已复制工具调用详情'),
-                                      ),
-                                    );
-                                  },
+                                  label: '复制全部',
+                                  onCopy: () => Clipboard.setData(
+                                    ClipboardData(text: allDetails),
+                                  ),
                                 ),
                             ],
                           ),
@@ -1177,27 +1454,14 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
                                   ),
                                 ),
                                 const Spacer(),
-                                IconButton(
-                                  icon: Icon(
-                                    Icons.copy_rounded,
-                                    size: 14,
-                                    color: p.textMuted,
-                                  ),
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(
-                                        text: tool.rawInputPreview!,
-                                      ),
-                                    );
-                                    HapticFeedback.selectionClick();
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('已复制输入参数'),
-                                      ),
-                                    );
-                                  },
-                                  visualDensity: VisualDensity.compact,
+                                AnimatedCopyButton(
+                                  size: 14,
+                                  color: p.textMuted,
+                                  successColor: p.success,
                                   tooltip: '复制输入',
+                                  onCopy: () => Clipboard.setData(
+                                    ClipboardData(text: tool.rawInputPreview!),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1233,27 +1497,14 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
                                   ),
                                 ),
                                 const Spacer(),
-                                IconButton(
-                                  icon: Icon(
-                                    Icons.copy_rounded,
-                                    size: 14,
-                                    color: p.textMuted,
-                                  ),
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(
-                                        text: tool.rawOutputPreview!,
-                                      ),
-                                    );
-                                    HapticFeedback.selectionClick();
-                                    ScaffoldMessenger.of(ctx).showSnackBar(
-                                      const SnackBar(
-                                        content: Text('已复制输出结果'),
-                                      ),
-                                    );
-                                  },
-                                  visualDensity: VisualDensity.compact,
+                                AnimatedCopyButton(
+                                  size: 14,
+                                  color: p.textMuted,
+                                  successColor: p.success,
                                   tooltip: '复制输出',
+                                  onCopy: () => Clipboard.setData(
+                                    ClipboardData(text: tool.rawOutputPreview!),
+                                  ),
                                 ),
                               ],
                             ),
@@ -1293,4 +1544,22 @@ void showToolInspectSheet(BuildContext context, ToolCallItem tool) {
 String _fmtCharCount(int len) {
   if (len >= 1000) return '${(len / 1000).toStringAsFixed(1)}k 字';
   return '$len 字';
+}
+
+String _extractThoughtSnippet(String raw) {
+  for (final line in raw.split('\n')) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) continue;
+    final clean = trimmed.replaceAll(RegExp(r'^#+\s*'), '');
+    return clean.length > 52 ? '${clean.substring(0, 52)}…' : clean;
+  }
+  return '';
+}
+
+String _fmtTurnDuration(Duration d) {
+  final secs = d.inSeconds;
+  if (secs < 60) return '$secs 秒';
+  final mins = secs ~/ 60;
+  final rem = secs % 60;
+  return '$mins 分 ${rem.toString().padLeft(2, '0')} 秒';
 }

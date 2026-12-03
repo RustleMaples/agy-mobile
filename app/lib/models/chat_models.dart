@@ -135,6 +135,26 @@ String? extractToolPreviewLine(ToolCallItem t) {
   return null;
 }
 
+String extractToolCompactTarget(ToolCallItem t) {
+  final raw = extractToolPreviewLine(t);
+  if (raw == null || raw.isEmpty) return t.title;
+  if ((raw.startsWith('/') || raw.startsWith('~/')) && !raw.contains(' ')) {
+    final parts = raw.split('/').where((s) => s.isNotEmpty).toList();
+    if (parts.length >= 4) {
+      return parts.sublist(parts.length - 3).join('/');
+    }
+  }
+  return raw;
+}
+
+bool isToolCodeSummary(ToolCallItem t) {
+  final cat = t.categoryLabel;
+  if (cat != '终端' && cat != '读取' && cat != '编辑' && cat != '搜索') {
+    return false;
+  }
+  return extractToolPreviewLine(t) != null;
+}
+
 class ChatMessage {
   final String id;
   final String role; // 'user' | 'agent'
@@ -145,6 +165,7 @@ class ChatMessage {
   int imageCount;
   bool isStreaming;
   final DateTime timestamp;
+  Duration? turnDuration;
 
   ChatMessage({
     required this.id,
@@ -156,6 +177,7 @@ class ChatMessage {
     this.imageCount = 0,
     this.isStreaming = false,
     DateTime? timestamp,
+    this.turnDuration,
   })  : toolCalls = toolCalls ?? [],
         images = images ?? [],
         timestamp = timestamp ?? DateTime.now();
