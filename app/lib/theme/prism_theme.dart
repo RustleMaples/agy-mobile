@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 enum PrismThemeId {
   auto,
+  mistDark,
+  mistLight,
   obsidianDark,
   warmCharcoal,
   daylightCrystal,
@@ -21,6 +23,10 @@ extension PrismThemeIdMeta on PrismThemeId {
     switch (this) {
       case PrismThemeId.auto:
         return '自动跟随系统';
+      case PrismThemeId.mistDark:
+        return '深海石板';
+      case PrismThemeId.mistLight:
+        return '晨雾蓝玻璃';
       case PrismThemeId.obsidianDark:
         return '黑曜暗黑';
       case PrismThemeId.warmCharcoal:
@@ -35,9 +41,13 @@ extension PrismThemeIdMeta on PrismThemeId {
   String get subtitle {
     switch (this) {
       case PrismThemeId.auto:
-        return '暗色使用黑曜暗黑，亮色使用日光冷晶';
+        return '暗色使用深海石板，亮色使用晨雾蓝玻璃（默认推荐）';
+      case PrismThemeId.mistDark:
+        return 'DSH Go 同款低饱和深海石板 · 护眼不晕';
+      case PrismThemeId.mistLight:
+        return 'DSH Go 同款晨雾冷蓝纸面 · 冷静克制';
       case PrismThemeId.obsidianDark:
-        return '零色偏中性黑曜钛金 · 旗舰暗色';
+        return '零色偏中性黑曜钛金 · 高对比暗色';
       case PrismThemeId.warmCharcoal:
         return '暖调编辑暗黑 · 陶土柔光';
       case PrismThemeId.daylightCrystal:
@@ -204,6 +214,88 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   static PrismPalette of(BuildContext context) {
     return Theme.of(context).extension<PrismPalette>() ?? obsidianDark;
   }
+
+  /// Quadrant 0A (Default Dark): Deep Slate Mist · Calm DSH Go inspired
+  static const mistDark = PrismPalette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF1B1F29),
+    sidebar: Color(0xFF141720),
+    surface: Color(0xFF232834),
+    surfaceElevated: Color(0xFF2B313F),
+    surfaceHover: Color(0xFF323848),
+    codeBg: Color(0xFF141821),
+    codeHeaderBg: Color(0x09FFFFFF),
+    userBubble: Color(0xFF293142),
+    border: Color(0x22FFFFFF),
+    borderEtched: Color(0x16FFFFFF),
+    specular: Color(0x16FFFFFF),
+    selectionWash: Color(0x14FFFFFF),
+    ambientGlowA: Color(0xFF6E8BFF),
+    ambientGlowB: Color(0xFF8B7CE8),
+    heatLevels: [
+      Color(0x0AFFFFFF),
+      Color(0x366E8BFF),
+      Color(0x666E8BFF),
+      Color(0x998B7CE8),
+      Color(0xCC9C8AF0),
+      Color(0xF2B5A7FA),
+    ],
+    sendButtonBg: Color(0xFFE6E9F0),
+    sendButtonFg: Color(0xFF141720),
+    accent: Color(0xFF6E8BFF),
+    accentSecondary: Color(0xFF9E8CF2),
+    textPrimary: Color(0xFFE6E9F0),
+    textSecondary: Color(0xFFB6BBC5),
+    textMuted: Color(0xFF8F95A3),
+    placeholder: Color(0xFF696F7D),
+    success: Color(0xFF53AD82),
+    warning: Color(0xFFE8B454),
+    danger: Color(0xFFE5645D),
+    poolGemini: Color(0xFF6E8BFF),
+    poolPro: Color(0xFF9E8CF2),
+    poolClaude: Color(0xFF60A7C7),
+  );
+
+  /// Quadrant 0B (Default Light): Morning Mist Blue · Calm DSH Go inspired
+  static const mistLight = PrismPalette(
+    brightness: Brightness.light,
+    bg: Color(0xFFF0F4FC),
+    sidebar: Color(0xFFE5ECF8),
+    surface: Color(0xFFFFFFFF),
+    surfaceElevated: Color(0xFFF6F8FD),
+    surfaceHover: Color(0xFFE8EEF9),
+    codeBg: Color(0xFFEBF0F9),
+    codeHeaderBg: Color(0x0A0B152D),
+    userBubble: Color(0xFFE0E8F9),
+    border: Color(0x1E0B152D),
+    borderEtched: Color(0x140B152D),
+    specular: Color(0xF5FFFFFF),
+    selectionWash: Color(0x100B152D),
+    ambientGlowA: Color(0xFF4F6EF7),
+    ambientGlowB: Color(0xFF7B68EE),
+    heatLevels: [
+      Color(0x0D0B152D),
+      Color(0x364F6EF7),
+      Color(0x664F6EF7),
+      Color(0x996B63F0),
+      Color(0xCC7B68EE),
+      Color(0xFF5B4BDB),
+    ],
+    sendButtonBg: Color(0xFF181C25),
+    sendButtonFg: Color(0xFFFFFFFF),
+    accent: Color(0xFF4F6EF7),
+    accentSecondary: Color(0xFF7B68EE),
+    textPrimary: Color(0xFF181C25),
+    textSecondary: Color(0xFF4A5263),
+    textMuted: Color(0xFF6B7384),
+    placeholder: Color(0xFF8F96A6),
+    success: Color(0xFF1B8A5A),
+    warning: Color(0xFFD17D0A),
+    danger: Color(0xFFD63636),
+    poolGemini: Color(0xFF4F6EF7),
+    poolPro: Color(0xFF7B68EE),
+    poolClaude: Color(0xFF1D89B8),
+  );
 
   /// Quadrant 1 (Flagship): Obsidian Neutral · Dark
   static const obsidianDark = PrismPalette(
@@ -373,8 +465,12 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     switch (id) {
       case PrismThemeId.auto:
         return systemBrightness == Brightness.dark
-            ? obsidianDark
-            : daylightCrystal;
+            ? mistDark
+            : mistLight;
+      case PrismThemeId.mistDark:
+        return mistDark;
+      case PrismThemeId.mistLight:
+        return mistLight;
       case PrismThemeId.obsidianDark:
         return obsidianDark;
       case PrismThemeId.warmCharcoal:
@@ -497,124 +593,83 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   }
 }
 
-/// Custom-painted faceted triangular Obsidian Prism A-mark (matched to `brand-mark-svg.js`).
-class ObsidianPrismLogo extends StatelessWidget {
+/// Refined minimal geometric 4-point Antigravity/Prism mark — no heavy dark box.
+class AgyBrandMark extends StatelessWidget {
   final double size;
+  final Color? color;
 
-  const ObsidianPrismLogo({super.key, this.size = 24});
+  const AgyBrandMark({super.key, this.size = 18, this.color});
 
   @override
   Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
     return CustomPaint(
       size: Size.square(size),
-      painter: const _ObsidianPrismLogoPainter(),
+      painter: _AgyBrandMarkPainter(
+        accent: color ?? p.accent,
+        secondary: p.accentSecondary,
+      ),
     );
   }
 }
 
-class _ObsidianPrismLogoPainter extends CustomPainter {
-  const _ObsidianPrismLogoPainter();
+/// Kept as an alias so any legacy reference renders the clean [AgyBrandMark].
+class ObsidianPrismLogo extends StatelessWidget {
+  final double size;
+
+  const ObsidianPrismLogo({super.key, this.size = 18});
+
+  @override
+  Widget build(BuildContext context) => AgyBrandMark(size: size);
+}
+
+class _AgyBrandMarkPainter extends CustomPainter {
+  final Color accent;
+  final Color secondary;
+
+  const _AgyBrandMarkPainter({
+    required this.accent,
+    required this.secondary,
+  });
 
   @override
   void paint(Canvas canvas, Size size) {
     final s = size.width;
-    final rrect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(0, 0, s, s),
-      Radius.circular(s * 0.24),
-    );
+    final c = Offset(s / 2, s / 2);
+    final r = s * 0.44;
+    final inner = s * 0.14;
 
-    // Outer obsidian bezel
-    canvas.drawRRect(
-      rrect,
+    final star = Path()
+      ..moveTo(c.dx, c.dy - r)
+      ..quadraticBezierTo(c.dx + inner * 0.35, c.dy - inner * 0.35, c.dx + r, c.dy)
+      ..quadraticBezierTo(c.dx + inner * 0.35, c.dy + inner * 0.35, c.dx, c.dy + r)
+      ..quadraticBezierTo(c.dx - inner * 0.35, c.dy + inner * 0.35, c.dx - r, c.dy)
+      ..quadraticBezierTo(c.dx - inner * 0.35, c.dy - inner * 0.35, c.dx, c.dy - r)
+      ..close();
+
+    final rect = Rect.fromLTWH(0, 0, s, s);
+    canvas.drawPath(
+      star,
       Paint()
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [Color(0xFF2D3A54), Color(0xFF12151E)],
-        ).createShader(Rect.fromLTWH(0, 0, s, s)),
-    );
-    canvas.drawRRect(
-      rrect.deflate(s * 0.04),
-      Paint()..color = const Color(0xFF12151E),
+          colors: [accent, secondary],
+        ).createShader(rect),
     );
 
-    final cx = s * 0.50;
-    final topY = s * 0.20;
-    final botY = s * 0.76;
-    final leftX = s * 0.21;
-    final rightX = s * 0.79;
-    final coreY = s * 0.51;
-
-    // Dark obsidian core silhouette
-    final corePath = Path()
-      ..moveTo(cx, topY)
-      ..lineTo(rightX, botY)
-      ..lineTo(leftX, botY)
+    final core = Path()
+      ..moveTo(c.dx, c.dy - r * 0.34)
+      ..lineTo(c.dx + r * 0.34, c.dy)
+      ..lineTo(c.dx, c.dy + r * 0.34)
+      ..lineTo(c.dx - r * 0.34, c.dy)
       ..close();
-    canvas.drawPath(corePath, Paint()..color = const Color(0xFF1E293B));
-
-    // Ice-blue upper-left facet + white lower-left facet
-    final icePath = Path()
-      ..moveTo(cx, topY)
-      ..lineTo(s * 0.34, s * 0.56)
-      ..lineTo(s * 0.48, coreY * 0.82)
-      ..close();
-    canvas.drawPath(icePath, Paint()..color = const Color(0xFFDCEBFF));
-
-    final whiteLeft = Path()
-      ..moveTo(s * 0.34, s * 0.56)
-      ..lineTo(s * 0.40, botY)
-      ..lineTo(leftX, botY)
-      ..close();
-    canvas.drawPath(whiteLeft, Paint()..color = Colors.white);
-
-    // Cobalt upper-right refraction beam
-    final blueFacet = Path()
-      ..moveTo(cx, topY)
-      ..lineTo(s * 0.68, s * 0.46)
-      ..lineTo(cx, coreY)
-      ..close();
-    canvas.drawPath(blueFacet, Paint()..color = const Color(0xFF4285F4));
-
-    // Iris prism transition wedge
-    final irisFacet = Path()
-      ..moveTo(s * 0.62, s * 0.36)
-      ..lineTo(s * 0.68, s * 0.46)
-      ..lineTo(cx, coreY)
-      ..close();
-    canvas.drawPath(irisFacet, Paint()..color = const Color(0xFF9B72CB));
-
-    // Coral spectrum slice
-    final redFacet = Path()
-      ..moveTo(cx, coreY)
-      ..lineTo(s * 0.68, s * 0.46)
-      ..lineTo(rightX, botY * 0.90)
-      ..close();
-    canvas.drawPath(redFacet, Paint()..color = const Color(0xFFEA4335));
-
-    // Amber bottom-right dispersion wedge
-    final amberFacet = Path()
-      ..moveTo(cx, coreY)
-      ..lineTo(rightX, botY * 0.90)
-      ..lineTo(rightX, botY)
-      ..lineTo(s * 0.63, botY)
-      ..close();
-    canvas.drawPath(amberFacet, Paint()..color = const Color(0xFFFBBC04));
-
-    // Central white 4-point spark
-    final starR = s * 0.055;
-    final star = Path()
-      ..moveTo(cx, coreY - starR * 1.4)
-      ..quadraticBezierTo(cx, coreY, cx + starR * 1.4, coreY)
-      ..quadraticBezierTo(cx, coreY, cx, coreY + starR * 1.4)
-      ..quadraticBezierTo(cx, coreY, cx - starR * 1.4, coreY)
-      ..quadraticBezierTo(cx, coreY, cx, coreY - starR * 1.4)
-      ..close();
-    canvas.drawPath(star, Paint()..color = Colors.white);
+    canvas.drawPath(core, Paint()..color = Colors.white.withAlpha(220));
   }
 
   @override
-  bool shouldRepaint(covariant _ObsidianPrismLogoPainter oldDelegate) => false;
+  bool shouldRepaint(covariant _AgyBrandMarkPainter oldDelegate) =>
+      oldDelegate.accent != accent || oldDelegate.secondary != secondary;
 }
 
 /// Obsidian Prism razor-thin 1px Google 4-stop top edge specular filament.
@@ -712,23 +767,21 @@ BoxDecoration islandDecoration(
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
       color: borderColor ??
-          (isDark ? const Color(0x1EFFFFFF) : const Color(0x160F172A)),
+          (isDark ? const Color(0x20FFFFFF) : const Color(0x180B152D)),
       width: 1,
     ),
     boxShadow: [
       BoxShadow(
-        color: isDark
-            ? Colors.black.withAlpha((108 * shadowScale).round().clamp(0, 255))
-            : const Color(0xFF0F172A)
-                .withAlpha((20 * shadowScale).round().clamp(0, 255)),
-        blurRadius: isDark ? 24 * shadowScale : 20 * shadowScale,
-        offset: Offset(0, 6 * shadowScale),
+        color: (isDark ? const Color(0xFF03060D) : const Color(0xFF0B152D))
+            .withAlpha(((isDark ? 98 : 18) * shadowScale).round().clamp(0, 255)),
+        blurRadius: isDark ? 22 * shadowScale : 18 * shadowScale,
+        offset: Offset(0, 5 * shadowScale),
       ),
       if (!isDark)
         BoxShadow(
-          color: const Color(0xFF0F172A)
-              .withAlpha((10 * shadowScale).round().clamp(0, 255)),
-          blurRadius: 6 * shadowScale,
+          color: const Color(0xFF0B152D)
+              .withAlpha((9 * shadowScale).round().clamp(0, 255)),
+          blurRadius: 5 * shadowScale,
           offset: const Offset(0, 1),
         ),
     ],

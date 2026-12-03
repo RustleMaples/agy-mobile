@@ -31,6 +31,32 @@ class EnvStatus {
     this.workspace = '/sdcard',
   });
 
+  EnvStatus copyWith({
+    bool? rootAvailable,
+    String? rootId,
+    String? rootfsPath,
+    bool? rootfsInstalled,
+    bool? chrootMounted,
+    bool? agyInstalled,
+    String? agyVersion,
+    bool? sessionActive,
+    String? sessionId,
+    String? workspace,
+  }) {
+    return EnvStatus(
+      rootAvailable: rootAvailable ?? this.rootAvailable,
+      rootId: rootId ?? this.rootId,
+      rootfsPath: rootfsPath ?? this.rootfsPath,
+      rootfsInstalled: rootfsInstalled ?? this.rootfsInstalled,
+      chrootMounted: chrootMounted ?? this.chrootMounted,
+      agyInstalled: agyInstalled ?? this.agyInstalled,
+      agyVersion: agyVersion ?? this.agyVersion,
+      sessionActive: sessionActive ?? this.sessionActive,
+      sessionId: sessionId ?? this.sessionId,
+      workspace: workspace ?? this.workspace,
+    );
+  }
+
   factory EnvStatus.fromJson(Map<String, dynamic> j) => EnvStatus(
         rootAvailable: j['root_available'] == true,
         rootId: (j['root_id'] ?? '').toString(),
@@ -103,6 +129,7 @@ class AttachmentPayload {
   final String base64Data;
   final bool isImage;
   final bool isBinary;
+  final String? sourcePath;
 
   const AttachmentPayload({
     required this.name,
@@ -110,6 +137,7 @@ class AttachmentPayload {
     required this.base64Data,
     required this.isImage,
     this.isBinary = false,
+    this.sourcePath,
   });
 
   Map<String, dynamic> toJson() => {
@@ -118,6 +146,7 @@ class AttachmentPayload {
         'base64_data': base64Data,
         'is_image': isImage,
         'is_binary': isBinary,
+        if (sourcePath != null) 'source_path': sourcePath,
       };
 }
 
@@ -243,12 +272,28 @@ class ReplayToolCall {
       );
 }
 
+class ReplayImageData {
+  final String data;
+  final String mimeType;
+
+  const ReplayImageData({
+    required this.data,
+    required this.mimeType,
+  });
+
+  factory ReplayImageData.fromJson(Map<String, dynamic> j) => ReplayImageData(
+        data: (j['data'] ?? '').toString(),
+        mimeType: (j['mime_type'] ?? j['mimeType'] ?? 'image/png').toString(),
+      );
+}
+
 class ReplayMessage {
   final String role;
   final String text;
   final String thought;
   final List<ReplayToolCall> toolCalls;
   final int imageCount;
+  final List<ReplayImageData> images;
 
   const ReplayMessage({
     required this.role,
@@ -256,6 +301,7 @@ class ReplayMessage {
     required this.thought,
     required this.toolCalls,
     required this.imageCount,
+    this.images = const [],
   });
 
   factory ReplayMessage.fromJson(Map<String, dynamic> j) => ReplayMessage(
@@ -267,6 +313,10 @@ class ReplayMessage {
             .map(ReplayToolCall.fromJson)
             .toList(),
         imageCount: (j['image_count'] is num) ? (j['image_count'] as num).toInt() : 0,
+        images: (j['images'] as List? ?? [])
+            .whereType<Map<String, dynamic>>()
+            .map(ReplayImageData.fromJson)
+            .toList(),
       );
 }
 
@@ -316,8 +366,24 @@ class CoreClient {
   bool _coreOnline = false;
   bool get coreOnline => _coreOnline;
 
+  static Future<String?> getAppFilesDir() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('getAppFilesDir');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> setKeepScreenOn(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod<void>('setKeepScreenOn', {'enabled': enabled});
+    } catch (_) {}
+  }
+
   Future<void> startDaemon() async {
-    if (await _checkHealth()) {
+    if (await _checkHealth(timeoutMs: 200)) {
       _coreOnline = true;
       _connectWs();
       return;
@@ -342,22 +408,22 @@ class CoreClient {
       }
     }
 
-    for (var i = 0; i < 20; i++) {
-      if (await _checkHealth()) {
+    for (var i = 0; i < 75; i++) {
+      if (await _checkHealth(timeoutMs: 220)) {
         _coreOnline = true;
         _connectWs();
         return;
       }
-      await Future.delayed(const Duration(milliseconds: 250));
+      await Future.delayed(const Duration(milliseconds: 35));
     }
     _eventCtrl.add({'type': 'error', 'message': 'agy-core 未能在 :18421 端口响应'});
   }
 
-  Future<bool> _checkHealth() async {
+  Future<bool> _checkHealth({int timeoutMs = 450}) async {
     try {
       final res = await http
           .get(Uri.parse('$baseUrl/api/health'))
-          .timeout(const Duration(milliseconds: 500));
+          .timeout(Duration(milliseconds: timeoutMs));
       return res.statusCode == 200;
     } catch (_) {
       return false;

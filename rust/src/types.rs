@@ -39,10 +39,13 @@ pub struct PlanStep {
 pub struct AttachmentInput {
     pub name: String,
     pub mime_type: String,
+    #[serde(default)]
     pub base64_data: String,
     pub is_image: bool,
     #[serde(default)]
     pub is_binary: bool,
+    #[serde(default)]
+    pub source_path: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -158,12 +161,20 @@ pub struct ReplayToolCall {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ReplayImage {
+    pub data: String,
+    pub mime_type: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ReplayMessage {
     pub role: String,
     pub text: String,
     pub thought: String,
     pub tool_calls: Vec<ReplayToolCall>,
     pub image_count: usize,
+    #[serde(default)]
+    pub images: Vec<ReplayImage>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

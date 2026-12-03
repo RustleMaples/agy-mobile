@@ -45,9 +45,9 @@ class ContextRingButton extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             TweenAnimationBuilder<double>(
-              tween: Tween(begin: 0.0, end: hasUsage ? r : 0.0),
-              duration: const Duration(milliseconds: 360),
-              curve: Curves.easeOutCubic,
+              tween: Tween(end: hasUsage ? r : 0.0),
+              duration: const Duration(milliseconds: 420),
+              curve: PrismMotion.glide,
               builder: (_, val, __) => CustomPaint(
                 size: const Size.square(15),
                 painter: _ContextRingPainter(
@@ -916,15 +916,11 @@ Future<void> showContextQuotaPopover({
                               ],
                             ),
                             const SizedBox(height: 4),
-                            ClipRRect(
-                              borderRadius: BorderRadius.circular(2),
-                              child: LinearProgressIndicator(
-                                value: q.disabled ? 0.0 : pct,
-                                minHeight: 3.5,
-                                backgroundColor: p.selectionWash,
-                                valueColor:
-                                    AlwaysStoppedAnimation<Color>(barColor),
-                              ),
+                            SmoothProgressBar(
+                              value: q.disabled ? 0.0 : pct,
+                              height: 3.5,
+                              color: barColor,
+                              backgroundColor: p.selectionWash,
                             ),
                             if (resetText.isNotEmpty) ...[
                               const SizedBox(height: 3),

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -10,16 +11,19 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'core_client.dart';
 import 'models/chat_models.dart';
 import 'pages/settings_page.dart';
+import 'services/attachment_cache.dart';
+import 'services/refresh_rate.dart';
 import 'theme/prism_theme.dart';
 import 'widgets/auxiliary_pane.dart';
 import 'widgets/chat_widgets.dart';
+import 'widgets/composer_dock.dart';
 import 'widgets/context_vial.dart';
 import 'widgets/desktop_sidebar.dart';
 import 'widgets/m3e_widgets.dart';
 import 'widgets/periodic_model_picker.dart';
+import 'widgets/pixel_mascots.dart';
 import 'widgets/step_tracker_bar.dart';
 import 'widgets/studio_home.dart';
-import 'widgets/timer_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -78,14 +82,8 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
 
   @override
   Widget build(BuildContext context) {
-    final lightPalette = PrismPalette.resolve(
-      _themeId == PrismThemeId.auto ? PrismThemeId.daylightCrystal : _themeId,
-      Brightness.light,
-    );
-    final darkPalette = PrismPalette.resolve(
-      _themeId == PrismThemeId.auto ? PrismThemeId.obsidianDark : _themeId,
-      Brightness.dark,
-    );
+    final lightPalette = PrismPalette.resolve(_themeId, Brightness.light);
+    final darkPalette = PrismPalette.resolve(_themeId, Brightness.dark);
 
     final themeMode = _themeId == PrismThemeId.auto
         ? ThemeMode.system
@@ -127,18 +125,21 @@ class WorkspaceShell extends StatefulWidget {
   State<WorkspaceShell> createState() => _WorkspaceShellState();
 }
 
-class _WorkspaceShellState extends State<WorkspaceShell> {
+class _WorkspaceShellState extends State<WorkspaceShell>
+    with WidgetsBindingObserver {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final _client = CoreClient();
   final _promptCtrl = TextEditingController();
   final _promptFocus = FocusNode();
   final _scrollCtrl = ScrollController();
   final ValueNotifier<int> _auxRevision = ValueNotifier<int>(0);
+  final ValueNotifier<int> _liveClockTick = ValueNotifier<int>(0);
+  final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
 
   StreamSubscription<Map<String, dynamic>>? _sub;
   Timer? _flushTimer;
-  Timer? _phaseTicker;
-  Timer? _timerTicker;
+  Timer? _clockTicker;
+  Timer? _happyTimer;
 
   final StringBuffer _pendingTextBuf = StringBuffer();
   final StringBuffer _pendingThoughtBuf = StringBuffer();
@@ -163,19 +164,23 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   bool _skipPermissions = false;
 
   bool _isStreaming = false;
+  bool _isHappy = false;
+  bool _appPaused = false;
+  bool _keepScreenAwake = true;
+  bool _lastScreenOn = false;
   bool _loadingSessions = false;
   bool _loadingHistory = false;
   bool _loadingQuota = false;
   bool _sidebarCollapsed = false;
   bool _showAuxPane = false;
   int _auxTab = 0;
-  bool _showMascots = false;
+  bool _showMascots = true;
+  PixelMascotStyle _mascotStyle = PixelMascotStyle.bugdroid;
+  RefreshRateMode _refreshRateMode = RefreshRateMode.auto;
   String _chatDensity = 'comfortable';
   bool _showSlashMenu = false;
-  bool _showScrollToBottom = false;
   bool _stepsMinimizedByUser = false;
   bool _stepsOrbExpanded = false;
-  bool _stepsDismissed = false;
 
   bool get _isPlanFinished =>
       _plan.isNotEmpty &&
@@ -197,12 +202,22 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           })) &&
       !_isPlanFinished;
 
+  MascotMood get _mascotMood {
+    if (_isStreaming) {
+      final hasRunningTool = _messages.isNotEmpty &&
+          _messages.last.role == 'agent' &&
+          _messages.last.toolCalls.any((t) => !t.isCompleted && !t.isFailed);
+      return hasRunningTool ? MascotMood.working : MascotMood.thinking;
+    }
+    if (_isHappy) return MascotMood.happy;
+    return MascotMood.idle;
+  }
+
   DateTime? _phaseStartedAt;
   DateTime? _turnStartedAt;
   String? _queuedPrompt;
   bool _hasDraftText = false;
   String _activePhaseLabel = '';
-  Duration _phaseElapsed = Duration.zero;
 
   int? _usageUsed;
   int? _usageSize;
@@ -211,30 +226,59 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _promptCtrl.addListener(_onPromptChanged);
-    _promptFocus.addListener(() {
-      if (mounted) setState(() {});
-    });
     _scrollCtrl.addListener(_onScroll);
     _init();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final paused = state != AppLifecycleState.resumed;
+    if (paused != _appPaused && mounted) {
+      setState(() => _appPaused = paused);
+    } else {
+      _appPaused = paused;
+    }
+    _syncKeepScreenOn();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _flushTimer?.cancel();
-    _phaseTicker?.cancel();
-    _timerTicker?.cancel();
+    _clockTicker?.cancel();
+    _happyTimer?.cancel();
     for (final t in _activeTimers) {
       t.localTimer?.cancel();
     }
+    _client.setKeepScreenOn(false);
     _sub?.cancel();
     _scrollCtrl.removeListener(_onScroll);
     _promptCtrl.dispose();
     _promptFocus.dispose();
     _scrollCtrl.dispose();
     _auxRevision.dispose();
+    _liveClockTick.dispose();
+    _showScrollToBottom.dispose();
     _client.dispose();
     super.dispose();
+  }
+
+  void _syncKeepScreenOn() {
+    final want =
+        !_appPaused && _keepScreenAwake && (_isStreaming || _activeTimers.isNotEmpty);
+    if (want == _lastScreenOn) return;
+    _lastScreenOn = want;
+    _client.setKeepScreenOn(want);
+  }
+
+  void _triggerHappyBurst() {
+    _happyTimer?.cancel();
+    _isHappy = true;
+    _happyTimer = Timer(const Duration(milliseconds: 2400), () {
+      if (mounted) setState(() => _isHappy = false);
+    });
   }
 
   void _notifyAux() {
@@ -245,8 +289,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     if (!_scrollCtrl.hasClients) return;
     final dist = _scrollCtrl.position.maxScrollExtent - _scrollCtrl.offset;
     final show = dist > 240 && _messages.isNotEmpty;
-    if (show != _showScrollToBottom && mounted) {
-      setState(() => _showScrollToBottom = show);
+    if (show != _showScrollToBottom.value) {
+      _showScrollToBottom.value = show;
     }
   }
 
@@ -263,24 +307,43 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   }
 
   Future<void> _init() async {
-    final prefs = await SharedPreferences.getInstance();
+    _sub = _client.events.listen(_handleEvent);
+    final boot = await Future.wait<dynamic>([
+      SharedPreferences.getInstance(),
+      _client.startDaemon(),
+    ]);
+    final prefs = boot[0] as SharedPreferences;
     _workspace = prefs.getString('workspace') ?? '/sdcard';
     _skipPermissions = prefs.getBool('skip_permissions') ?? false;
     _savedModel = prefs.getString('saved_model');
     _savedMode = prefs.getString('saved_mode');
     _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
-    _showMascots = prefs.getBool('show_mascots') ?? false;
+    _showMascots = prefs.getBool('show_mascots') ?? true;
+    _keepScreenAwake = prefs.getBool('keep_screen_awake') ?? true;
+    final styleStr = prefs.getString('mascot_style');
+    if (styleStr != null) {
+      _mascotStyle = PixelMascotStyle.values.firstWhere(
+        (e) => e.name == styleStr,
+        orElse: () => PixelMascotStyle.bugdroid,
+      );
+    }
+    final rrStr = prefs.getString('refresh_rate_mode');
+    if (rrStr != null) {
+      _refreshRateMode = RefreshRateMode.values.firstWhere(
+        (e) => e.name == rrStr,
+        orElse: () => RefreshRateMode.auto,
+      );
+    }
+    RefreshRateManager.instance.start(_refreshRateMode);
     _chatDensity = prefs.getString('chat_density') ?? 'comfortable';
 
-    _sub = _client.events.listen(_handleEvent);
-    await _client.startDaemon();
     await _refreshStatus();
 
     if (_status.sessionActive) {
       final meta = await _client.getSessionMeta();
       if (meta != null && mounted) {
         setState(() => _meta = meta);
-        await _refreshSessions();
+        unawaited(_refreshSessions());
         unawaited(_refreshQuota());
       }
     } else if (_status.agyInstalled) {
@@ -374,8 +437,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       t.localTimer?.cancel();
     }
     _activeTimers.clear();
-    _timerTicker?.cancel();
-    _timerTicker = null;
+    _syncClockTicker();
+    _syncKeepScreenOn();
   }
 
   Future<void> _startAcpSession({bool silent = false}) async {
@@ -385,25 +448,30 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         skipPermissions: _skipPermissions,
       );
       if (!mounted) return;
+      _showScrollToBottom.value = false;
       setState(() {
         _meta = meta;
+        _status = _status.copyWith(
+          sessionActive: true,
+          chrootMounted: true,
+          sessionId: meta.sessionId,
+          workspace: meta.workspace,
+        );
         _messages.clear();
         _plan = const [];
         _stepsMinimizedByUser = false;
         _stepsOrbExpanded = false;
-        _stepsDismissed = false;
         _showAuxPane = false;
         _queuedPrompt = null;
         _turnStartedAt = null;
         _clearAllTimers();
         _hiddenHistoryCount = null;
         _currentSessionTitle = null;
-        _showScrollToBottom = false;
       });
       _notifyAux();
+      _syncKeepScreenOn();
       await _applySavedModelAndMode(meta);
-      await _refreshStatus();
-      await _refreshSessions();
+      unawaited(_refreshSessions());
       unawaited(_refreshQuota());
     } catch (e) {
       _appendLog('[start session failed] $e');
@@ -414,23 +482,31 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
   }
 
   Future<void> _applySavedModelAndMode(SessionMeta meta) async {
+    final tasks = <Future<void>>[];
     if (_savedModel != null &&
         _savedModel!.isNotEmpty &&
         meta.models.any((m) => m.id == _savedModel) &&
         meta.currentModel != _savedModel) {
-      try {
-        final updated = await _client.setModel(_savedModel!);
-        if (mounted) setState(() => _meta = updated);
-      } catch (_) {}
+      tasks.add(() async {
+        try {
+          final updated = await _client.setModel(_savedModel!);
+          if (mounted) setState(() => _meta = updated);
+        } catch (_) {}
+      }());
     }
     if (_savedMode != null &&
         _savedMode!.isNotEmpty &&
         meta.modes.any((m) => m.id == _savedMode) &&
         meta.currentMode != _savedMode) {
-      try {
-        final updated = await _client.setMode(_savedMode!);
-        if (mounted) setState(() => _meta = updated);
-      } catch (_) {}
+      tasks.add(() async {
+        try {
+          final updated = await _client.setMode(_savedMode!);
+          if (mounted) setState(() => _meta = updated);
+        } catch (_) {}
+      }());
+    }
+    if (tasks.isNotEmpty) {
+      await Future.wait(tasks);
     }
   }
 
@@ -443,13 +519,13 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     try {
       final meta = await _client.newSession(workspace: _workspace);
       if (!mounted) return;
+      _showScrollToBottom.value = false;
       setState(() {
         _meta = meta;
         _messages.clear();
         _plan = const [];
         _stepsMinimizedByUser = false;
         _stepsOrbExpanded = false;
-        _stepsDismissed = false;
         _showAuxPane = false;
         _queuedPrompt = null;
         _turnStartedAt = null;
@@ -459,10 +535,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _currentSessionTitle = null;
         _usageUsed = null;
         _usageSize = null;
-        _showScrollToBottom = false;
       });
       _notifyAux();
-      await _refreshSessions();
+      unawaited(_refreshSessions());
     } catch (e) {
       _showSnack('新建对话失败: $e');
     }
@@ -475,20 +550,90 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
 
     setState(() => _loadingHistory = true);
     try {
-      final snap = await _client.loadSession(
-        summary.sessionId,
-        cwd: summary.cwd.isNotEmpty ? summary.cwd : _workspace,
-      );
+      final results = await Future.wait<dynamic>([
+        _client.loadSession(
+          summary.sessionId,
+          cwd: summary.cwd.isNotEmpty ? summary.cwd : _workspace,
+        ),
+        AttachmentCache.instance.loadForSession(summary.sessionId),
+      ]);
       if (!mounted) return;
+      final snap = results[0] as SessionLoadSnapshot;
+      final cachedEntries = results[1] as List<CachedUserAttachments>;
+      final usedCacheIdx = <int>{};
+      var userSeqIdx = 0;
+
       final converted = snap.messages.asMap().entries.map((entry) {
         final i = entry.key;
         final m = entry.value;
+        final isUser = m.role == 'user';
+        final parsed = isUser
+            ? parseUserMessageAttachments(m.text)
+            : (cleanText: m.text, parsedAttachments: const <ChatAttachmentBadge>[]);
+
+        final decodedImgs = <Uint8List>[];
+        for (final ri in m.images) {
+          if (ri.data.isEmpty) continue;
+          try {
+            decodedImgs.add(base64Decode(ri.data));
+          } catch (_) {}
+        }
+
+        final fileBadges = List<ChatAttachmentBadge>.from(parsed.parsedAttachments);
+        if (isUser && cachedEntries.isNotEmpty) {
+          final norm = AttachmentCache.normText(parsed.cleanText);
+          int? matchIdx;
+          for (var ci = 0; ci < cachedEntries.length; ci++) {
+            if (usedCacheIdx.contains(ci)) continue;
+            if (norm.isNotEmpty && cachedEntries[ci].text == norm) {
+              matchIdx = ci;
+              break;
+            }
+          }
+          if (matchIdx == null &&
+              norm.isEmpty &&
+              userSeqIdx < cachedEntries.length &&
+              !usedCacheIdx.contains(userSeqIdx)) {
+            matchIdx = userSeqIdx;
+          }
+          if (matchIdx != null) {
+            usedCacheIdx.add(matchIdx);
+            final cached = cachedEntries[matchIdx];
+            if (decodedImgs.isEmpty && cached.images.isNotEmpty) {
+              decodedImgs.addAll(cached.images);
+            }
+            for (final cf in cached.files) {
+              final existingIdx = fileBadges.indexWhere(
+                (f) => f.name.toLowerCase() == cf.name.toLowerCase(),
+              );
+              if (existingIdx >= 0) {
+                if (fileBadges[existingIdx].sizeBytes == null &&
+                    cf.sizeBytes != null) {
+                  fileBadges[existingIdx] = ChatAttachmentBadge(
+                    name: fileBadges[existingIdx].name,
+                    mimeType: fileBadges[existingIdx].mimeType,
+                    path: fileBadges[existingIdx].path ?? cf.path,
+                    sizeBytes: cf.sizeBytes,
+                    isBinary: fileBadges[existingIdx].isBinary,
+                    saveFailed: fileBadges[existingIdx].saveFailed,
+                  );
+                }
+              } else {
+                fileBadges.add(cf);
+              }
+            }
+          }
+          userSeqIdx++;
+        }
+
         return ChatMessage(
           id: 'hist_${summary.sessionId}_$i',
           role: m.role,
-          text: m.text,
+          text: parsed.cleanText,
           thought: m.thought,
-          imageCount: m.imageCount,
+          images: decodedImgs,
+          fileAttachments: fileBadges,
+          imageCount: decodedImgs.isNotEmpty ? decodedImgs.length : m.imageCount,
           toolCalls: m.toolCalls
               .map((t) => ToolCallItem(
                     id: t.id,
@@ -502,6 +647,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         );
       }).toList();
 
+      _showScrollToBottom.value = false;
       setState(() {
         _meta = snap.meta;
         if (snap.meta.workspace.isNotEmpty) {
@@ -515,7 +661,6 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _plan = snap.plan;
         _stepsMinimizedByUser = false;
         _stepsOrbExpanded = false;
-        _stepsDismissed = false;
         _showAuxPane = false;
         _queuedPrompt = null;
         _turnStartedAt = null;
@@ -527,10 +672,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             : null;
         _isStreaming = false;
         _pendingPermission = null;
-        _showScrollToBottom = false;
       });
       _stopPhaseTimer();
       _notifyAux();
+      _syncKeepScreenOn();
       _scrollToBottom();
     } catch (e) {
       _showSnack('加载历史记录失败: $e');
@@ -547,48 +692,49 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     }
     _activePhaseLabel = label;
     _phaseStartedAt = DateTime.now();
-    _phaseElapsed = Duration.zero;
-    _phaseTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted || !_isStreaming || _phaseStartedAt == null) return;
-      setState(() {
-        _phaseElapsed = DateTime.now().difference(_phaseStartedAt!);
-      });
-    });
+    _syncClockTicker();
+    _syncKeepScreenOn();
   }
 
   void _stopPhaseTimer() {
-    _phaseTicker?.cancel();
-    _phaseTicker = null;
     _phaseStartedAt = null;
-    _phaseElapsed = Duration.zero;
     _activePhaseLabel = '';
+    _syncClockTicker();
+    _syncKeepScreenOn();
   }
 
-  void _ensureTimerTicker() {
-    if (_timerTicker != null) return;
-    _timerTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (!mounted) {
-        _timerTicker?.cancel();
-        _timerTicker = null;
+  void _syncClockTicker() {
+    final needTicker = _isStreaming || _activeTimers.isNotEmpty;
+    if (!needTicker) {
+      _clockTicker?.cancel();
+      _clockTicker = null;
+      return;
+    }
+    _clockTicker ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted || (!_isStreaming && _activeTimers.isEmpty)) {
+        _clockTicker?.cancel();
+        _clockTicker = null;
         return;
       }
-      if (_activeTimers.isEmpty) {
-        _timerTicker?.cancel();
-        _timerTicker = null;
-        return;
-      }
-      setState(() {
+      _liveClockTick.value++;
+      var timerTriggeredChanged = false;
+      if (_activeTimers.isNotEmpty) {
         final now = DateTime.now();
         for (final t in _activeTimers) {
           if (t.isAgyTool &&
               !t.isCron &&
               t.fireAt != null &&
+              !t.triggered &&
               !now.isBefore(t.fireAt!)) {
             t.triggered = true;
+            timerTriggeredChanged = true;
           }
         }
-      });
-      _notifyAux();
+      }
+      if (timerTriggeredChanged) {
+        _notifyAux();
+        setState(() {});
+      }
     });
   }
 
@@ -615,7 +761,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         localTimer: timer,
       ));
     });
-    _ensureTimerTicker();
+    _syncClockTicker();
+    _syncKeepScreenOn();
     _notifyAux();
     _showSnack('已创建 ${formatCountdown(dur)} 后触发的定时任务');
   }
@@ -626,11 +773,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     setState(() {
       _activeTimers[idx].localTimer?.cancel();
       _activeTimers.removeAt(idx);
-      if (_activeTimers.isEmpty) {
-        _timerTicker?.cancel();
-        _timerTicker = null;
-      }
     });
+    _syncClockTicker();
+    _syncKeepScreenOn();
     _notifyAux();
   }
 
@@ -670,10 +815,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
       final tid = inMap['TaskId']?.toString();
       if (tid != null && tid.isNotEmpty) {
         _activeTimers.removeWhere((t) => t.taskId == tid || t.id == tid);
-        if (_activeTimers.isEmpty) {
-          _timerTicker?.cancel();
-          _timerTicker = null;
-        }
+        _syncClockTicker();
+        _syncKeepScreenOn();
       }
       return;
     }
@@ -730,7 +873,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         createdAt: now,
         fireAt: durSec != null ? now.add(Duration(seconds: durSec)) : null,
       ));
-      _ensureTimerTicker();
+      _syncClockTicker();
+      _syncKeepScreenOn();
     }
   }
 
@@ -854,7 +998,6 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         });
         setState(() {
           _plan = steps;
-          _stepsDismissed = false;
           if (incomingHasUnfinished && hadNoActive) {
             _stepsMinimizedByUser = false;
             _stepsOrbExpanded = false;
@@ -886,6 +1029,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             : null;
         _turnStartedAt = null;
         final queued = _queuedPrompt;
+        _triggerHappyBurst();
         setState(() {
           _isStreaming = false;
           _queuedPrompt = null;
@@ -899,8 +1043,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             _stepsOrbExpanded = false;
           }
         });
+        _syncClockTicker();
+        _syncKeepScreenOn();
         _notifyAux();
-        _refreshSessions();
+        unawaited(_refreshSessions());
         if (queued != null && queued.trim().isNotEmpty) {
           Future<void>.delayed(const Duration(milliseconds: 120), () {
             if (mounted && !_isStreaming) {
@@ -919,6 +1065,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           _isStreaming = false;
           _queuedPrompt = null;
         });
+        _syncClockTicker();
+        _syncKeepScreenOn();
         _showSnack(msg);
         break;
     }
@@ -963,12 +1111,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
               t.fireAt != null &&
               now.isAfter(t.fireAt!.subtract(const Duration(seconds: 2))),
         );
-        if (_activeTimers.isEmpty) {
-          _timerTicker?.cancel();
-          _timerTicker = null;
-        }
       }
     });
+    _syncClockTicker();
+    _syncKeepScreenOn();
     _notifyAux();
   }
 
@@ -1070,33 +1216,54 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final atts = List<PendingAttachment>.from(_attachments);
     if (overrideText == null) _promptCtrl.clear();
 
+    final sentImageBytes = atts
+        .where((a) => a.isImage && a.previewBytes != null)
+        .map((a) => a.previewBytes!)
+        .toList();
+    final fileBadges = atts
+        .where((a) => !a.isImage)
+        .map((a) => ChatAttachmentBadge(
+              name: a.name,
+              mimeType: a.mimeType,
+              path: a.sourcePath,
+              sizeBytes: a.sizeBytes,
+              isBinary: a.isBinary,
+            ))
+        .toList();
+
     setState(() {
       _attachments.clear();
       _showSlashMenu = false;
       if (_isPlanFinished) {
         _plan = const [];
-        _stepsDismissed = false;
         _stepsOrbExpanded = false;
         _stepsMinimizedByUser = false;
       }
       _isStreaming = true;
+      _isHappy = false;
       _turnStartedAt = DateTime.now();
       _messages.add(ChatMessage(
         id: 'u_${DateTime.now().microsecondsSinceEpoch}',
         role: 'user',
         text: text,
-        images: atts
-            .where((a) => a.isImage && a.previewBytes != null)
-            .map((a) => a.previewBytes!)
-            .toList(),
+        images: sentImageBytes,
+        fileAttachments: fileBadges,
         imageCount: atts.where((a) => a.isImage).length,
+        animateEntry: true,
       ));
       _messages.add(ChatMessage(
         id: 'a_${DateTime.now().microsecondsSinceEpoch}',
         role: 'agent',
         isStreaming: true,
+        animateEntry: true,
       ));
     });
+    unawaited(AttachmentCache.instance.recordUserMessage(
+      sessionId: _meta.sessionId,
+      userText: text,
+      images: sentImageBytes,
+      files: fileBadges,
+    ));
     _startPhase('正在连接模型…', resetIfSame: true);
     _notifyAux();
     _scrollToBottom();
@@ -1111,12 +1278,15 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                   base64Data: a.base64Data,
                   isImage: a.isImage,
                   isBinary: a.isBinary,
+                  sourcePath: a.sourcePath,
                 ))
             .toList(),
       );
     } catch (e) {
       _stopPhaseTimer();
       if (mounted) setState(() => _isStreaming = false);
+      _syncClockTicker();
+      _syncKeepScreenOn();
       _showSnack('发送失败: $e');
     }
   }
@@ -1129,9 +1299,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         await _newConversation();
         return true;
       case '/clear':
+        _showScrollToBottom.value = false;
         setState(() {
           _messages.clear();
-          _showScrollToBottom = false;
         });
         return true;
       case '/usage':
@@ -1198,19 +1368,54 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     }
   }
 
+  String _inferMimeType(String ext) {
+    switch (ext) {
+      case 'png':
+        return 'image/png';
+      case 'jpg':
+      case 'jpeg':
+        return 'image/jpeg';
+      case 'webp':
+        return 'image/webp';
+      case 'gif':
+        return 'image/gif';
+      case 'mp4':
+        return 'video/mp4';
+      case 'mov':
+        return 'video/quicktime';
+      case 'mkv':
+        return 'video/x-matroska';
+      case 'webm':
+        return 'video/webm';
+      case 'mp3':
+        return 'audio/mpeg';
+      case 'wav':
+        return 'audio/wav';
+      case 'm4a':
+        return 'audio/mp4';
+      case 'pdf':
+        return 'application/pdf';
+      case 'zip':
+        return 'application/zip';
+      case 'apk':
+        return 'application/vnd.android.package-archive';
+      case 'json':
+        return 'application/json';
+      default:
+        return 'application/octet-stream';
+    }
+  }
+
   Future<void> _pickAttachments() async {
     try {
       final res = await FilePicker.platform
-          .pickFiles(allowMultiple: true, withData: true);
+          .pickFiles(allowMultiple: true, withData: false);
       if (res == null) return;
       for (final f in res.files) {
-        final bytes =
-            f.bytes ?? (f.path != null ? await File(f.path!).readAsBytes() : null);
-        if (bytes == null) continue;
         final ext = (f.extension ?? '').toLowerCase();
         final isImage =
             const {'png', 'jpg', 'jpeg', 'webp', 'gif'}.contains(ext);
-        final isText = const {
+        final isTextExt = const {
           'txt',
           'md',
           'json',
@@ -1232,24 +1437,69 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           'go',
           'toml',
         }.contains(ext);
-        final mime = isImage
-            ? 'image/${ext == 'jpg' ? 'jpeg' : ext}'
-            : (isText ? 'text/plain' : 'application/octet-stream');
-        final data = isImage || !isText
-            ? base64Encode(bytes)
-            : utf8.decode(bytes, allowMalformed: true);
-        if (!mounted) return;
-        setState(() {
-          _attachments.add(PendingAttachment(
-            name: f.name,
-            mimeType: mime,
-            base64Data: data,
-            isImage: isImage,
-            isBinary: !isImage && !isText,
-            sizeBytes: bytes.length,
-            previewBytes: isImage ? bytes : null,
-          ));
-        });
+
+        final srcPath = f.path;
+        final hasFileOnDisk =
+            srcPath != null && srcPath.isNotEmpty && File(srcPath).existsSync();
+        int sizeBytes = f.size;
+        if (sizeBytes <= 0 && hasFileOnDisk) {
+          sizeBytes = File(srcPath).lengthSync();
+        }
+
+        if (isImage) {
+          final bytes =
+              f.bytes ?? (hasFileOnDisk ? await File(srcPath).readAsBytes() : null);
+          if (bytes == null) continue;
+          if (!mounted) return;
+          setState(() {
+            _attachments.add(PendingAttachment(
+              name: f.name,
+              mimeType: _inferMimeType(ext),
+              base64Data: base64Encode(bytes),
+              isImage: true,
+              isBinary: false,
+              sizeBytes: bytes.length,
+              previewBytes: bytes,
+              sourcePath: srcPath,
+            ));
+          });
+        } else if (isTextExt && sizeBytes <= 256 * 1024) {
+          final bytes =
+              f.bytes ?? (hasFileOnDisk ? await File(srcPath).readAsBytes() : null);
+          if (bytes == null) continue;
+          if (!mounted) return;
+          setState(() {
+            _attachments.add(PendingAttachment(
+              name: f.name,
+              mimeType: 'text/plain',
+              base64Data: utf8.decode(bytes, allowMalformed: true),
+              isImage: false,
+              isBinary: false,
+              sizeBytes: bytes.length,
+              sourcePath: srcPath,
+            ));
+          });
+        } else {
+          String b64 = '';
+          if (!hasFileOnDisk) {
+            final bytes = f.bytes;
+            if (bytes == null) continue;
+            sizeBytes = bytes.length;
+            b64 = base64Encode(bytes);
+          }
+          if (!mounted) return;
+          setState(() {
+            _attachments.add(PendingAttachment(
+              name: f.name,
+              mimeType: _inferMimeType(ext),
+              base64Data: b64,
+              isImage: false,
+              isBinary: true,
+              sizeBytes: sizeBytes,
+              sourcePath: srcPath,
+            ));
+          });
+        }
       }
     } catch (e) {
       _showSnack('读取附件失败: $e');
@@ -1436,6 +1686,9 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           themeId: widget.themeId,
           appFont: widget.appFont,
           showMascots: _showMascots,
+          mascotStyle: _mascotStyle,
+          keepScreenAwake: _keepScreenAwake,
+          refreshRateMode: _refreshRateMode,
           chatDensity: _chatDensity,
           logs: _logs,
           loginUrl: _loginUrl,
@@ -1445,6 +1698,23 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
             setState(() => _showMascots = v);
             final prefs = await SharedPreferences.getInstance();
             await prefs.setBool('show_mascots', v);
+          },
+          onMascotStyleChanged: (st) async {
+            setState(() => _mascotStyle = st);
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('mascot_style', st.name);
+          },
+          onKeepScreenAwakeChanged: (v) async {
+            setState(() => _keepScreenAwake = v);
+            _syncKeepScreenOn();
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setBool('keep_screen_awake', v);
+          },
+          onRefreshRateModeChanged: (m) async {
+            setState(() => _refreshRateMode = m);
+            unawaited(RefreshRateManager.instance.setMode(m));
+            final prefs = await SharedPreferences.getInstance();
+            await prefs.setString('refresh_rate_mode', m.name);
           },
           onChatDensityChanged: (v) async {
             setState(() => _chatDensity = v);
@@ -1776,7 +2046,26 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
           : _meta.sessionId;
       return '新对话 · $shortId';
     }
-    return 'Antigravity';
+    return 'AGY 对话';
+  }
+
+  String _compactModelPillLabel() {
+    final id = _meta.currentModel;
+    final full = _activeModelName();
+    final baseName = full
+        .replaceFirst(
+          RegExp(r'\s*\((Low|Medium|High|XHigh|Max)\)\s*$', caseSensitive: false),
+          '',
+        )
+        .trim();
+    final effMatch = RegExp(r'-(low|medium|high|xhigh|max)$').firstMatch(id);
+    if (effMatch != null) {
+      final effLabel = kEffortShortLabels[effMatch.group(1)!];
+      if (effLabel != null && effLabel.isNotEmpty) {
+        return '$baseName · $effLabel';
+      }
+    }
+    return baseName;
   }
 
   String _shortWorkspaceName() {
@@ -1784,15 +2073,6 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     if (trimmed.isEmpty || trimmed == '/') return '/';
     final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
     return parts.isEmpty ? trimmed : parts.last;
-  }
-
-  String _shortModeName(String raw) {
-    final lower = raw.toLowerCase().trim();
-    if (lower.contains('auto')) return '自动';
-    if (lower.contains('plan')) return '规划';
-    if (lower.contains('accept')) return '确认编辑';
-    if (lower == 'default' || lower.isEmpty) return '默认';
-    return raw;
   }
 
   String? _compactQuotaSummary() {
@@ -1825,11 +2105,7 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     final (maxProseWidth, bubblePadY) = _densityMetrics();
     final hasHiddenNotice =
         _hiddenHistoryCount != null && _hiddenHistoryCount! > 0;
-    final bool showFullStepBar = (_plan.isEmpty && _isStreaming) ||
-        (_hasActiveSteps && !_stepsMinimizedByUser) ||
-        (_plan.isNotEmpty && !_hasActiveSteps && _stepsOrbExpanded);
-    final bool showFloatingStepOrb =
-        _plan.isNotEmpty && !showFullStepBar && !_stepsDismissed;
+    final bool showFloatingStepOrb = _hasActiveSteps && _stepsMinimizedByUser;
 
     Widget buildSidebarWidget({required bool isDrawer}) {
       return DesktopSidebar(
@@ -1948,6 +2224,8 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                                     activeTimerCount: _activeTimers.length,
                                     useFlex:
                                         widget.appFont == AppFont.googleSansFlex,
+                                    showMascot: _showMascots,
+                                    mascotStyle: _mascotStyle,
                                     onRefreshQuota: _refreshQuota,
                                     onOpenVial: _openContextQuotaSheet,
                                     onOpenTimers: () => _openWorkbench(tab: 1),
@@ -1962,9 +2240,11 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                                     child: ListView.builder(
                                       controller: _scrollCtrl,
                                       cacheExtent: 600,
+                                      addAutomaticKeepAlives: false,
+                                      addRepaintBoundaries: false,
                                       padding: const EdgeInsets.fromLTRB(
                                         6,
-                                        64,
+                                        62,
                                         6,
                                         14,
                                       ),
@@ -2028,7 +2308,29 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       ],
                     ),
 
-                    // Layer 2: Gemini 5.20 Top Gradient Stream Glow
+                    // Layer 2: Subtle top fade scrim + Neural Stream Glow
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: IgnorePointer(
+                        child: Container(
+                          height: 58,
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [
+                                p.bg.withAlpha(235),
+                                p.bg.withAlpha(140),
+                                p.bg.withAlpha(0),
+                              ],
+                              stops: const [0.0, 0.55, 1.0],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                     Positioned(
                       top: 0,
                       left: 0,
@@ -2036,97 +2338,97 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
                       child: NeuralAuraBar(active: _isStreaming),
                     ),
 
-                    // Layer 3: Floating Top-Left Title & Top-Right Telemetry Micro-Islands
+                    // Layer 3: DSH Go Floating Capsule Top Bar
                     Positioned(
                       top: 10,
                       left: 12,
                       right: 12,
-                      child: Row(
-                        children: [
-                          Flexible(
-                            child: _buildTopTitleIsland(p, showRail, width),
-                          ),
-                          const SizedBox(width: 8),
-                          _buildTopActionIsland(
-                            p,
-                            quotaBadge,
-                            showFloatingWorkbench,
-                          ),
-                        ],
+                      child: _buildFloatingTopBar(
+                        p,
+                        showRail,
+                        width,
+                        quotaBadge,
+                        showFloatingWorkbench,
                       ),
                     ),
 
                     // Layer 4: Floating Step Orb + Scroll-to-Bottom Floating Island
                     Positioned(
                       right: 16,
-                      bottom: _activeTimers.isNotEmpty ? 176 : 124,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.end,
-                        children: [
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 210),
-                            switchInCurve: Curves.easeOutBack,
-                            switchOutCurve: Curves.easeIn,
-                            transitionBuilder: (child, anim) => FadeTransition(
-                              opacity: anim,
-                              child: ScaleTransition(scale: anim, child: child),
-                            ),
-                            child: showFloatingStepOrb
-                                ? FloatingStepOrb(
-                                    key: const ValueKey('step_orb'),
-                                    steps: _plan,
-                                    isStreaming: _isStreaming,
-                                    onTap: () => setState(() {
-                                      if (_hasActiveSteps) {
+                      bottom: (_showMascots ||
+                              _isStreaming ||
+                              _hasActiveSteps ||
+                              _activeTimers.isNotEmpty ||
+                              _queuedPrompt != null)
+                          ? 136
+                          : 96,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _showScrollToBottom,
+                        builder: (_, showBot, __) => Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 210),
+                              switchInCurve: Curves.easeOutBack,
+                              switchOutCurve: Curves.easeIn,
+                              transitionBuilder: (child, anim) => FadeTransition(
+                                opacity: anim,
+                                child: ScaleTransition(scale: anim, child: child),
+                              ),
+                              child: showFloatingStepOrb
+                                  ? FloatingStepOrb(
+                                      key: const ValueKey('step_orb'),
+                                      steps: _plan,
+                                      isStreaming: _isStreaming,
+                                      onTap: () => setState(() {
                                         _stepsMinimizedByUser = false;
-                                      } else {
-                                        _stepsOrbExpanded = true;
-                                      }
-                                    }),
-                                  )
-                                : const SizedBox.shrink(
-                                    key: ValueKey('step_orb_off'),
-                                  ),
-                          ),
-                          if (showFloatingStepOrb && _showScrollToBottom)
-                            const SizedBox(height: 10),
-                          AnimatedSwitcher(
-                            duration: const Duration(milliseconds: 190),
-                            switchInCurve: Curves.easeOutBack,
-                            switchOutCurve: Curves.easeIn,
-                            transitionBuilder: (child, anim) => FadeTransition(
-                              opacity: anim,
-                              child: ScaleTransition(scale: anim, child: child),
-                            ),
-                            child: _showScrollToBottom
-                                ? SpringTap(
-                                    key: const ValueKey('scroll_bot'),
-                                    haptic: true,
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: () => _scrollToBottom(animate: true),
-                                    child: Container(
-                                      width: 38,
-                                      height: 38,
-                                      decoration: islandDecoration(
-                                        p,
-                                        radius: 999,
-                                        fill: p.surfaceElevated,
-                                        shadowScale: 1.0,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: Icon(
-                                        Icons.arrow_downward_rounded,
-                                        size: 18,
-                                        color: p.textPrimary,
-                                      ),
+                                      }),
+                                    )
+                                  : const SizedBox.shrink(
+                                      key: ValueKey('step_orb_off'),
                                     ),
-                                  )
-                                : const SizedBox.shrink(
-                                    key: ValueKey('scroll_bot_off'),
-                                  ),
-                          ),
-                        ],
+                            ),
+                            if (showFloatingStepOrb && showBot)
+                              const SizedBox(height: 10),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 190),
+                              switchInCurve: Curves.easeOutBack,
+                              switchOutCurve: Curves.easeIn,
+                              transitionBuilder: (child, anim) => FadeTransition(
+                                opacity: anim,
+                                child: ScaleTransition(scale: anim, child: child),
+                              ),
+                              child: showBot
+                                  ? SpringTap(
+                                      key: const ValueKey('scroll_bot'),
+                                      haptic: true,
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: () =>
+                                          _scrollToBottom(animate: true),
+                                      child: Container(
+                                        width: 38,
+                                        height: 38,
+                                        decoration: islandDecoration(
+                                          p,
+                                          radius: 999,
+                                          fill: p.surfaceElevated,
+                                          shadowScale: 1.0,
+                                        ),
+                                        alignment: Alignment.center,
+                                        child: Icon(
+                                          Icons.arrow_downward_rounded,
+                                          size: 18,
+                                          color: p.textPrimary,
+                                        ),
+                                      ),
+                                    )
+                                  : const SizedBox.shrink(
+                                      key: ValueKey('scroll_bot_off'),
+                                    ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
 
@@ -2206,84 +2508,10 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     );
   }
 
-  Widget _buildTopTitleIsland(
+  Widget _buildFloatingTopBar(
     PrismPalette p,
     bool showRail,
     double viewportWidth,
-  ) {
-    return Container(
-      height: 40,
-      constraints: BoxConstraints(
-        maxWidth: showRail ? 380 : 215,
-      ),
-      padding: EdgeInsets.only(left: showRail ? 13 : 4, right: 12),
-      decoration: islandDecoration(
-        p,
-        radius: 999,
-        fill: p.surface.withAlpha(p.brightness == Brightness.dark ? 235 : 244),
-        shadowScale: 0.72,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (!showRail) ...[
-            IconButton(
-              icon: Icon(
-                Icons.menu_rounded,
-                size: 19,
-                color: p.textPrimary,
-              ),
-              padding: EdgeInsets.zero,
-              constraints: const BoxConstraints.tightFor(width: 32, height: 32),
-              onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-              tooltip: '导航菜单',
-            ),
-            const SizedBox(width: 2),
-          ] else ...[
-            const ObsidianPrismLogo(size: 15),
-            const SizedBox(width: 8),
-          ],
-          Flexible(
-            child: Text(
-              _resolveHeaderTitle(),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 12.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          if (viewportWidth >= 600) ...[
-            const SizedBox(width: 7),
-            Text(
-              '· ${_shortWorkspaceName()}',
-              style: TextStyle(
-                fontFamily: 'JetBrainsMono',
-                color: p.textMuted,
-                fontSize: 10.5,
-              ),
-            ),
-          ],
-          if (_loadingHistory) ...[
-            const SizedBox(width: 8),
-            SizedBox(
-              width: 12,
-              height: 12,
-              child: CircularProgressIndicator(
-                strokeWidth: 1.8,
-                color: p.accent,
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _buildTopActionIsland(
-    PrismPalette p,
     String? quotaBadge,
     bool workbenchOpen,
   ) {
@@ -2291,151 +2519,269 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
             _quota.where((q) => !q.disabled).firstOrNull;
     final pct = (activeItem?.percent ?? 1.0).clamp(0.0, 1.0);
-    final Color dotColor = activeItem == null
+    final Color quotaDotColor = activeItem == null
         ? p.textMuted
         : (pct <= 0.15
             ? p.danger
             : (pct <= 0.35 ? p.warning : p.success));
     final String quotaLabel = _loadingQuota && _quota.isEmpty
-        ? '查询中'
-        : (quotaBadge ?? '工作台');
+        ? '…'
+        : (quotaBadge ?? (viewportWidth >= 430 ? '工作台' : ''));
+    final modelLabel = _compactModelPillLabel();
+    final rawModelName = _activeModelName();
+    final isDark = p.brightness == Brightness.dark;
+    final pillBg = p.surface.withAlpha(isDark ? 236 : 244);
 
-    return Container(
-      height: 40,
-      padding: const EdgeInsets.symmetric(horizontal: 6),
-      decoration: islandDecoration(
-        p,
-        radius: 999,
-        fill: p.surface.withAlpha(p.brightness == Brightness.dark ? 235 : 244),
-        shadowScale: 0.72,
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (_activeTimers.isNotEmpty) ...[
-            _buildInlineTimerChip(p),
-            const SizedBox(width: 4),
-          ],
+    return Row(
+      children: [
+        if (!showRail) ...[
           SpringTap(
             haptic: true,
             borderRadius: BorderRadius.circular(999),
-            onTap: () => _openWorkbench(tab: workbenchOpen ? null : 0),
+            onTap: () => _scaffoldKey.currentState?.openDrawer(),
             child: Container(
-              height: 28,
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              decoration: BoxDecoration(
-                color: workbenchOpen
-                    ? p.accent.withAlpha(26)
-                    : p.surfaceElevated,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(
-                  color: workbenchOpen
-                      ? p.accent.withAlpha(95)
-                      : p.borderEtched,
-                ),
+              width: 38,
+              height: 38,
+              decoration: islandDecoration(
+                p,
+                radius: 999,
+                fill: pillBg,
+                shadowScale: 0.68,
+              ),
+              alignment: Alignment.center,
+              child: Icon(Icons.menu_rounded, size: 19, color: p.textPrimary),
+            ),
+          ),
+          const SizedBox(width: 7),
+        ],
+
+        // Session Title Capsule (left, flexes cleanly without overflow)
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              height: 38,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              decoration: islandDecoration(
+                p,
+                radius: 999,
+                fill: pillBg,
+                shadowScale: 0.68,
               ),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  if (_loadingQuota && _quota.isEmpty)
-                    SizedBox(
-                      width: 9,
-                      height: 9,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 1.5,
-                        color: p.accent,
+                  PulseDot(
+                    color: _isStreaming
+                        ? p.accent
+                        : (_status.sessionActive ? p.success : p.warning),
+                    pulse: _isStreaming,
+                    size: 6,
+                  ),
+                  const SizedBox(width: 7),
+                  Flexible(
+                    child: Text(
+                      _resolveHeaderTitle(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
                       ),
-                    )
-                  else
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: BoxDecoration(
-                        color: dotColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  const SizedBox(width: 5),
-                  Text(
-                    quotaLabel,
-                    style: TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      color: workbenchOpen ? p.accent : p.textPrimary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
                     ),
                   ),
+                  if (viewportWidth >= 680) ...[
+                    const SizedBox(width: 6),
+                    Text(
+                      '· ${_shortWorkspaceName()}',
+                      style: TextStyle(
+                        fontFamily: 'JetBrainsMono',
+                        color: p.textMuted,
+                        fontSize: 10.5,
+                      ),
+                    ),
+                  ],
+                  if (_loadingHistory) ...[
+                    const SizedBox(width: 7),
+                    SizedBox(
+                      width: 11,
+                      height: 11,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 1.7,
+                        color: p.accent,
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
           ),
-          if (!_status.sessionActive) ...[
-            const SizedBox(width: 4),
-            TextButton.icon(
-              onPressed: () => _startAcpSession(),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 8),
-                minimumSize: Size.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              icon: const Icon(Icons.play_arrow_rounded, size: 16),
-              label: const Text('启动', style: TextStyle(fontSize: 12)),
-            ),
-          ],
-          const SizedBox(width: 2),
-          IconButton(
-            icon: Icon(
-              Icons.add_comment_outlined,
-              size: 18,
-              color: p.textSecondary,
-            ),
-            padding: EdgeInsets.zero,
-            constraints: const BoxConstraints.tightFor(width: 30, height: 30),
-            onPressed: _newConversation,
-            tooltip: '新建对话',
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInlineTimerChip(PrismPalette p) {
-    final first = _activeTimers.first;
-    final label = first.isCron
-        ? 'CRON'
-        : (first.triggered ? '触发中' : formatCountdown(first.remaining));
-    final countSuffix =
-        _activeTimers.length > 1 ? ' ·${_activeTimers.length}' : '';
-
-    return SpringTap(
-      haptic: true,
-      borderRadius: BorderRadius.circular(999),
-      onTap: () => _openWorkbench(tab: 1),
-      child: Container(
-        height: 28,
-        padding: const EdgeInsets.symmetric(horizontal: 9),
-        decoration: BoxDecoration(
-          color: p.accent.withAlpha(24),
-          borderRadius: BorderRadius.circular(999),
-          border: Border.all(color: p.accent.withAlpha(90)),
         ),
-        child: Row(
+        const SizedBox(width: 7),
+
+        // Right cluster: Model Pill + Quota/Workbench + New Chat
+        Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            PulseDot(color: p.accent, pulse: !first.triggered, size: 6),
-            const SizedBox(width: 5),
-            Text(
-              '$label$countSuffix',
-              style: TextStyle(
-                fontFamily: 'JetBrainsMono',
-                color: p.accent,
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
+            SpringTap(
+              haptic: true,
+              borderRadius: BorderRadius.circular(999),
+              onTap: _openModelPicker,
+              child: Container(
+                height: 38,
+                padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
+                decoration: islandDecoration(
+                  p,
+                  radius: 999,
+                  fill: pillBg,
+                  shadowScale: 0.68,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    MiniPeriodicKeycap(
+                      modelId: _meta.currentModel,
+                      modelName: rawModelName,
+                    ),
+                    const SizedBox(width: 5),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: viewportWidth >= 520
+                            ? 145
+                            : (viewportWidth >= 390 ? 86 : 64),
+                      ),
+                      child: Text(
+                        modelLabel,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: p.textPrimary,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 2),
+                    Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      size: 15,
+                      color: p.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            SpringTap(
+              haptic: true,
+              borderRadius: BorderRadius.circular(999),
+              onTap: () => _openWorkbench(tab: workbenchOpen ? null : 0),
+              child: Container(
+                height: 38,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: islandDecoration(
+                  p,
+                  radius: 999,
+                  fill: workbenchOpen ? p.accent.withAlpha(28) : pillBg,
+                  borderColor:
+                      workbenchOpen ? p.accent.withAlpha(110) : null,
+                  shadowScale: 0.68,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_loadingQuota && _quota.isEmpty)
+                      SizedBox(
+                        width: 10,
+                        height: 10,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.5,
+                          color: p.accent,
+                        ),
+                      )
+                    else
+                      Container(
+                        width: 6.5,
+                        height: 6.5,
+                        decoration: BoxDecoration(
+                          color: quotaDotColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                    if (quotaLabel.isNotEmpty) ...[
+                      const SizedBox(width: 5),
+                      Text(
+                        quotaLabel,
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          color: workbenchOpen ? p.accent : p.textPrimary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            if (!_status.sessionActive) ...[
+              const SizedBox(width: 6),
+              SpringTap(
+                haptic: true,
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => _startAcpSession(),
+                child: Container(
+                  height: 38,
+                  padding: const EdgeInsets.symmetric(horizontal: 11),
+                  decoration: BoxDecoration(
+                    color: p.accent,
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  alignment: Alignment.center,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.play_arrow_rounded, size: 15, color: Colors.white),
+                      SizedBox(width: 2),
+                      Text(
+                        '启动',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(width: 6),
+            SpringTap(
+              haptic: true,
+              borderRadius: BorderRadius.circular(999),
+              onTap: _newConversation,
+              child: Container(
+                width: 38,
+                height: 38,
+                decoration: islandDecoration(
+                  p,
+                  radius: 999,
+                  fill: pillBg,
+                  shadowScale: 0.68,
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  Icons.edit_outlined,
+                  size: 17.5,
+                  color: p.textPrimary,
+                ),
               ),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 
@@ -2577,44 +2923,43 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
     );
   }
 
-  Widget _buildComposer(PrismPalette p, double viewportWidth) {
-    final activeModelName = _activeModelName();
-    final wideToolbar = viewportWidth >= 430;
-    final prismActive = _promptFocus.hasFocus || _isStreaming;
-    final isDark = p.brightness == Brightness.dark;
+  void _sendQueuedNow() {
+    final q = _queuedPrompt;
+    if (q == null || q.trim().isEmpty) return;
+    HapticFeedback.lightImpact();
+    _client.cancelTurn();
+    _stopPhaseTimer();
+    setState(() {
+      _queuedPrompt = null;
+      _isStreaming = false;
+      _turnStartedAt = null;
+      if (_messages.isNotEmpty && _messages.last.role == 'agent') {
+        _messages.last.isStreaming = false;
+      }
+    });
+    _syncClockTicker();
+    _syncKeepScreenOn();
+    Future<void>.delayed(const Duration(milliseconds: 160), () {
+      if (mounted && !_isStreaming) {
+        _sendPrompt(q);
+      }
+    });
+  }
 
-    final outerDecoration = prismActive
-        ? BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              colors: [
-                kPrismSpectrum[0].withAlpha(_isStreaming ? 185 : 130),
-                kPrismSpectrum[1].withAlpha(_isStreaming ? 185 : 130),
-                kPrismSpectrum[2].withAlpha(_isStreaming ? 165 : 100),
-                kPrismSpectrum[3].withAlpha(_isStreaming ? 165 : 100),
-              ],
-            ),
-            boxShadow: [
-              BoxShadow(
-                color: p.accent.withAlpha(_isStreaming ? 45 : 24),
-                blurRadius: 20,
-                offset: const Offset(0, 6),
-              ),
-            ],
-          )
-        : BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            color: isDark ? const Color(0x22FFFFFF) : const Color(0x180F172A),
-            boxShadow: [
-              BoxShadow(
-                color: isDark
-                    ? Colors.black.withAlpha(90)
-                    : const Color(0xFF0F172A).withAlpha(16),
-                blurRadius: 18,
-                offset: const Offset(0, 5),
-              ),
-            ],
-          );
+  void _recallQueued() {
+    final q = _queuedPrompt;
+    setState(() => _queuedPrompt = null);
+    if (q != null && q.isNotEmpty) {
+      _promptCtrl.text = q;
+      _promptCtrl.selection = TextSelection.fromPosition(
+        TextPosition(offset: q.length),
+      );
+      _promptFocus.requestFocus();
+    }
+  }
+
+  Widget _buildComposer(PrismPalette p, double viewportWidth) {
+    final isDark = p.brightness == Brightness.dark;
 
     return SafeArea(
       top: false,
@@ -2623,551 +2968,345 @@ class _WorkspaceShellState extends State<WorkspaceShell> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 790),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Builder(
-                  builder: (_) {
-                    final showFullStepBar = (_plan.isEmpty && _isStreaming) ||
-                        (_hasActiveSteps && !_stepsMinimizedByUser) ||
-                        (_plan.isNotEmpty &&
-                            !_hasActiveSteps &&
-                            _stepsOrbExpanded);
-                    return AnimatedSize(
-                      duration: const Duration(milliseconds: 220),
+                // Unified Single-Row Composer Dock + Same-Row Animated Pixel Mascot
+                ComposerDockBar(
+                  clockTick: _liveClockTick,
+                  isStreaming: _isStreaming,
+                  activePhaseLabel: _activePhaseLabel,
+                  phaseStartedAt: _phaseStartedAt,
+                  steps: _plan,
+                  hasActiveSteps: _hasActiveSteps,
+                  stepsMinimizedByUser: _stepsMinimizedByUser,
+                  onMinimizeSteps: () =>
+                      setState(() => _stepsMinimizedByUser = true),
+                  onDismissSteps: () => setState(() => _plan = const []),
+                  activeTimers: _activeTimers,
+                  onCancelTimer: _cancelTimer,
+                  onOpenTimersPanel: () => _openWorkbench(tab: 1),
+                  queuedPrompt: _queuedPrompt,
+                  onSendQueuedNow: _sendQueuedNow,
+                  onRecallQueued: _recallQueued,
+                  showMascot: _showMascots,
+                  mascotStyle: _mascotStyle,
+                  mascotMood: _mascotMood,
+                  mascotPaused: _appPaused,
+                ),
+
+                // DSH Go Concentric Stadium Composer Capsule (focus-scoped listener, zero whole-shell rebuilds)
+                ListenableBuilder(
+                  listenable: _promptFocus,
+                  builder: (ctx, child) {
+                    final prismActive = _promptFocus.hasFocus || _isStreaming;
+                    return AnimatedContainer(
+                      duration: PrismMotion.of(ctx, PrismMotion.quick),
                       curve: Curves.easeOutCubic,
-                      alignment: Alignment.bottomCenter,
-                      child: showFullStepBar
-                          ? StepTrackerBar(
-                              steps: _plan,
-                              isStreaming: _isStreaming,
-                              activePhaseLabel: _activePhaseLabel,
-                              phaseElapsed: _phaseElapsed,
-                              onMinimizeToOrb: _plan.isEmpty
-                                  ? null
-                                  : () => setState(() {
-                                        if (_hasActiveSteps) {
-                                          _stepsMinimizedByUser = true;
-                                        } else {
-                                          _stepsOrbExpanded = false;
-                                        }
-                                      }),
-                              canDismiss: _plan.isNotEmpty && !_hasActiveSteps,
-                              onDismiss: () => setState(() {
-                                _stepsDismissed = true;
-                                _stepsOrbExpanded = false;
-                              }),
-                            )
-                          : const SizedBox.shrink(),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(26),
+                        border: Border.all(
+                          color: prismActive
+                              ? p.accent.withAlpha(_isStreaming ? 150 : 105)
+                              : (isDark
+                                  ? const Color(0x26FFFFFF)
+                                  : const Color(0x1C0B152D)),
+                          width: prismActive ? 1.25 : 1.0,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: (isDark
+                                    ? const Color(0xFF03060D)
+                                    : const Color(0xFF0B152D))
+                                .withAlpha(isDark ? 96 : 16),
+                            blurRadius: prismActive ? 22 : 16,
+                            offset: const Offset(0, 5),
+                          ),
+                        ],
+                      ),
+                      child: child,
                     );
                   },
-                ),
-                ActiveTimersStrip(
-                  timers: _activeTimers,
-                  onOpenPanel: () => _openWorkbench(tab: 1),
-                  onCancelTimer: _cancelTimer,
-                ),
-                if (_queuedPrompt != null)
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 6),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 11,
-                      vertical: 6,
-                    ),
-                    decoration: islandDecoration(
-                      p,
-                      radius: 16,
-                      fill: p.surfaceElevated,
-                      shadowScale: 0.65,
-                    ),
-                    child: Row(
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(25),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Icon(
-                          Icons.schedule_send_rounded,
-                          size: 14,
-                          color: p.accent,
+                        SmoothReveal(
+                          open: _attachments.isNotEmpty,
+                          duration: PrismMotion.collapse,
+                          child: _attachments.isEmpty
+                              ? const SizedBox.shrink()
+                              : Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(10, 8, 10, 2),
+                                  child: SingleChildScrollView(
+                                    scrollDirection: Axis.horizontal,
+                                    child: Row(
+                                      children: _attachments
+                                          .asMap()
+                                          .entries
+                                          .map((entry) {
+                                        final idx = entry.key;
+                                        final att = entry.value;
+                                        return Container(
+                                          margin: const EdgeInsets.only(
+                                            right: 6,
+                                          ),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: p.surfaceElevated,
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(
+                                              color: p.borderEtched,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              if (att.isImage &&
+                                                  att.previewBytes != null)
+                                                ClipRRect(
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                  child: Image.memory(
+                                                    att.previewBytes!,
+                                                    width: 22,
+                                                    height: 22,
+                                                    fit: BoxFit.cover,
+                                                  ),
+                                                )
+                                              else
+                                                Icon(
+                                                  att.mimeType
+                                                          .startsWith('video/')
+                                                      ? Icons.videocam_outlined
+                                                      : (att.isBinary
+                                                          ? Icons
+                                                              .insert_drive_file_outlined
+                                                          : Icons
+                                                              .description_outlined),
+                                                  size: 15,
+                                                  color: p.accent,
+                                                ),
+                                              const SizedBox(width: 6),
+                                              ConstrainedBox(
+                                                constraints:
+                                                    const BoxConstraints(
+                                                  maxWidth: 140,
+                                                ),
+                                                child: Text(
+                                                  att.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: p.textPrimary,
+                                                    fontSize: 11.5,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 4),
+                                              GestureDetector(
+                                                onTap: () => setState(
+                                                  () => _attachments
+                                                      .removeAt(idx),
+                                                ),
+                                                child: Icon(
+                                                  Icons.close_rounded,
+                                                  size: 14,
+                                                  color: p.textMuted,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        );
+                                      }).toList(),
+                                    ),
+                                  ),
+                                ),
                         ),
-                        const SizedBox(width: 7),
-                        Expanded(
-                          child: Text(
-                            '排队中 · ${_queuedPrompt!.replaceAll(RegExp(r'\s+'), ' ')}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textSecondary,
-                              fontSize: 11.5,
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 6),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            final q = _queuedPrompt;
-                            if (q == null || q.trim().isEmpty) return;
-                            HapticFeedback.lightImpact();
-                            _client.cancelTurn();
-                            _stopPhaseTimer();
-                            setState(() {
-                              _queuedPrompt = null;
-                              _isStreaming = false;
-                              _turnStartedAt = null;
-                              if (_messages.isNotEmpty &&
-                                  _messages.last.role == 'agent') {
-                                _messages.last.isStreaming = false;
-                              }
-                            });
-                            Future<void>.delayed(
-                              const Duration(milliseconds: 180),
-                              () {
-                                if (mounted && !_isStreaming) {
-                                  _sendPrompt(q);
-                                }
-                              },
-                            );
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: p.accent.withAlpha(24),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '立即发送',
-                              style: TextStyle(
-                                color: p.accent,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
+                        Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              // Concentric 36dp '+' Circle
+                              SpringTap(
+                                haptic: true,
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: _openComposerPlusSheet,
+                                child: Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: p.surfaceElevated,
+                                    shape: BoxShape.circle,
+                                    border: Border.all(color: p.borderEtched),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Icon(
+                                    Icons.add_rounded,
+                                    size: 19,
+                                    color: p.textPrimary,
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        InkWell(
-                          borderRadius: BorderRadius.circular(999),
-                          onTap: () {
-                            final q = _queuedPrompt;
-                            setState(() => _queuedPrompt = null);
-                            if (q != null && q.isNotEmpty) {
-                              _promptCtrl.text = q;
-                              _promptCtrl.selection =
-                                  TextSelection.fromPosition(
-                                TextPosition(offset: q.length),
-                              );
-                            }
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 6,
-                              vertical: 3,
-                            ),
-                            child: Text(
-                              '撤回',
-                              style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w500,
+                              const SizedBox(width: 8),
+
+                              // Expanding TextField (1-6 lines, 1.45 lineHeight)
+                              Expanded(
+                                child: ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(minHeight: 36),
+                                  child: Center(
+                                    heightFactor: 1.0,
+                                    child: TextField(
+                                      controller: _promptCtrl,
+                                      focusNode: _promptFocus,
+                                      minLines: 1,
+                                      maxLines: 6,
+                                      textInputAction: TextInputAction.newline,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 15,
+                                        height: 1.45,
+                                      ),
+                                      decoration: InputDecoration(
+                                        filled: false,
+                                        isDense: true,
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                          horizontal: 2,
+                                          vertical: 7,
+                                        ),
+                                        border: InputBorder.none,
+                                        enabledBorder: InputBorder.none,
+                                        focusedBorder: InputBorder.none,
+                                        hintText: _isStreaming
+                                            ? '生成中 · 输入内容可排队发送…'
+                                            : (_status.sessionActive
+                                                ? '向 AGY 提问，或输入 / …'
+                                                : '请先启动 ACP 或前往设置…'),
+                                        hintStyle: TextStyle(
+                                          color: p.placeholder,
+                                          fontSize: 14.5,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
+                              const SizedBox(width: 4),
+
+                              // 512K Optical Context Ring
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: ContextRingButton(
+                                  usedTokens: _usageUsed,
+                                  maxTokens: _usageSize,
+                                  onTap: _openContextQuotaSheet,
+                                ),
+                              ),
+
+                              if (_isStreaming && _hasDraftText) ...[
+                                const SizedBox(width: 4),
+                                Tooltip(
+                                  message: '排队发送（本轮完成后自动发）',
+                                  child: SpringTap(
+                                    haptic: true,
+                                    borderRadius: BorderRadius.circular(999),
+                                    onTap: () {
+                                      final draft = _promptCtrl.text.trim();
+                                      if (draft.isEmpty) return;
+                                      HapticFeedback.selectionClick();
+                                      _promptCtrl.clear();
+                                      setState(() => _queuedPrompt = draft);
+                                    },
+                                    child: Container(
+                                      width: 36,
+                                      height: 36,
+                                      decoration: BoxDecoration(
+                                        color: p.accent,
+                                        shape: BoxShape.circle,
+                                      ),
+                                      alignment: Alignment.center,
+                                      child: const Icon(
+                                        Icons.arrow_upward_rounded,
+                                        color: Colors.white,
+                                        size: 18,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: 4),
+
+                              // Concentric 36dp Send / Stop Circle
+                              SpringTap(
+                                haptic: true,
+                                borderRadius: BorderRadius.circular(999),
+                                onTap: () {
+                                  if (_isStreaming) {
+                                    _client.cancelTurn();
+                                    _stopPhaseTimer();
+                                    _turnStartedAt = null;
+                                    setState(() => _isStreaming = false);
+                                    _syncClockTicker();
+                                    _syncKeepScreenOn();
+                                  } else {
+                                    _sendPrompt();
+                                  }
+                                },
+                                child: AnimatedContainer(
+                                  duration: PrismMotion.of(
+                                    context,
+                                    PrismMotion.quick,
+                                  ),
+                                  curve: Curves.easeOutCubic,
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: _isStreaming
+                                        ? p.danger
+                                        : (_hasDraftText ||
+                                                _attachments.isNotEmpty
+                                            ? p.accent
+                                            : p.surfaceElevated),
+                                    borderRadius: BorderRadius.circular(
+                                      _isStreaming ? 12 : 18,
+                                    ),
+                                    border: _isStreaming ||
+                                            _hasDraftText ||
+                                            _attachments.isNotEmpty
+                                        ? null
+                                        : Border.all(color: p.borderEtched),
+                                  ),
+                                  child: Icon(
+                                    _isStreaming
+                                        ? Icons.stop_rounded
+                                        : Icons.arrow_upward_rounded,
+                                    color: _isStreaming ||
+                                            _hasDraftText ||
+                                            _attachments.isNotEmpty
+                                        ? Colors.white
+                                        : p.textMuted,
+                                    size: 19,
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ],
                     ),
-                  ),
-                Padding(
-                  padding: EdgeInsets.only(top: _showMascots ? 12 : 0),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
-                        padding: const EdgeInsets.all(1.1),
-                        decoration: outerDecoration,
-                        child: Container(
-                          decoration: BoxDecoration(
-                            color: p.surface,
-                            borderRadius: BorderRadius.circular(23),
-                          ),
-                          child: ClipRRect(
-                            borderRadius: BorderRadius.circular(23),
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                PrismTopFilament(
-                                  leftFraction: 0.08,
-                                  widthFraction: 0.40,
-                                  opacity: prismActive ? 0.85 : 0.42,
-                                ),
-                                Padding(
-                                  padding: const EdgeInsets.fromLTRB(
-                                    13,
-                                    9,
-                                    10,
-                                    9,
-                                  ),
-                                  child: Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.stretch,
-                                    children: [
-                                      if (_attachments.isNotEmpty)
-                                        Padding(
-                                          padding:
-                                              const EdgeInsets.only(bottom: 8),
-                                          child: SingleChildScrollView(
-                                            scrollDirection: Axis.horizontal,
-                                            child: Row(
-                                              children: _attachments
-                                                  .asMap()
-                                                  .entries
-                                                  .map((entry) {
-                                                final idx = entry.key;
-                                                final att = entry.value;
-                                                return Container(
-                                                  margin: const EdgeInsets.only(
-                                                    right: 6,
-                                                  ),
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 8,
-                                                    vertical: 4,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: p.surfaceElevated,
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            12),
-                                                    border: Border.all(
-                                                        color: p.borderEtched),
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      if (att.isImage &&
-                                                          att.previewBytes !=
-                                                              null)
-                                                        ClipRRect(
-                                                          borderRadius:
-                                                              BorderRadius
-                                                                  .circular(6),
-                                                          child: Image.memory(
-                                                            att.previewBytes!,
-                                                            width: 22,
-                                                            height: 22,
-                                                            fit: BoxFit.cover,
-                                                          ),
-                                                        )
-                                                      else
-                                                        Icon(
-                                                          att.isBinary
-                                                              ? Icons
-                                                                  .insert_drive_file_outlined
-                                                              : Icons
-                                                                  .description_outlined,
-                                                          size: 15,
-                                                          color: p.accent,
-                                                        ),
-                                                      const SizedBox(width: 6),
-                                                      ConstrainedBox(
-                                                        constraints:
-                                                            const BoxConstraints(
-                                                          maxWidth: 140,
-                                                        ),
-                                                        child: Text(
-                                                          att.name,
-                                                          maxLines: 1,
-                                                          overflow:
-                                                              TextOverflow
-                                                                  .ellipsis,
-                                                          style: TextStyle(
-                                                            color:
-                                                                p.textPrimary,
-                                                            fontSize: 11.5,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 4),
-                                                      GestureDetector(
-                                                        onTap: () => setState(
-                                                          () => _attachments
-                                                              .removeAt(idx),
-                                                        ),
-                                                        child: Icon(
-                                                          Icons.close_rounded,
-                                                          size: 14,
-                                                          color: p.textMuted,
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                );
-                                              }).toList(),
-                                            ),
-                                          ),
-                                        ),
-                                      TextField(
-                                        controller: _promptCtrl,
-                                        focusNode: _promptFocus,
-                                        minLines: 1,
-                                        maxLines: 6,
-                                        textInputAction:
-                                            TextInputAction.newline,
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 15,
-                                          height: 1.45,
-                                        ),
-                                        decoration: InputDecoration(
-                                          filled: false,
-                                          isDense: true,
-                                          contentPadding:
-                                              const EdgeInsets.symmetric(
-                                            horizontal: 4,
-                                            vertical: 4,
-                                          ),
-                                          border: InputBorder.none,
-                                          enabledBorder: InputBorder.none,
-                                          focusedBorder: InputBorder.none,
-                                          hintText: _isStreaming
-                                              ? '生成中 · 可先输入并排队发送…'
-                                              : (_status.sessionActive
-                                                  ? '向 Antigravity 提问，或输入 / 呼出指令…'
-                                                  : '请先启动 ACP 或在设置页初始化环境…'),
-                                          hintStyle: TextStyle(
-                                            color: p.placeholder,
-                                            fontSize: 14.5,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 9),
-                                      Row(
-                                        children: [
-                                          // `+` Expressive Action Sheet trigger
-                                          SpringTap(
-                                            haptic: true,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                            onTap: _openComposerPlusSheet,
-                                            child: Container(
-                                              width: 32,
-                                              height: 32,
-                                              decoration: BoxDecoration(
-                                                color: p.surfaceElevated,
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                    color: p.borderEtched),
-                                              ),
-                                              alignment: Alignment.center,
-                                              child: Icon(
-                                                Icons.add_rounded,
-                                                size: 18,
-                                                color: p.textPrimary,
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          // Model Periodic Keycap & Switcher Pill (back in Composer Island!)
-                                          SpringTap(
-                                            haptic: true,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                            onTap: _openModelPicker,
-                                            child: Container(
-                                              height: 32,
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                5,
-                                                0,
-                                                8,
-                                                0,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: p.surfaceElevated,
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                border: Border.all(
-                                                    color: p.borderEtched),
-                                              ),
-                                              child: Row(
-                                                mainAxisSize: MainAxisSize.min,
-                                                children: [
-                                                  MiniPeriodicKeycap(
-                                                    modelId:
-                                                        _meta.currentModel,
-                                                    modelName: activeModelName,
-                                                  ),
-                                                  const SizedBox(width: 6),
-                                                  ConstrainedBox(
-                                                    constraints: BoxConstraints(
-                                                      maxWidth: wideToolbar
-                                                          ? 150
-                                                          : 100,
-                                                    ),
-                                                    child: Text(
-                                                      activeModelName,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        color: p.textPrimary,
-                                                        fontSize: 11.5,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                  const SizedBox(width: 2),
-                                                  Icon(
-                                                    Icons
-                                                        .keyboard_arrow_down_rounded,
-                                                    size: 15,
-                                                    color: p.textMuted,
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
-                                          ),
-                                          const SizedBox(width: 6),
-                                          if (_meta.modes.isNotEmpty &&
-                                              wideToolbar) ...[
-                                            SpringTap(
-                                              haptic: true,
-                                              borderRadius:
-                                                  BorderRadius.circular(999),
-                                              onTap: _openModelPicker,
-                                              child: Container(
-                                                height: 30,
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 10,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: p.surfaceElevated,
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                          999),
-                                                  border: Border.all(
-                                                      color: p.borderEtched),
-                                                ),
-                                                alignment: Alignment.center,
-                                                child: Text(
-                                                  _shortModeName(
-                                                      _meta.currentMode),
-                                                  style: TextStyle(
-                                                    color: p.textSecondary,
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w500,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 4),
-                                          ],
-                                          ContextRingButton(
-                                            usedTokens: _usageUsed,
-                                            maxTokens: _usageSize,
-                                            onTap: _openContextQuotaSheet,
-                                          ),
-                                          const Spacer(),
-                                          if (_isStreaming && _hasDraftText) ...[
-                                            Tooltip(
-                                              message: '排队发送（本轮完成后自动发）',
-                                              child: SpringTap(
-                                                haptic: true,
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                                onTap: () {
-                                                  final draft =
-                                                      _promptCtrl.text.trim();
-                                                  if (draft.isEmpty) return;
-                                                  HapticFeedback
-                                                      .selectionClick();
-                                                  _promptCtrl.clear();
-                                                  setState(() =>
-                                                      _queuedPrompt = draft);
-                                                },
-                                                child: Container(
-                                                  width: 34,
-                                                  height: 34,
-                                                  decoration: BoxDecoration(
-                                                    color: p.accent,
-                                                    shape: BoxShape.circle,
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: const Icon(
-                                                    Icons.arrow_upward_rounded,
-                                                    color: Colors.white,
-                                                    size: 18,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                          ],
-                                          SpringTap(
-                                            haptic: true,
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                            onTap: () {
-                                              if (_isStreaming) {
-                                                _client.cancelTurn();
-                                                _stopPhaseTimer();
-                                                _turnStartedAt = null;
-                                                setState(
-                                                    () => _isStreaming = false);
-                                              } else {
-                                                _sendPrompt();
-                                              }
-                                            },
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                  milliseconds: 180),
-                                              curve: Curves.easeOutCubic,
-                                              width: 36,
-                                              height: 36,
-                                              decoration: BoxDecoration(
-                                                color: _isStreaming
-                                                    ? p.danger
-                                                    : p.sendButtonBg,
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                  _isStreaming ? 11 : 18,
-                                                ),
-                                              ),
-                                              child: Icon(
-                                                _isStreaming
-                                                    ? Icons.stop_rounded
-                                                    : Icons.arrow_upward_rounded,
-                                                color: _isStreaming
-                                                    ? Colors.white
-                                                    : p.sendButtonFg,
-                                                size: 19,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
-                      if (_showMascots)
-                        const Positioned(
-                          top: -15,
-                          right: 22,
-                          child: PixelCompanions(),
-                        ),
-                    ],
                   ),
                 ),
               ],

@@ -157,144 +157,41 @@ class MessageBubble extends StatefulWidget {
 class _MessageBubbleState extends State<MessageBubble> {
   static const int _foldThreshold = 8000;
   bool _thoughtExpanded = false;
+  bool _processExpanded = false;
   bool _userExpanded = false;
   bool _proseExpanded = false;
+  final Set<String> _openCompletedToolIds = {};
 
-  void _copyText(String content, String toast) {
-    Clipboard.setData(ClipboardData(text: content));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(toast),
-        duration: const Duration(seconds: 1),
-      ),
-    );
-  }
+  static ({
+    Brightness brightness,
+    Color textPrimary,
+    Color accent,
+    Color codeBg,
+    Color surface,
+    String? fontFamily,
+    MarkdownStyleSheet sheet,
+  })? _cachedMdStyle;
 
-  @override
-  Widget build(BuildContext context) {
-    final p = PrismPalette.of(context);
-    final m = widget.message;
-    final isUser = m.role == 'user';
+  MarkdownStyleSheet _mdStyleFor(BuildContext context, PrismPalette p) {
+    final fontFamily = Theme.of(context).textTheme.bodyMedium?.fontFamily;
+    final prev = _cachedMdStyle;
+    if (prev != null &&
+        prev.brightness == p.brightness &&
+        prev.textPrimary == p.textPrimary &&
+        prev.accent == p.accent &&
+        prev.codeBg == p.codeBg &&
+        prev.surface == p.surface &&
+        prev.fontFamily == fontFamily) {
+      return prev.sheet;
+    }
 
-    return RepaintBoundary(
-      child: Align(
-        alignment: Alignment.topCenter,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: widget.maxProseWidth),
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-              horizontal: 14,
-              vertical: widget.verticalPadding,
-            ),
-            child: isUser ? _buildUserBubble(p, m) : _buildAgentTurn(p, m),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildUserBubble(PrismPalette p, ChatMessage m) {
-    final longUserText = m.text.length > 900 && !_userExpanded;
-    final displayText =
-        longUserText ? '${m.text.substring(0, 900)}…' : m.text;
-
-    return Align(
-      alignment: Alignment.centerRight,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 590),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
-          decoration: BoxDecoration(
-            color: p.userBubble,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(22),
-              topRight: Radius.circular(6),
-              bottomLeft: Radius.circular(22),
-              bottomRight: Radius.circular(22),
-            ),
-            border: Border.all(color: p.borderEtched),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (m.images.isNotEmpty)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: m.images
-                        .map(
-                          (bytes) => GestureDetector(
-                            onTap: () => showImageLightbox(context, bytes),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(8),
-                              child: Image.memory(
-                                bytes,
-                                width: 88,
-                                height: 88,
-                                fit: BoxFit.cover,
-                                gaplessPlayback: true,
-                              ),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                  ),
-                )
-              else if (m.imageCount > 0)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.image_outlined, size: 14, color: p.accent),
-                      const SizedBox(width: 5),
-                      Text(
-                        '已附加 ${m.imageCount} 张图片',
-                        style: TextStyle(color: p.accent, fontSize: 11.5),
-                      ),
-                    ],
-                  ),
-                ),
-              Text(
-                displayText.isEmpty ? '（发送了附件）' : displayText,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 14,
-                  height: 1.6,
-                ),
-              ),
-              if (m.text.length > 900)
-                Padding(
-                  padding: const EdgeInsets.only(top: 6),
-                  child: GestureDetector(
-                    onTap: () => setState(() => _userExpanded = !_userExpanded),
-                    child: Text(
-                      _userExpanded ? '收起全文' : '展开全文 (${m.text.length} 字)',
-                      style: TextStyle(
-                        color: p.accent,
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildAgentTurn(PrismPalette p, ChatMessage m) {
     final isDark = p.brightness == Brightness.dark;
     final proseStyle = TextStyle(
       color: p.textPrimary,
-      fontSize: 14.8,
-      height: 1.68,
+      fontSize: 15,
+      height: 1.66,
     );
-    final mdStyle = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+    final sheet = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
       p: proseStyle,
       strong: proseStyle.copyWith(fontWeight: FontWeight.w700),
       em: proseStyle.copyWith(fontStyle: FontStyle.italic),
@@ -359,169 +256,312 @@ class _MessageBubbleState extends State<MessageBubble> {
       tableBorder: TableBorder.all(color: p.borderEtched, width: 1),
       tableCellsPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
     );
+    _cachedMdStyle = (
+      brightness: p.brightness,
+      textPrimary: p.textPrimary,
+      accent: p.accent,
+      codeBg: p.codeBg,
+      surface: p.surface,
+      fontFamily: fontFamily,
+      sheet: sheet,
+    );
+    return sheet;
+  }
+
+  void _copyText(String content, String toast) {
+    Clipboard.setData(ClipboardData(text: content));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(toast),
+        duration: const Duration(seconds: 1),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final m = widget.message;
+    final isUser = m.role == 'user';
+
+    return RepaintBoundary(
+      child: PrismMessageEntrance(
+        animate: m.animateEntry,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: widget.maxProseWidth),
+            child: Padding(
+              padding: EdgeInsets.symmetric(
+                horizontal: 14,
+                vertical: widget.verticalPadding,
+              ),
+              child: isUser ? _buildUserBubble(p, m) : _buildAgentTurn(p, m),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildUserBubble(PrismPalette p, ChatMessage m) {
+    final parsed = parseUserMessageAttachments(m.text);
+    final mergedFiles = <ChatAttachmentBadge>[];
+    final seenNames = <String>{};
+    for (final f in m.fileAttachments) {
+      seenNames.add(f.name.toLowerCase());
+      mergedFiles.add(f);
+    }
+    for (final f in parsed.parsedAttachments) {
+      final key = f.name.toLowerCase();
+      if (!seenNames.contains(key)) {
+        seenNames.add(key);
+        mergedFiles.add(f);
+      }
+    }
+
+    final cleanText = parsed.cleanText;
+    final longUserText = cleanText.length > 900 && !_userExpanded;
+    final displayText =
+        longUserText ? '${cleanText.substring(0, 900)}…' : cleanText;
+
+    return Align(
+      alignment: Alignment.centerRight,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 590),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
+          decoration: BoxDecoration(
+            color: p.userBubble,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(20),
+              topRight: Radius.circular(8),
+              bottomLeft: Radius.circular(20),
+              bottomRight: Radius.circular(20),
+            ),
+            border: Border.all(color: p.borderEtched),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (m.images.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: m.images
+                        .map(
+                          (bytes) => GestureDetector(
+                            onTap: () => showImageLightbox(context, bytes),
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.memory(
+                                bytes,
+                                width: 88,
+                                height: 88,
+                                fit: BoxFit.cover,
+                                gaplessPlayback: true,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                )
+              else if (m.imageCount > 0)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 9,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: p.surface.withAlpha(180),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: p.borderEtched),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.image_outlined, size: 14, color: p.accent),
+                        const SizedBox(width: 5),
+                        Text(
+                          '已附加 ${m.imageCount} 张图片',
+                          style: TextStyle(color: p.accent, fontSize: 11.5),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (mergedFiles.isNotEmpty)
+                Padding(
+                  padding: EdgeInsets.only(
+                    bottom: displayText.isNotEmpty ? 8 : 2,
+                  ),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: mergedFiles.map((f) {
+                      final meta = _formatAttachmentMeta(f);
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(11),
+                        onTap: () {
+                          final msg = f.saveFailed
+                              ? '${f.name} 未能写入沙盒磁盘'
+                              : (f.path != null && f.path!.isNotEmpty
+                                  ? '沙盒路径: ${f.path}'
+                                  : '已随消息附带: ${f.name}');
+                          if (f.path != null && f.path!.isNotEmpty) {
+                            Clipboard.setData(ClipboardData(text: f.path!));
+                          }
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(msg),
+                              duration: const Duration(seconds: 2),
+                            ),
+                          );
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: p.surface.withAlpha(200),
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(
+                              color: f.saveFailed
+                                  ? p.warning.withAlpha(120)
+                                  : p.borderEtched,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _attachmentIcon(f.name, f.mimeType),
+                                size: 16,
+                                color: f.saveFailed ? p.warning : p.accent,
+                              ),
+                              const SizedBox(width: 7),
+                              ConstrainedBox(
+                                constraints: const BoxConstraints(maxWidth: 195),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      f.name,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: p.textPrimary,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                    if (meta.isNotEmpty)
+                                      Text(
+                                        meta,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontFamily: 'JetBrainsMono',
+                                          color: f.saveFailed
+                                              ? p.warning
+                                              : p.textMuted,
+                                          fontSize: 10,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
+                ),
+              if (displayText.isNotEmpty)
+                Text(
+                  displayText,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 14.5,
+                    height: 1.56,
+                  ),
+                )
+              else if (m.images.isEmpty &&
+                  m.imageCount == 0 &&
+                  mergedFiles.isEmpty)
+                Text(
+                  '（发送了附件）',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 14,
+                    height: 1.56,
+                  ),
+                ),
+              if (cleanText.length > 900)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: GestureDetector(
+                    onTap: () => setState(() => _userExpanded = !_userExpanded),
+                    child: Text(
+                      _userExpanded ? '收起全文' : '展开全文 (${cleanText.length} 字)',
+                      style: TextStyle(
+                        color: p.accent,
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAgentTurn(PrismPalette p, ChatMessage m) {
+    final isDark = p.brightness == Brightness.dark;
+    final mdStyle = _mdStyleFor(context, p);
 
     final foldProse =
         !m.isStreaming && m.text.length > _foldThreshold && !_proseExpanded;
     final visibleText =
         foldProse ? '${m.text.substring(0, _foldThreshold)}\n\n…' : m.text;
 
+    final hasProcess = m.thought.isNotEmpty || m.toolCalls.isNotEmpty;
+    final failedCount = m.toolCalls.where((t) => t.isFailed).length;
+
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Ultra-quiet Obsidian Prism header line (palettes.webp)
-          Row(
-            children: [
-              const ObsidianPrismLogo(size: 17),
-              const SizedBox(width: 7),
-              Text(
-                'Antigravity',
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 12,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              if (m.isStreaming) ...[
-                const SizedBox(width: 8),
-                PulseDot(color: p.accent, pulse: true, size: 5.5),
-                const SizedBox(width: 5),
-                Text(
-                  '生成中',
-                  style: TextStyle(
-                    color: p.accent,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
+          if (m.isStreaming) ...[
+            if (m.thought.isNotEmpty) ...[
+              _buildStreamingThoughtRow(p, isDark, m.thought),
+              const SizedBox(height: 4),
             ],
-          ),
-
-          // Aligned 24dp-column Thinking row & collapsible thread rail
-          if (m.thought.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Builder(
-              builder: (_) {
-                final snippet = _extractThoughtSnippet(m.thought);
-                return InkWell(
-                  borderRadius: BorderRadius.circular(8),
-                  onTap: () =>
-                      setState(() => _thoughtExpanded = !_thoughtExpanded),
-                  child: Padding(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-                    child: Row(
-                      children: [
-                        Container(
-                          width: 24,
-                          height: 24,
-                          decoration: BoxDecoration(
-                            color: p.accentSecondary
-                                .withAlpha(isDark ? 30 : 20),
-                            borderRadius: BorderRadius.circular(7.5),
-                          ),
-                          alignment: Alignment.center,
-                          child: Icon(
-                            Icons.auto_awesome_outlined,
-                            size: 13.5,
-                            color: p.accentSecondary,
-                          ),
-                        ),
-                        const SizedBox(width: 8),
-                        Text(
-                          '思考',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                        if (snippet.isNotEmpty) ...[
-                          Container(
-                            width: 3,
-                            height: 3,
-                            margin: const EdgeInsets.symmetric(horizontal: 6),
-                            decoration: BoxDecoration(
-                              color: p.textMuted,
-                              shape: BoxShape.circle,
-                            ),
-                          ),
-                          Expanded(
-                            child: Text(
-                              snippet,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: 12,
-                              ),
-                            ),
-                          ),
-                        ] else
-                          const Spacer(),
-                        const SizedBox(width: 8),
-                        Text(
-                          _fmtCharCount(m.thought.length),
-                          style: TextStyle(
-                            fontFamily: 'JetBrainsMono',
-                            color: p.placeholder,
-                            fontSize: 10.5,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        AnimatedRotation(
-                          turns: _thoughtExpanded ? 0.5 : 0.0,
-                          duration: PrismMotion.of(
-                            context,
-                            PrismMotion.collapse,
-                          ),
-                          curve: PrismMotion.collapseCurve,
-                          child: Icon(
-                            Icons.expand_more_rounded,
-                            size: 16,
-                            color: p.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
-            ),
-            SmoothReveal(
-              open: _thoughtExpanded,
-              child: _ThreadRail(
-                color: p.accentSecondary.withAlpha(85),
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 4, bottom: 6),
-                  child: Text(
-                    m.thought,
-                    style: TextStyle(
-                      color: p.textMuted,
-                      fontSize: 12.2,
-                      height: 1.55,
-                    ),
-                  ),
-                ),
+            if (m.toolCalls.isNotEmpty)
+              _ToolCallTimeline(
+                toolCalls: m.toolCalls,
+                isStreaming: true,
+                onInspectTool: widget.onInspectTool,
               ),
-            ),
-          ],
-
-          // Subtle Obsidian Tool Timeline
-          if (m.toolCalls.isNotEmpty) ...[
-            const SizedBox(height: 5),
-            _ToolCallTimeline(
-              toolCalls: m.toolCalls,
-              isStreaming: m.isStreaming,
-              onInspectTool: widget.onInspectTool,
-            ),
+          ] else if (hasProcess) ...[
+            _buildCompletedProcessAccordion(p, isDark, m, failedCount),
           ],
 
           // Editorial borderless Markdown prose + Obsidian Prism fenced Code Cards
           if (visibleText.isNotEmpty) ...[
-            const SizedBox(height: 8),
+            if (hasProcess) const SizedBox(height: 6),
             MarkdownBody(
               data: visibleText,
               selectable: false,
@@ -593,10 +633,8 @@ class _MessageBubbleState extends State<MessageBubble> {
                   },
                 ),
               ),
-          ] else if (m.isStreaming &&
-              m.toolCalls.isEmpty &&
-              m.thought.isEmpty) ...[
-            const SizedBox(height: 8),
+          ] else if (m.isStreaming && !hasProcess) ...[
+            const SizedBox(height: 6),
             ShimmerText(
               text: '正在思考与组织回复…',
               style: TextStyle(color: p.textMuted, fontSize: 12.5),
@@ -608,6 +646,294 @@ class _MessageBubbleState extends State<MessageBubble> {
       ),
     );
   }
+
+  Widget _buildStreamingThoughtRow(
+    PrismPalette p,
+    bool isDark,
+    String thought,
+  ) {
+    final snippet = _extractThoughtSnippet(thought);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => setState(() => _thoughtExpanded = !_thoughtExpanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+            child: Row(
+              children: [
+                Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: p.accentSecondary.withAlpha(isDark ? 30 : 20),
+                    borderRadius: BorderRadius.circular(7.5),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(
+                    Icons.auto_awesome_outlined,
+                    size: 13.5,
+                    color: p.accentSecondary,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '思考',
+                  style: TextStyle(
+                    color: p.textSecondary,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                if (snippet.isNotEmpty) ...[
+                  Container(
+                    width: 3,
+                    height: 3,
+                    margin: const EdgeInsets.symmetric(horizontal: 6),
+                    decoration: BoxDecoration(
+                      color: p.textMuted,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  Expanded(
+                    child: Text(
+                      snippet,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(color: p.textMuted, fontSize: 12),
+                    ),
+                  ),
+                ] else
+                  const Spacer(),
+                const SizedBox(width: 8),
+                Text(
+                  _fmtCharCount(thought.length),
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.placeholder,
+                    fontSize: 10.5,
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: _thoughtExpanded ? 0.5 : 0.0,
+                  duration: PrismMotion.of(context, PrismMotion.collapse),
+                  curve: PrismMotion.collapseCurve,
+                  child: Icon(
+                    Icons.expand_more_rounded,
+                    size: 16,
+                    color: p.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SmoothReveal(
+          open: _thoughtExpanded,
+          child: _ThreadRail(
+            color: p.accentSecondary.withAlpha(85),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 6),
+              child: Text(
+                thought,
+                style: TextStyle(
+                  color: p.textMuted,
+                  fontSize: 12.2,
+                  height: 1.55,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildCompletedProcessAccordion(
+    PrismPalette p,
+    bool isDark,
+    ChatMessage m,
+    int failedCount,
+  ) {
+    final parts = <String>[
+      if (m.toolCalls.isNotEmpty) summarizeTools(m.toolCalls),
+      if (m.thought.isNotEmpty) '含思考 (${_fmtCharCount(m.thought.length)})',
+      if (failedCount > 0) '$failedCount 项失败',
+    ];
+    final hasFailed = failedCount > 0;
+    final headerText = parts.isEmpty ? '已完成过程' : '已完成 · ${parts.join(' · ')}';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => setState(() => _processExpanded = !_processExpanded),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+            child: Row(
+              children: [
+                Icon(
+                  hasFailed
+                      ? Icons.warning_amber_rounded
+                      : Icons.check_circle_outline_rounded,
+                  size: 16,
+                  color: hasFailed ? p.danger : p.textMuted,
+                ),
+                const SizedBox(width: 7),
+                Expanded(
+                  child: Text(
+                    headerText,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: hasFailed ? p.danger : p.textMuted,
+                      fontSize: 12.2,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                AnimatedRotation(
+                  turns: _processExpanded ? 0.5 : 0.0,
+                  duration: PrismMotion.of(context, PrismMotion.collapse),
+                  curve: PrismMotion.collapseCurve,
+                  child: Icon(
+                    Icons.expand_more_rounded,
+                    size: 16.5,
+                    color: p.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+        SmoothReveal(
+          open: _processExpanded,
+          child: _ThreadRail(
+            color: p.border.withAlpha(isDark ? 120 : 140),
+            child: Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (m.thought.isNotEmpty) ...[
+                    Row(
+                      children: [
+                        Icon(
+                          Icons.auto_awesome_outlined,
+                          size: 12.5,
+                          color: p.accentSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          '思考过程',
+                          style: TextStyle(
+                            color: p.textSecondary,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      m.thought,
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 12,
+                        height: 1.52,
+                      ),
+                    ),
+                    if (m.toolCalls.isNotEmpty) const SizedBox(height: 8),
+                  ],
+                  for (final t in m.toolCalls)
+                    _ToolStreamRow(
+                      tool: t,
+                      inlineOpen: _openCompletedToolIds.contains(t.id),
+                      onTap: () {
+                        final hasDetails =
+                            (t.rawInputPreview?.isNotEmpty ?? false) ||
+                            (t.rawOutputPreview?.isNotEmpty ?? false);
+                        if (!hasDetails) {
+                          widget.onInspectTool(t);
+                          return;
+                        }
+                        setState(() {
+                          if (_openCompletedToolIds.contains(t.id)) {
+                            _openCompletedToolIds.remove(t.id);
+                          } else {
+                            _openCompletedToolIds.add(t.id);
+                          }
+                        });
+                      },
+                      onInspect: () => widget.onInspectTool(t),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+IconData _attachmentIcon(String name, String mime) {
+  final lowerName = name.toLowerCase();
+  final lowerMime = mime.toLowerCase();
+  if (lowerMime.startsWith('video/') ||
+      lowerName.endsWith('.mp4') ||
+      lowerName.endsWith('.mov') ||
+      lowerName.endsWith('.mkv')) {
+    return Icons.videocam_outlined;
+  }
+  if (lowerMime.startsWith('audio/') ||
+      lowerName.endsWith('.mp3') ||
+      lowerName.endsWith('.wav') ||
+      lowerName.endsWith('.m4a')) {
+    return Icons.audiotrack_outlined;
+  }
+  if (lowerMime == 'application/pdf' || lowerName.endsWith('.pdf')) {
+    return Icons.picture_as_pdf_outlined;
+  }
+  if (lowerName.endsWith('.zip') ||
+      lowerName.endsWith('.tar.gz') ||
+      lowerName.endsWith('.apk') ||
+      lowerName.endsWith('.7z')) {
+    return Icons.folder_zip_outlined;
+  }
+  if (lowerMime.startsWith('text/') ||
+      lowerName.endsWith('.dart') ||
+      lowerName.endsWith('.rs') ||
+      lowerName.endsWith('.py') ||
+      lowerName.endsWith('.json')) {
+    return Icons.code_rounded;
+  }
+  return Icons.insert_drive_file_outlined;
+}
+
+String _formatAttachmentMeta(ChatAttachmentBadge f) {
+  if (f.saveFailed) return '保存失败';
+  final ext = f.name.contains('.')
+      ? f.name.split('.').last.toUpperCase()
+      : (f.mimeType.split('/').last.toUpperCase());
+  final parts = <String>[if (ext.isNotEmpty && ext.length <= 6) ext];
+  if (f.sizeBytes != null && f.sizeBytes! > 0) {
+    final b = f.sizeBytes!;
+    if (b >= 1024 * 1024) {
+      parts.add('${(b / (1024 * 1024)).toStringAsFixed(1)} MB');
+    } else if (b >= 1024) {
+      parts.add('${(b / 1024).toStringAsFixed(0)} KB');
+    } else {
+      parts.add('$b B');
+    }
+  } else if (f.path != null && f.path!.isNotEmpty) {
+    parts.add('已存沙盒');
+  }
+  return parts.join(' · ');
 }
 
 Color _toolCategoryColor(String cat, PrismPalette p) {

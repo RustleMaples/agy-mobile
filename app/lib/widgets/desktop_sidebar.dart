@@ -206,20 +206,20 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
               padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
               child: Row(
                 children: [
-                  const ObsidianPrismLogo(size: 22),
-                  const SizedBox(width: 9),
+                  const AgyBrandMark(size: 18),
+                  const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'Antigravity',
+                      'AGY',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: flexStyle(
                         useFlex: true,
                         fontSize: 15.5,
-                        wght: 620,
+                        wght: 650,
                         rond: 70,
                         color: p.textPrimary,
-                        letterSpacing: -0.2,
+                        letterSpacing: 0.2,
                       ),
                     ),
                   ),
@@ -624,7 +624,7 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     return Column(
       children: [
         const SizedBox(height: 12),
-        const ObsidianPrismLogo(size: 24),
+        const AgyBrandMark(size: 20),
         const SizedBox(height: 10),
         _RailIconButton(
           icon: Icons.chevron_right_rounded,

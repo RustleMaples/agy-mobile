@@ -4,95 +4,11 @@ import '../core_client.dart';
 import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
 import 'm3e_widgets.dart';
-
-/// Tiny static 8-bit pixel companions optionally perched on the composer rim
-/// (toggleable in Settings, zero idle CPU cost).
-class PixelCompanions extends StatelessWidget {
-  const PixelCompanions({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = PrismPalette.of(context);
-    final isDark = p.brightness == Brightness.dark;
-    return IgnorePointer(
-      child: CustomPaint(
-        size: const Size(52, 18),
-        painter: _PixelCompanionsPainter(isDark: isDark),
-      ),
-    );
-  }
-}
-
-class _PixelCompanionsPainter extends CustomPainter {
-  final bool isDark;
-  const _PixelCompanionsPainter({required this.isDark});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    const px = 2.0;
-
-    void drawBot({
-      required double ox,
-      required double oy,
-      required Color body,
-      required Color ear,
-      required Color eye,
-    }) {
-      final bodyPaint = Paint()..color = body;
-      final earPaint = Paint()..color = ear;
-      final eyePaint = Paint()..color = eye;
-
-      canvas.drawRect(Rect.fromLTWH(ox + px * 2, oy, px * 2, px), earPaint);
-      canvas.drawRect(Rect.fromLTWH(ox + px * 6, oy, px * 2, px), earPaint);
-      canvas.drawRect(
-        Rect.fromLTWH(ox + px, oy + px, px * 8, px * 5),
-        bodyPaint,
-      );
-      canvas.drawRect(Rect.fromLTWH(ox, oy + px * 3, px, px), bodyPaint);
-      canvas.drawRect(Rect.fromLTWH(ox + px * 9, oy + px * 3, px, px), bodyPaint);
-      canvas.drawRect(
-        Rect.fromLTWH(ox + px * 3, oy + px * 3, px, px * 1.3),
-        eyePaint,
-      );
-      canvas.drawRect(
-        Rect.fromLTWH(ox + px * 6, oy + px * 3, px, px * 1.3),
-        eyePaint,
-      );
-      canvas.drawRect(
-        Rect.fromLTWH(ox + px * 2, oy + px * 6, px * 1.4, px),
-        earPaint,
-      );
-      canvas.drawRect(
-        Rect.fromLTWH(ox + px * 6.6, oy + px * 6, px * 1.4, px),
-        earPaint,
-      );
-    }
-
-    final eyeColor = isDark ? const Color(0xFF1A151B) : const Color(0xFF281C18);
-    drawBot(
-      ox: 0,
-      oy: 2,
-      body: const Color(0xFFE07D5B),
-      ear: const Color(0xFFB85436),
-      eye: eyeColor,
-    );
-    drawBot(
-      ox: 28,
-      oy: 2,
-      body: const Color(0xFF8B7CE8),
-      ear: const Color(0xFF6255C2),
-      eye: eyeColor,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _PixelCompanionsPainter oldDelegate) =>
-      oldDelegate.isDark != isDark;
-}
+import 'pixel_mascots.dart';
 
 enum _TrajectoryRange { days7, days30, all }
 
-/// Unified Gemini 5.20 Neural Expressive × Antigravity 2.0 Mobile Studio Home.
+/// Unified DSH Go × Islands serene welcome home.
 class StudioHome extends StatefulWidget {
   final EnvStatus status;
   final SessionMeta meta;
@@ -105,6 +21,8 @@ class StudioHome extends StatefulWidget {
   final int? usageSize;
   final int activeTimerCount;
   final bool useFlex;
+  final bool showMascot;
+  final PixelMascotStyle mascotStyle;
   final VoidCallback onRefreshQuota;
   final VoidCallback onOpenVial;
   final VoidCallback onOpenTimers;
@@ -125,6 +43,8 @@ class StudioHome extends StatefulWidget {
     required this.usageSize,
     required this.activeTimerCount,
     required this.useFlex,
+    this.showMascot = true,
+    this.mascotStyle = PixelMascotStyle.bugdroid,
     required this.onRefreshQuota,
     required this.onOpenVial,
     required this.onOpenTimers,
@@ -237,30 +157,10 @@ class _StudioHomeState extends State<StudioHome> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. Gemini 5.20 Airy Greeting Hero
+              // 1. Calm DSH Go Greeting Hero (no heavy boxed logo)
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Container(
-                    width: 46,
-                    height: 46,
-                    decoration: BoxDecoration(
-                      color: p.surfaceElevated,
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: p.borderEtched),
-                      gradient: RadialGradient(
-                        center: const Alignment(-0.4, -0.4),
-                        radius: 1.2,
-                        colors: [
-                          p.accent.withAlpha(48),
-                          p.surfaceElevated,
-                        ],
-                      ),
-                    ),
-                    alignment: Alignment.center,
-                    child: const ObsidianPrismLogo(size: 26),
-                  ),
-                  const SizedBox(width: 14),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -268,18 +168,18 @@ class _StudioHomeState extends State<StudioHome> {
                         Text(
                           widget.status.sessionActive
                               ? _timeGreeting()
-                              : '欢迎回到 Antigravity',
+                              : '准备开始工作',
                           style: flexStyle(
                             useFlex: widget.useFlex,
                             fontSize: width >= 600 ? 27 : 22.5,
-                            wght: 560,
+                            wght: 580,
                             rond: 85,
                             wdth: 101,
                             color: p.textPrimary,
                             letterSpacing: -0.35,
                           ),
                         ),
-                        const SizedBox(height: 3),
+                        const SizedBox(height: 4),
                         Text(
                           widget.status.sessionActive
                               ? '工作区 ${widget.workspace} 已就绪 · 下方可直接输入或挑选场景'
@@ -295,6 +195,14 @@ class _StudioHomeState extends State<StudioHome> {
                       ],
                     ),
                   ),
+                  if (widget.showMascot) ...[
+                    const SizedBox(width: 12),
+                    PixelMascot(
+                      style: widget.mascotStyle,
+                      mood: MascotMood.idle,
+                      scale: 1.15,
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 14),
@@ -702,15 +610,11 @@ class _StudioHomeState extends State<StudioHome> {
                             ],
                           ),
                           const SizedBox(height: 4),
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(3),
-                            child: LinearProgressIndicator(
-                              value: q.disabled ? 0.0 : pct,
-                              minHeight: 3.5,
-                              backgroundColor: p.selectionWash,
-                              valueColor:
-                                  AlwaysStoppedAnimation<Color>(barColor),
-                            ),
+                          SmoothProgressBar(
+                            value: q.disabled ? 0.0 : pct,
+                            height: 4,
+                            color: barColor,
+                            backgroundColor: p.selectionWash,
                           ),
                         ],
                       ),

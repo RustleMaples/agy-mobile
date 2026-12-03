@@ -325,16 +325,11 @@ class _StepTrackerBarState extends State<StepTrackerBar> {
                       : Row(
                           children: [
                             Expanded(
-                              child: ClipRRect(
-                                borderRadius: BorderRadius.circular(3),
-                                child: LinearProgressIndicator(
-                                  value: progress,
-                                  minHeight: 4,
-                                  backgroundColor: p.surfaceElevated,
-                                  valueColor: AlwaysStoppedAnimation<Color>(
-                                    failedCount > 0 ? p.danger : p.success,
-                                  ),
-                                ),
+                              child: SmoothProgressBar(
+                                value: progress,
+                                height: 4.5,
+                                color: failedCount > 0 ? p.danger : p.success,
+                                backgroundColor: p.surfaceElevated,
                               ),
                             ),
                             const SizedBox(width: 8),
@@ -542,13 +537,17 @@ class FloatingStepOrb extends StatelessWidget {
             borderColor: hasActive ? p.accent.withAlpha(110) : null,
             shadowScale: 1.05,
           ),
-          child: CustomPaint(
-            painter: _StepOrbRingPainter(
-              progress: progress,
-              trackColor: p.borderEtched,
-              ringColor: ringColor,
-            ),
-            child: Center(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween<double>(end: progress),
+            duration: PrismMotion.of(context, PrismMotion.emphasized),
+            curve: PrismMotion.glide,
+            builder: (_, animProg, __) => CustomPaint(
+              painter: _StepOrbRingPainter(
+                progress: animProg,
+                trackColor: p.borderEtched,
+                ringColor: ringColor,
+              ),
+              child: Center(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 mainAxisAlignment: MainAxisAlignment.center,
@@ -575,6 +574,7 @@ class FloatingStepOrb extends StatelessWidget {
                 ],
               ),
             ),
+          ),
           ),
         ),
       ),

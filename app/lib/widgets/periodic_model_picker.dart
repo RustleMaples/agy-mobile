@@ -517,7 +517,11 @@ class _PeriodicModelSheetState extends State<_PeriodicModelSheet> {
                       children: [
                         Row(
                           children: [
-                            const ObsidianPrismLogo(size: 18),
+                            Icon(
+                              Icons.auto_awesome_outlined,
+                              size: 18,
+                              color: p.accent,
+                            ),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(

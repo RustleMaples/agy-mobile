@@ -1,7 +1,7 @@
 use crate::acp::AcpSession;
 use crate::chroot::{
-    bootstrap_rootfs, chroot_shell_cmd, ensure_mounted, exec_in_chroot_stream, probe_status,
-    run_su, DEFAULT_ROOTFS, DEFAULT_WORKSPACE,
+    bootstrap_rootfs, chroot_shell_cmd, ensure_mounted, exec_in_chroot_stream,
+    invalidate_mount_cache, probe_status, run_su, DEFAULT_ROOTFS, DEFAULT_WORKSPACE,
 };
 use crate::types::{AttachmentInput, CoreEvent, QuotaItem};
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
@@ -374,6 +374,7 @@ async fn post_bootstrap(
 
 async fn post_mount(State(state): State<AppState>) -> impl IntoResponse {
     let rootfs = state.rootfs.lock().await.clone();
+    invalidate_mount_cache();
     match ensure_mounted(&rootfs).await {
         Ok(()) => (StatusCode::OK, Json(json!({"mounted": true}))),
         Err(e) => (

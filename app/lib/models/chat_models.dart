@@ -155,6 +155,128 @@ bool isToolCodeSummary(ToolCallItem t) {
   return extractToolPreviewLine(t) != null;
 }
 
+class ChatAttachmentBadge {
+  final String name;
+  final String mimeType;
+  final String? path;
+  final int? sizeBytes;
+  final bool isBinary;
+  final bool saveFailed;
+
+  const ChatAttachmentBadge({
+    required this.name,
+    this.mimeType = 'application/octet-stream',
+    this.path,
+    this.sizeBytes,
+    this.isBinary = true,
+    this.saveFailed = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'name': name,
+        'mime_type': mimeType,
+        if (path != null) 'path': path,
+        if (sizeBytes != null) 'size_bytes': sizeBytes,
+        'is_binary': isBinary,
+        'save_failed': saveFailed,
+      };
+
+  factory ChatAttachmentBadge.fromJson(Map<String, dynamic> j) => ChatAttachmentBadge(
+        name: (j['name'] ?? '附件').toString(),
+        mimeType: (j['mime_type'] ?? 'application/octet-stream').toString(),
+        path: j['path']?.toString(),
+        sizeBytes: (j['size_bytes'] is num) ? (j['size_bytes'] as num).toInt() : null,
+        isBinary: j['is_binary'] != false,
+        saveFailed: j['save_failed'] == true,
+      );
+}
+
+({String cleanText, List<ChatAttachmentBadge> parsedAttachments}) parseUserMessageAttachments(
+  String raw,
+) {
+  if (raw.trim().isEmpty) {
+    return (cleanText: '', parsedAttachments: const []);
+  }
+  final parsed = <ChatAttachmentBadge>[];
+  var work = raw;
+
+  final binSavedWithName = RegExp(
+    r'\[Attached binary file:\s*(.+?)\s*\(([^)]+)\)\s*saved at:\s*([^\s\]]+)(?:\s*—\s*use read_file to inspect it)?\]\n?',
+  );
+  work = work.replaceAllMapped(binSavedWithName, (m) {
+    final name = m.group(1)!.trim();
+    final mime = m.group(2)!.trim();
+    final path = m.group(3)!.trim();
+    parsed.add(ChatAttachmentBadge(
+      name: name,
+      mimeType: mime,
+      path: path,
+      isBinary: true,
+    ));
+    return '';
+  });
+
+  final binSavedLegacy = RegExp(
+    r'\[Attached binary file\s*\(([^)]+)\)\s*saved at:\s*([^\s\]]+)(?:\s*—\s*use read_file to inspect it)?\]\n?',
+  );
+  work = work.replaceAllMapped(binSavedLegacy, (m) {
+    final mime = m.group(1)!.trim();
+    final path = m.group(2)!.trim();
+    final name = path.split('/').where((s) => s.isNotEmpty).lastOrNull ?? 'binary';
+    parsed.add(ChatAttachmentBadge(
+      name: name,
+      mimeType: mime,
+      path: path,
+      isBinary: true,
+    ));
+    return '';
+  });
+
+  final binFailed = RegExp(
+    r'\[Attached binary file:\s*(.+?)\s*\(([^)]+)\),\s*failed to save to disk(?::[^\]]*)?\]\n?',
+  );
+  work = work.replaceAllMapped(binFailed, (m) {
+    final name = m.group(1)!.trim();
+    final mime = m.group(2)!.trim();
+    parsed.add(ChatAttachmentBadge(
+      name: name,
+      mimeType: mime,
+      isBinary: true,
+      saveFailed: true,
+    ));
+    return '';
+  });
+
+  final textWrapped = RegExp(
+    r'\[Attached file:\s*(.+?)\s*\(([^)]+)\)\]\n[\s\S]*?\n\[End attached file\]\n?',
+  );
+  work = work.replaceAllMapped(textWrapped, (m) {
+    final name = m.group(1)!.trim();
+    final mime = m.group(2)!.trim();
+    parsed.add(ChatAttachmentBadge(
+      name: name,
+      mimeType: mime,
+      isBinary: false,
+    ));
+    return '';
+  });
+
+  // Fallback for legacy single-file prompts without [End attached file]
+  final textLegacyHeader = RegExp(r'^\[Attached file:\s*(.+?)\s*\(([^)]+)\)\]\n');
+  final legacyMatch = textLegacyHeader.firstMatch(work);
+  if (legacyMatch != null) {
+    final name = legacyMatch.group(1)!.trim();
+    final mime = legacyMatch.group(2)!.trim();
+    parsed.add(ChatAttachmentBadge(
+      name: name,
+      mimeType: mime,
+      isBinary: false,
+    ));
+  }
+
+  return (cleanText: work.trim(), parsedAttachments: parsed);
+}
+
 class ChatMessage {
   final String id;
   final String role; // 'user' | 'agent'
@@ -162,8 +284,10 @@ class ChatMessage {
   String thought;
   final List<ToolCallItem> toolCalls;
   final List<Uint8List> images;
+  final List<ChatAttachmentBadge> fileAttachments;
   int imageCount;
   bool isStreaming;
+  bool animateEntry;
   final DateTime timestamp;
   Duration? turnDuration;
 
@@ -174,12 +298,15 @@ class ChatMessage {
     this.thought = '',
     List<ToolCallItem>? toolCalls,
     List<Uint8List>? images,
+    List<ChatAttachmentBadge>? fileAttachments,
     this.imageCount = 0,
     this.isStreaming = false,
+    this.animateEntry = false,
     DateTime? timestamp,
     this.turnDuration,
   })  : toolCalls = toolCalls ?? [],
         images = images ?? [],
+        fileAttachments = fileAttachments ?? [],
         timestamp = timestamp ?? DateTime.now();
 }
 
@@ -203,6 +330,7 @@ class PendingAttachment {
   final bool isBinary;
   final int sizeBytes;
   final Uint8List? previewBytes;
+  final String? sourcePath;
 
   const PendingAttachment({
     required this.name,
@@ -212,6 +340,7 @@ class PendingAttachment {
     required this.isBinary,
     required this.sizeBytes,
     this.previewBytes,
+    this.sourcePath,
   });
 }
 

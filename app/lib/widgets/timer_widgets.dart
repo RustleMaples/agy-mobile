@@ -142,16 +142,14 @@ class ActiveTimersStrip extends StatelessWidget {
             ),
           ],
         ),
-        if (prog != null) ...[
+        if (t.fireAt != null && (t.durationSeconds ?? 0) > 0) ...[
           const SizedBox(height: 5),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(2),
-            child: LinearProgressIndicator(
-              value: prog,
-              minHeight: 2.5,
-              backgroundColor: p.surface,
-              valueColor: AlwaysStoppedAnimation<Color>(p.accent),
-            ),
+          SmoothTimerProgressBar(
+            createdAt: t.createdAt,
+            fireAt: t.fireAt!,
+            height: 3,
+            color: p.accent,
+            backgroundColor: p.surface,
           ),
         ],
       ],
@@ -451,16 +449,14 @@ class _ScheduledTasksPanelState extends State<ScheduledTasksPanel> {
               height: 1.4,
             ),
           ),
-          if (prog != null) ...[
+          if (t.fireAt != null && (t.durationSeconds ?? 0) > 0) ...[
             const SizedBox(height: 8),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(3),
-              child: LinearProgressIndicator(
-                value: prog,
-                minHeight: 4,
-                backgroundColor: p.surfaceElevated,
-                valueColor: AlwaysStoppedAnimation<Color>(p.accent),
-              ),
+            SmoothTimerProgressBar(
+              createdAt: t.createdAt,
+              fireAt: t.fireAt!,
+              height: 4,
+              color: p.accent,
+              backgroundColor: p.surfaceElevated,
             ),
           ],
         ],

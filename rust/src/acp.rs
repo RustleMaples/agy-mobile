@@ -1,9 +1,9 @@
 use crate::chroot::{chroot_shell_cmd, ensure_mounted};
 use crate::types::{
-    AttachmentInput, CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, ReplayMessage,
-    ReplayToolCall, SessionLoadSnapshot, SessionMeta, SessionSummary,
+    AttachmentInput, CoreEvent, ModeInfo, ModelInfo, PermissionOption, PlanStep, ReplayImage,
+    ReplayMessage, ReplayToolCall, SessionLoadSnapshot, SessionMeta, SessionSummary,
 };
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
@@ -20,6 +20,7 @@ pub struct AcpSession {
     next_id: AtomicU64,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     replay: Arc<std::sync::Mutex<Option<ReplayAccumulator>>>,
+    pub rootfs: String,
     pub session_id: String,
     pub workspace: String,
     pub meta: Mutex<SessionMeta>,
@@ -147,6 +148,7 @@ impl AcpSession {
             next_id: AtomicU64::new(1),
             pending,
             replay,
+            rootfs: rootfs.to_string(),
             session_id: String::new(),
             workspace: workspace.to_string(),
             meta: Mutex::new(empty_meta),
@@ -411,30 +413,51 @@ impl AcpSession {
                 let safe_name: String = att
                     .name
                     .chars()
-                    .map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' { c } else { '_' })
+                    .map(|c| {
+                        if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                            c
+                        } else {
+                            '_'
+                        }
+                    })
                     .collect();
-                let dir_host = "/data/local/agy-rootfs/tmp/agy-attachments";
-                let chroot_path = format!("/tmp/agy-attachments/{safe_name}");
-                let host_path = format!("{dir_host}/{safe_name}");
-                let saved = decode_base64_simple(&att.base64_data).and_then(|bytes| {
-                    std::fs::create_dir_all(dir_host).ok()?;
-                    std::fs::write(&host_path, bytes).ok()
-                });
-                if saved.is_some() {
-                    blocks.push(json!({
-                        "type": "text",
-                        "text": format!("[Attached binary file ({}) saved at: {} — use read_file to inspect it]", att.mime_type, chroot_path)
-                    }));
+                let safe_name = if safe_name.is_empty() {
+                    format!(
+                        "attachment_{}.bin",
+                        std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0)
+                    )
                 } else {
-                    blocks.push(json!({
-                        "type": "text",
-                        "text": format!("[Attached binary file: {} ({}), failed to save to disk]", att.name, att.mime_type)
-                    }));
+                    safe_name
+                };
+                match save_binary_attachment(
+                    &self.rootfs,
+                    &safe_name,
+                    att.source_path.as_deref(),
+                    &att.base64_data,
+                )
+                .await
+                {
+                    Ok(chroot_path) => {
+                        blocks.push(json!({
+                            "type": "text",
+                            "text": format!("[Attached binary file: {} ({}) saved at: {} — use read_file to inspect it]", att.name, att.mime_type, chroot_path)
+                        }));
+                    }
+                    Err(e) => {
+                        warn!("binary attachment save failed for {}: {e:#}", att.name);
+                        blocks.push(json!({
+                            "type": "text",
+                            "text": format!("[Attached binary file: {} ({}), failed to save to disk: {e}]", att.name, att.mime_type)
+                        }));
+                    }
                 }
             } else {
                 blocks.push(json!({
                     "type": "text",
-                    "text": format!("[Attached file: {} ({})]\n{}", att.name, att.mime_type, att.base64_data)
+                    "text": format!("[Attached file: {} ({})]\n{}\n[End attached file]", att.name, att.mime_type, att.base64_data)
                 }));
             }
         }
@@ -490,6 +513,62 @@ impl AcpSession {
         stdin.flush().await?;
         Ok(())
     }
+}
+
+fn escape_sh_single(s: &str) -> String {
+    s.replace('\'', "'\\''")
+}
+
+async fn save_binary_attachment(
+    rootfs: &str,
+    safe_name: &str,
+    source_path: Option<&str>,
+    base64_data: &str,
+) -> Result<String> {
+    let dir_host = format!("{rootfs}/tmp/agy-attachments");
+    let host_path = format!("{dir_host}/{safe_name}");
+    let chroot_path = format!("/tmp/agy-attachments/{safe_name}");
+    let dir_esc = escape_sh_single(&dir_host);
+    let host_esc = escape_sh_single(&host_path);
+
+    if let Some(src) = source_path.map(str::trim).filter(|s| !s.is_empty()) {
+        let src_esc = escape_sh_single(src);
+        let cp_cmd = format!(
+            "mkdir -p '{dir_esc}' && chmod 1777 '{dir_esc}' && cp -f '{src_esc}' '{host_esc}' && chmod 644 '{host_esc}'"
+        );
+        if let Ok(output) = Command::new("su").args(["-M", "-c", &cp_cmd]).output().await {
+            if output.status.success() {
+                return Ok(chroot_path);
+            }
+        }
+    }
+
+    if !base64_data.is_empty() {
+        let bytes = decode_base64_simple(base64_data)
+            .ok_or_else(|| anyhow!("invalid base64 attachment payload"))?;
+        let write_cmd = format!(
+            "mkdir -p '{dir_esc}' && chmod 1777 '{dir_esc}' && cat > '{host_esc}' && chmod 644 '{host_esc}'"
+        );
+        let mut child = Command::new("su")
+            .args(["-M", "-c", &write_cmd])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .context("failed to spawn su -M for attachment write")?;
+        if let Some(mut stdin) = child.stdin.take() {
+            stdin.write_all(&bytes).await?;
+            stdin.shutdown().await?;
+        }
+        let out = child.wait_with_output().await?;
+        if out.status.success() {
+            return Ok(chroot_path);
+        }
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        bail!("su write exited {}: {err}", out.status);
+    }
+
+    bail!("no readable source_path or attachment bytes available")
 }
 
 fn decode_base64_simple(input: &str) -> Option<Vec<u8>> {
@@ -840,6 +919,7 @@ pub struct ReplayAccumulator {
     pub plan: Vec<PlanStep>,
     pub usage_used: Option<u64>,
     pub usage_size: Option<u64>,
+    pub total_images_saved: usize,
 }
 
 fn truncate_utf8(s: &str, max_bytes: usize) -> String {
@@ -884,6 +964,7 @@ impl ReplayAccumulator {
                 thought: String::new(),
                 tool_calls: Vec::new(),
                 image_count: 0,
+                images: Vec::new(),
             });
         }
         self.messages.last_mut().unwrap()
@@ -891,12 +972,28 @@ impl ReplayAccumulator {
 
     pub fn push_user_text(&mut self, text: &str) {
         let msg = self.ensure_role("user");
+        if !msg.text.is_empty() && msg.text.ends_with(']') && !text.starts_with('\n') {
+            append_capped(&mut msg.text, "\n", 24_000);
+        }
         append_capped(&mut msg.text, text, 24_000);
     }
 
-    pub fn push_user_image(&mut self) {
+    pub fn push_user_image(&mut self, data: Option<String>, mime_type: Option<String>) {
         let msg = self.ensure_role("user");
         msg.image_count += 1;
+        if let Some(d) = data {
+            if !d.is_empty()
+                && d.len() <= 4_500_000
+                && msg.images.len() < 6
+                && self.total_images_saved < 24
+            {
+                self.total_images_saved += 1;
+                msg.images.push(ReplayImage {
+                    data: d,
+                    mime_type: mime_type.unwrap_or_else(|| "image/png".to_string()),
+                });
+            }
+        }
     }
 
     pub fn push_agent_text(&mut self, text: &str) {
@@ -958,7 +1055,18 @@ fn apply_replay_update(acc: &mut ReplayAccumulator, params: &Value) {
         "user_message_chunk" => {
             if let Some(content) = update.get("content") {
                 if content.get("type").and_then(|v| v.as_str()) == Some("image") {
-                    acc.push_user_image();
+                    let data = content
+                        .get("data")
+                        .or_else(|| content.pointer("/source/data"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from);
+                    let mime_type = content
+                        .get("mimeType")
+                        .or_else(|| content.get("mime_type"))
+                        .or_else(|| content.pointer("/source/media_type"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from);
+                    acc.push_user_image(data, mime_type);
                     return;
                 }
             }

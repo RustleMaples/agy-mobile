@@ -16,7 +16,7 @@ abstract final class PrismMotion {
 
   static const Curve std = Curves.easeInOutCubic;
   static const Curve collapseCurve = Curves.easeInOutCubic;
-  static const Curve glide = Cubic(0.32, 0.72, 0.0, 1.0);
+  static const Curve glide = Cubic(0.22, 1.0, 0.36, 1.0);
   static const Curve sheetRise = Cubic(0.2, 0.9, 0.25, 1.0);
   static const Curve sheetFall = Curves.easeOutCubic;
 
@@ -212,6 +212,229 @@ class _SmoothRevealState extends State<SmoothReveal>
           child: inner,
         );
       },
+    );
+  }
+}
+
+/// Silky 1-shot entrance glide for newly arrived live chat messages (`animate == true`).
+/// History messages bypass animation and hold zero AnimationControllers.
+class PrismMessageEntrance extends StatefulWidget {
+  final bool animate;
+  final Widget child;
+
+  const PrismMessageEntrance({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  @override
+  State<PrismMessageEntrance> createState() => _PrismMessageEntranceState();
+}
+
+class _PrismMessageEntranceState extends State<PrismMessageEntrance>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) {
+      final ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 220),
+      );
+      _ctrl = ctrl;
+      final curve = CurvedAnimation(parent: ctrl, curve: PrismMotion.glide);
+      _opacity = curve;
+      _slide = Tween<Offset>(
+        begin: const Offset(0, 0.03),
+        end: Offset.zero,
+      ).animate(curve);
+      ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = _ctrl;
+    if (ctrl == null || PrismMotion.reduced(context)) {
+      return widget.child;
+    }
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Smooth value-interpolated progress bar with rounded caps so updates never snap awkwardly.
+class SmoothProgressBar extends StatelessWidget {
+  final double value;
+  final double height;
+  final Color color;
+  final Color backgroundColor;
+  final double radius;
+  final Duration duration;
+  final Curve curve;
+
+  const SmoothProgressBar({
+    super.key,
+    required this.value,
+    this.height = 5,
+    required this.color,
+    required this.backgroundColor,
+    this.radius = 999,
+    this.duration = const Duration(milliseconds: 420),
+    this.curve = PrismMotion.glide,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final target = value.clamp(0.0, 1.0);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: target),
+      duration: PrismMotion.of(context, duration),
+      curve: curve,
+      builder: (_, v, __) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: SizedBox(
+            height: height,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: backgroundColor),
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: v.clamp(0.0, 1.0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(radius),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Continuous frame-synced progress bar for live countdown timers — glides smoothly at
+/// 60/120fps instead of ticking forward in 1-second jumps.
+class SmoothTimerProgressBar extends StatefulWidget {
+  final DateTime createdAt;
+  final DateTime fireAt;
+  final double height;
+  final Color color;
+  final Color backgroundColor;
+  final double radius;
+
+  const SmoothTimerProgressBar({
+    super.key,
+    required this.createdAt,
+    required this.fireAt,
+    this.height = 3.5,
+    required this.color,
+    required this.backgroundColor,
+    this.radius = 999,
+  });
+
+  @override
+  State<SmoothTimerProgressBar> createState() => _SmoothTimerProgressBarState();
+}
+
+class _SmoothTimerProgressBarState extends State<SmoothTimerProgressBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this);
+    _syncSchedule();
+  }
+
+  @override
+  void didUpdateWidget(covariant SmoothTimerProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.createdAt != widget.createdAt ||
+        oldWidget.fireAt != widget.fireAt) {
+      _syncSchedule();
+    }
+  }
+
+  void _syncSchedule() {
+    final totalMs = widget.fireAt.difference(widget.createdAt).inMilliseconds;
+    if (totalMs <= 0) {
+      _ctrl.stop();
+      _ctrl.value = 1.0;
+      return;
+    }
+    final now = DateTime.now();
+    final elapsedMs = now.difference(widget.createdAt).inMilliseconds;
+    final initial = (elapsedMs / totalMs).clamp(0.0, 1.0);
+    final rem = widget.fireAt.difference(now);
+    _ctrl.stop();
+    if (rem <= Duration.zero || initial >= 1.0) {
+      _ctrl.value = 1.0;
+      return;
+    }
+    _ctrl.duration = rem;
+    _ctrl.forward(from: initial);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(widget.radius),
+        child: SizedBox(
+          height: widget.height,
+          width: double.infinity,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: widget.backgroundColor),
+              AnimatedBuilder(
+                animation: _ctrl,
+                builder: (_, __) => FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: _ctrl.value.clamp(0.0, 1.0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.color,
+                      borderRadius: BorderRadius.circular(widget.radius),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
@@ -454,6 +677,229 @@ class _PulseDotState extends State<PulseDot>
           ),
         );
       },
+    );
+  }
+}
+
+/// Silky 1-shot entrance glide for newly arrived live chat messages (`animate == true`).
+/// History messages bypass animation and hold zero AnimationControllers.
+class PrismMessageEntrance extends StatefulWidget {
+  final bool animate;
+  final Widget child;
+
+  const PrismMessageEntrance({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  @override
+  State<PrismMessageEntrance> createState() => _PrismMessageEntranceState();
+}
+
+class _PrismMessageEntranceState extends State<PrismMessageEntrance>
+    with SingleTickerProviderStateMixin {
+  AnimationController? _ctrl;
+  late final Animation<double> _opacity;
+  late final Animation<Offset> _slide;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) {
+      final ctrl = AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 220),
+      );
+      _ctrl = ctrl;
+      final curve = CurvedAnimation(parent: ctrl, curve: PrismMotion.glide);
+      _opacity = curve;
+      _slide = Tween<Offset>(
+        begin: const Offset(0, 0.03),
+        end: Offset.zero,
+      ).animate(curve);
+      ctrl.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ctrl = _ctrl;
+    if (ctrl == null || PrismMotion.reduced(context)) {
+      return widget.child;
+    }
+    return FadeTransition(
+      opacity: _opacity,
+      child: SlideTransition(
+        position: _slide,
+        child: widget.child,
+      ),
+    );
+  }
+}
+
+/// Smooth value-interpolated progress bar with rounded caps so updates never snap awkwardly.
+class SmoothProgressBar extends StatelessWidget {
+  final double value;
+  final double height;
+  final Color color;
+  final Color backgroundColor;
+  final double radius;
+  final Duration duration;
+  final Curve curve;
+
+  const SmoothProgressBar({
+    super.key,
+    required this.value,
+    this.height = 5,
+    required this.color,
+    required this.backgroundColor,
+    this.radius = 999,
+    this.duration = const Duration(milliseconds: 420),
+    this.curve = PrismMotion.glide,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final target = value.clamp(0.0, 1.0);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: target),
+      duration: PrismMotion.of(context, duration),
+      curve: curve,
+      builder: (_, v, __) {
+        return ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: SizedBox(
+            height: height,
+            width: double.infinity,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColoredBox(color: backgroundColor),
+                FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: v.clamp(0.0, 1.0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: color,
+                      borderRadius: BorderRadius.circular(radius),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// Continuous frame-synced progress bar for live countdown timers — glides smoothly at
+/// 60/120fps instead of ticking forward in 1-second jumps.
+class SmoothTimerProgressBar extends StatefulWidget {
+  final DateTime createdAt;
+  final DateTime fireAt;
+  final double height;
+  final Color color;
+  final Color backgroundColor;
+  final double radius;
+
+  const SmoothTimerProgressBar({
+    super.key,
+    required this.createdAt,
+    required this.fireAt,
+    this.height = 3.5,
+    required this.color,
+    required this.backgroundColor,
+    this.radius = 999,
+  });
+
+  @override
+  State<SmoothTimerProgressBar> createState() => _SmoothTimerProgressBarState();
+}
+
+class _SmoothTimerProgressBarState extends State<SmoothTimerProgressBar>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this);
+    _syncSchedule();
+  }
+
+  @override
+  void didUpdateWidget(covariant SmoothTimerProgressBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.createdAt != widget.createdAt ||
+        oldWidget.fireAt != widget.fireAt) {
+      _syncSchedule();
+    }
+  }
+
+  void _syncSchedule() {
+    final totalMs = widget.fireAt.difference(widget.createdAt).inMilliseconds;
+    if (totalMs <= 0) {
+      _ctrl.stop();
+      _ctrl.value = 1.0;
+      return;
+    }
+    final now = DateTime.now();
+    final elapsedMs = now.difference(widget.createdAt).inMilliseconds;
+    final initial = (elapsedMs / totalMs).clamp(0.0, 1.0);
+    final rem = widget.fireAt.difference(now);
+    _ctrl.stop();
+    if (rem <= Duration.zero || initial >= 1.0) {
+      _ctrl.value = 1.0;
+      return;
+    }
+    _ctrl.duration = rem;
+    _ctrl.forward(from: initial);
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(widget.radius),
+        child: SizedBox(
+          height: widget.height,
+          width: double.infinity,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              ColoredBox(color: widget.backgroundColor),
+              AnimatedBuilder(
+                animation: _ctrl,
+                builder: (_, __) => FractionallySizedBox(
+                  alignment: Alignment.centerLeft,
+                  widthFactor: _ctrl.value.clamp(0.0, 1.0),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.color,
+                      borderRadius: BorderRadius.circular(widget.radius),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }

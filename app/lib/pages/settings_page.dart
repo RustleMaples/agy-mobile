@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core_client.dart';
+import '../services/refresh_rate.dart';
 import '../theme/prism_theme.dart';
 import '../widgets/m3e_widgets.dart';
+import '../widgets/pixel_mascots.dart';
 
 class SettingsPage extends StatefulWidget {
   final CoreClient client;
@@ -13,12 +15,18 @@ class SettingsPage extends StatefulWidget {
   final PrismThemeId themeId;
   final AppFont appFont;
   final bool showMascots;
+  final PixelMascotStyle mascotStyle;
+  final bool keepScreenAwake;
+  final RefreshRateMode refreshRateMode;
   final String chatDensity; // 'compact' | 'comfortable' | 'spacious'
   final List<String> logs;
   final String? loginUrl;
   final ValueChanged<PrismThemeId> onThemeChanged;
   final ValueChanged<AppFont> onFontChanged;
   final ValueChanged<bool> onShowMascotsChanged;
+  final ValueChanged<PixelMascotStyle> onMascotStyleChanged;
+  final ValueChanged<bool> onKeepScreenAwakeChanged;
+  final ValueChanged<RefreshRateMode> onRefreshRateModeChanged;
   final ValueChanged<String> onChatDensityChanged;
   final ValueChanged<String> onWorkspaceChanged;
   final ValueChanged<bool> onSkipPermissionsChanged;
@@ -34,12 +42,18 @@ class SettingsPage extends StatefulWidget {
     required this.themeId,
     required this.appFont,
     required this.showMascots,
+    required this.mascotStyle,
+    required this.keepScreenAwake,
+    required this.refreshRateMode,
     required this.chatDensity,
     required this.logs,
     required this.loginUrl,
     required this.onThemeChanged,
     required this.onFontChanged,
     required this.onShowMascotsChanged,
+    required this.onMascotStyleChanged,
+    required this.onKeepScreenAwakeChanged,
+    required this.onRefreshRateModeChanged,
     required this.onChatDensityChanged,
     required this.onWorkspaceChanged,
     required this.onSkipPermissionsChanged,
@@ -67,6 +81,9 @@ class _SettingsPageState extends State<SettingsPage> {
   late PrismThemeId _themeId;
   late AppFont _appFont;
   late bool _showMascots;
+  late PixelMascotStyle _mascotStyle;
+  late bool _keepScreenAwake;
+  late RefreshRateMode _refreshRateMode;
   late String _chatDensity;
   late bool _skipPermissions;
 
@@ -77,6 +94,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _themeId = widget.themeId;
     _appFont = widget.appFont;
     _showMascots = widget.showMascots;
+    _mascotStyle = widget.mascotStyle;
+    _keepScreenAwake = widget.keepScreenAwake;
+    _refreshRateMode = widget.refreshRateMode;
     _chatDensity = widget.chatDensity;
     _skipPermissions = widget.skipPermissions;
   }
@@ -143,7 +163,11 @@ class _SettingsPageState extends State<SettingsPage> {
                           onPressed: () => Navigator.pop(context),
                           tooltip: '返回',
                         ),
-                        const ObsidianPrismLogo(size: 18),
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: p.accent,
+                        ),
                         const SizedBox(width: 9),
                         Expanded(
                           child: Text(
@@ -507,7 +531,7 @@ class _SettingsPageState extends State<SettingsPage> {
                                 ),
                               ),
                               subtitle: Text(
-                                '在输入框右上缘展示静态 8-bit 像素伙伴（零后台开销）',
+                                '栖居于输入框上方状态栏同排，随思考/命令切换动态动作',
                                 style: TextStyle(
                                   color: p.textMuted,
                                   fontSize: 11.5,
@@ -518,6 +542,170 @@ class _SettingsPageState extends State<SettingsPage> {
                                 setState(() => _showMascots = v);
                                 widget.onShowMascotsChanged(v);
                               },
+                            ),
+                            if (_showMascots) ...[
+                              const SizedBox(height: 8),
+                              LayoutBuilder(
+                                builder: (ctx, c) {
+                                  final cols = c.maxWidth >= 500 ? 4 : 2;
+                                  final cardW =
+                                      (c.maxWidth - 8 * (cols - 1)) / cols;
+                                  return Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    children: PixelMascotStyle.values.map((st) {
+                                      final sel = st == _mascotStyle;
+                                      return SizedBox(
+                                        width: cardW,
+                                        child: SpringTap(
+                                          haptic: true,
+                                          borderRadius:
+                                              BorderRadius.circular(14),
+                                          onTap: () {
+                                            setState(() => _mascotStyle = st);
+                                            widget.onMascotStyleChanged(st);
+                                          },
+                                          child: AnimatedContainer(
+                                            duration: const Duration(
+                                              milliseconds: 160,
+                                            ),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 9,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: sel
+                                                  ? p.accent.withAlpha(24)
+                                                  : p.surfaceElevated,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              border: Border.all(
+                                                color: sel
+                                                    ? p.accent
+                                                    : p.borderEtched,
+                                                width: sel ? 1.4 : 1,
+                                              ),
+                                            ),
+                                            child: Column(
+                                              children: [
+                                                SizedBox(
+                                                  height: 30,
+                                                  child: Center(
+                                                    child: PixelMascot(
+                                                      style: st,
+                                                      mood: sel
+                                                          ? MascotMood.working
+                                                          : MascotMood.idle,
+                                                      interactive: false,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 4),
+                                                Text(
+                                                  st.label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: p.textPrimary,
+                                                    fontSize: 11.5,
+                                                    fontWeight: sel
+                                                        ? FontWeight.w600
+                                                        : FontWeight.w500,
+                                                  ),
+                                                ),
+                                                Text(
+                                                  st.subtitle,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    color: p.textMuted,
+                                                    fontSize: 10,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }).toList(),
+                                  );
+                                },
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+
+                      // Island 2B: Screen Awake & Refresh Rate Performance
+                      _IslandCard(
+                        title: '性能与屏幕唤醒 · DISPLAY',
+                        icon: Icons.bolt_rounded,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            SwitchListTile(
+                              contentPadding: EdgeInsets.zero,
+                              title: Text(
+                                '活跃对话期间屏幕常亮',
+                                style: TextStyle(
+                                  color: p.textPrimary,
+                                  fontSize: 13.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              subtitle: Text(
+                                '流式输出或存在运行中的定时任务时自动保持亮屏',
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: 11.5,
+                                ),
+                              ),
+                              value: _keepScreenAwake,
+                              onChanged: (v) {
+                                setState(() => _keepScreenAwake = v);
+                                widget.onKeepScreenAwakeChanged(v);
+                              },
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              '屏幕刷新率调度',
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            const SizedBox(height: 7),
+                            Container(
+                              padding: const EdgeInsets.all(3),
+                              decoration: BoxDecoration(
+                                color: p.surfaceElevated,
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(color: p.borderEtched),
+                              ),
+                              child: Row(
+                                children: RefreshRateMode.values.map((m) {
+                                  return _DensityPill(
+                                    label: m.label,
+                                    active: _refreshRateMode == m,
+                                    onTap: () {
+                                      setState(() => _refreshRateMode = m);
+                                      widget.onRefreshRateModeChanged(m);
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              _refreshRateMode.subtitle,
+                              style: TextStyle(
+                                color: p.textMuted,
+                                fontSize: 11,
+                              ),
                             ),
                           ],
                         ),

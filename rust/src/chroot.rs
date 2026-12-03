@@ -1,5 +1,6 @@
 use crate::types::{CoreEvent, EnvStatus};
 use anyhow::{bail, Context, Result};
+use std::sync::{Mutex, OnceLock};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::broadcast;
@@ -8,6 +9,28 @@ pub const DEFAULT_ROOTFS: &str = "/data/local/agy-rootfs";
 pub const DEFAULT_WORKSPACE: &str = "/sdcard";
 pub const DEFAULT_ROOTFS_URL: &str =
     "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-arm64.tar.gz";
+
+static MOUNTED_ROOTFS: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static AGY_VERSION_CACHE: OnceLock<Mutex<Option<String>>> = OnceLock::new();
+static VERSION_PROBING: OnceLock<Mutex<bool>> = OnceLock::new();
+
+fn mounted_cache() -> &'static Mutex<Option<String>> {
+    MOUNTED_ROOTFS.get_or_init(|| Mutex::new(None))
+}
+
+fn version_cache() -> &'static Mutex<Option<String>> {
+    AGY_VERSION_CACHE.get_or_init(|| Mutex::new(None))
+}
+
+fn version_probing_flag() -> &'static Mutex<bool> {
+    VERSION_PROBING.get_or_init(|| Mutex::new(false))
+}
+
+pub fn invalidate_mount_cache() {
+    if let Ok(mut guard) = mounted_cache().lock() {
+        *guard = None;
+    }
+}
 
 /// Run a shell command with Android root (`su -M -c ...`) so mount namespaces are global.
 pub async fn run_su(cmd: &str) -> Result<(bool, String)> {
@@ -27,18 +50,52 @@ pub async fn run_su(cmd: &str) -> Result<(bool, String)> {
     Ok((output.status.success(), text.trim().to_string()))
 }
 
-/// Inspect root, rootfs, chroot mount state, and agy binary inside chroot.
+/// Inspect root, rootfs, chroot mount state, and agy binary inside chroot in ONE su call.
 pub async fn probe_status(
     rootfs: &str,
     workspace: &str,
     session_id: Option<String>,
 ) -> EnvStatus {
-    let (root_ok, root_id) = match run_su("id").await {
-        Ok((ok, out)) => (ok && out.contains("uid=0"), out),
-        Err(e) => (false, e.to_string()),
+    let check_cmd = format!(
+        r#"
+        echo "UID=$(id)"
+        ROOTFS="{rootfs}"
+        [ -x "$ROOTFS/bin/sh" ] && echo "ROOTFS=1" || echo "ROOTFS=0"
+        grep -q " $ROOTFS/proc " /proc/mounts 2>/dev/null && echo "MOUNTED=1" || echo "MOUNTED=0"
+        if [ -x "$ROOTFS/root/.local/bin/agy" ] || [ -x "$ROOTFS/usr/local/bin/agy" ]; then
+          echo "AGY=1"
+        else
+          echo "AGY=0"
+        fi
+        "#
+    );
+
+    let (cmd_ok, probe_out) = match run_su(&check_cmd).await {
+        Ok((ok, out)) => (ok, out),
+        Err(e) => {
+            return EnvStatus {
+                root_available: false,
+                root_id: e.to_string(),
+                rootfs_path: rootfs.to_string(),
+                rootfs_installed: false,
+                chroot_mounted: false,
+                agy_installed: false,
+                agy_version: String::new(),
+                session_active: session_id.is_some(),
+                session_id,
+                workspace: workspace.to_string(),
+            };
+        }
     };
 
-    if !root_ok {
+    let root_id = probe_out
+        .lines()
+        .find_map(|l| l.strip_prefix("UID="))
+        .unwrap_or(probe_out.trim())
+        .to_string();
+    let root_available = cmd_ok && root_id.contains("uid=0");
+
+    if !root_available {
         return EnvStatus {
             root_available: false,
             root_id,
@@ -53,31 +110,53 @@ pub async fn probe_status(
         };
     }
 
-    let check_cmd = format!(
-        r#"
-        ROOTFS="{rootfs}"
-        [ -x "$ROOTFS/bin/sh" ] && echo "ROOTFS=1" || echo "ROOTFS=0"
-        grep -q " $ROOTFS/proc " /proc/mounts 2>/dev/null && echo "MOUNTED=1" || echo "MOUNTED=0"
-        if [ -x "$ROOTFS/root/.local/bin/agy" ]; then
-          echo "AGY=1"
-        elif [ -x "$ROOTFS/usr/local/bin/agy" ]; then
-          echo "AGY=1"
-        else
-          echo "AGY=0"
-        fi
-        "#
-    );
-    let (_, probe_out) = run_su(&check_cmd).await.unwrap_or((false, String::new()));
     let rootfs_installed = probe_out.contains("ROOTFS=1");
     let chroot_mounted = probe_out.contains("MOUNTED=1");
     let agy_installed = probe_out.contains("AGY=1");
 
-    let agy_version = if rootfs_installed && chroot_mounted && agy_installed {
-        let ver_cmd = chroot_shell_cmd(rootfs, "agy --version 2>&1 | head -n 1");
-        run_su(&ver_cmd)
-            .await
-            .map(|(_, s)| s)
-            .unwrap_or_default()
+    if chroot_mounted {
+        if let Ok(mut guard) = mounted_cache().lock() {
+            *guard = Some(rootfs.to_string());
+        }
+    }
+
+    let cached_ver = version_cache()
+        .lock()
+        .ok()
+        .and_then(|g| g.clone());
+
+    let agy_version = if let Some(ver) = cached_ver {
+        ver
+    } else if rootfs_installed && chroot_mounted && agy_installed {
+        let should_spawn = version_probing_flag()
+            .lock()
+            .map(|mut flag| {
+                if *flag {
+                    false
+                } else {
+                    *flag = true;
+                    true
+                }
+            })
+            .unwrap_or(false);
+        if should_spawn {
+            let rf = rootfs.to_string();
+            tokio::spawn(async move {
+                let ver_cmd = chroot_shell_cmd(&rf, "agy --version 2>&1 | head -n 1");
+                if let Ok((_, s)) = run_su(&ver_cmd).await {
+                    let clean = s.trim().to_string();
+                    if !clean.is_empty() {
+                        if let Ok(mut vc) = version_cache().lock() {
+                            *vc = Some(clean);
+                        }
+                    }
+                }
+                if let Ok(mut flag) = version_probing_flag().lock() {
+                    *flag = false;
+                }
+            });
+        }
+        "ready".to_string()
     } else {
         String::new()
     };
@@ -113,14 +192,20 @@ pub fn chroot_shell_cmd(rootfs: &str, inner_cmd: &str) -> String {
     )
 }
 
-/// Ensure `/proc`, `/sys`, `/dev`, `/dev/pts`, `/dev/bus/usb`, and `/sdcard` are mounted in chroot.
+/// Ensure `/proc`, `/sys`, `/dev`, `/dev/pts`, `/sdcard`, and attachment dir are mounted/prepared in chroot.
 pub async fn ensure_mounted(rootfs: &str) -> Result<()> {
+    if let Ok(guard) = mounted_cache().lock() {
+        if guard.as_deref() == Some(rootfs) {
+            return Ok(());
+        }
+    }
+
     let script = format!(
         r#"
         set -e
         ROOTFS="{rootfs}"
-        mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/dev/pts" "$ROOTFS/dev/shm" "$ROOTFS/sdcard" "$ROOTFS/tmp" "$ROOTFS/etc"
-        chmod 1777 "$ROOTFS/tmp" "$ROOTFS/dev/shm" 2>/dev/null || true
+        mkdir -p "$ROOTFS/proc" "$ROOTFS/sys" "$ROOTFS/dev" "$ROOTFS/dev/pts" "$ROOTFS/dev/shm" "$ROOTFS/sdcard" "$ROOTFS/tmp" "$ROOTFS/tmp/agy-attachments" "$ROOTFS/etc"
+        chmod 1777 "$ROOTFS/tmp" "$ROOTFS/tmp/agy-attachments" "$ROOTFS/dev/shm" 2>/dev/null || true
 
         is_mnt() {{ grep -q " $1 " /proc/mounts 2>/dev/null; }}
 
@@ -149,6 +234,9 @@ pub async fn ensure_mounted(rootfs: &str) -> Result<()> {
     if !ok {
         bail!("failed to mount chroot: {out}");
     }
+    if let Ok(mut guard) = mounted_cache().lock() {
+        *guard = Some(rootfs.to_string());
+    }
     Ok(())
 }
 
@@ -158,6 +246,7 @@ pub async fn bootstrap_rootfs(
     tarball_url: Option<&str>,
     tx: &broadcast::Sender<CoreEvent>,
 ) -> Result<()> {
+    invalidate_mount_cache();
     let url = tarball_url
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(DEFAULT_ROOTFS_URL);

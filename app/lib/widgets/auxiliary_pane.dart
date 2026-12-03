@@ -130,11 +130,15 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(
                 children: [
-                  const ObsidianPrismLogo(size: 18),
+                  Icon(
+                    Icons.space_dashboard_outlined,
+                    size: 18,
+                    color: p.accent,
+                  ),
                   const SizedBox(width: 9),
                   Expanded(
                     child: Text(
-                      'Antigravity 工作台',
+                      '工作台',
                       style: TextStyle(
                         color: p.textPrimary,
                         fontSize: 13.5,
@@ -299,18 +303,13 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                       ),
                     ),
                     const SizedBox(height: 5),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(3),
-                      child: LinearProgressIndicator(
-                        value: ctxRatio,
-                        minHeight: 5,
-                        backgroundColor: p.surfaceElevated,
-                        valueColor: AlwaysStoppedAnimation<Color>(
-                          ctxRatio >= 0.85
-                              ? p.danger
-                              : (ctxRatio >= 0.62 ? p.warning : p.accent),
-                        ),
-                      ),
+                    SmoothProgressBar(
+                      value: ctxRatio,
+                      height: 5,
+                      color: ctxRatio >= 0.85
+                          ? p.danger
+                          : (ctxRatio >= 0.62 ? p.warning : p.accent),
+                      backgroundColor: p.surfaceElevated,
                     ),
                     const SizedBox(height: 5),
                     Text(
@@ -683,14 +682,11 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
               ),
               if (!q.disabled) ...[
                 const SizedBox(height: 4),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(3),
-                  child: LinearProgressIndicator(
-                    value: pct,
-                    minHeight: 4.5,
-                    backgroundColor: p.surfaceElevated,
-                    valueColor: AlwaysStoppedAnimation<Color>(barColor),
-                  ),
+                SmoothProgressBar(
+                  value: pct,
+                  height: 4.5,
+                  color: barColor,
+                  backgroundColor: p.surfaceElevated,
                 ),
               ],
               if (resetText.isNotEmpty) ...[
