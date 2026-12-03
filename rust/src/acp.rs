@@ -979,20 +979,30 @@ impl ReplayAccumulator {
     }
 
     pub fn push_user_image(&mut self, data: Option<String>, mime_type: Option<String>) {
-        let msg = self.ensure_role("user");
-        msg.image_count += 1;
-        if let Some(d) = data {
-            if !d.is_empty()
-                && d.len() <= 4_500_000
-                && msg.images.len() < 6
-                && self.total_images_saved < 24
-            {
-                self.total_images_saved += 1;
-                msg.images.push(ReplayImage {
-                    data: d,
-                    mime_type: mime_type.unwrap_or_else(|| "image/png".to_string()),
-                });
+        let can_save_more = self.total_images_saved < 24;
+        let saved = {
+            let msg = self.ensure_role("user");
+            msg.image_count += 1;
+            if let Some(d) = data {
+                if can_save_more
+                    && !d.is_empty()
+                    && d.len() <= 4_500_000
+                    && msg.images.len() < 6
+                {
+                    msg.images.push(ReplayImage {
+                        data: d,
+                        mime_type: mime_type.unwrap_or_else(|| "image/png".to_string()),
+                    });
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
             }
+        };
+        if saved {
+            self.total_images_saved += 1;
         }
     }
 
