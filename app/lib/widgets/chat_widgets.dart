@@ -603,6 +603,10 @@ class _MessageBubbleState extends State<MessageBubble> {
                       if (m.turnDuration != null &&
                           m.turnDuration!.inSeconds > 0)
                         _fmtTurnDuration(m.turnDuration!),
+                      if (m.outputTokPerSec != null && m.outputTokPerSec! > 0)
+                        '${m.outputTokPerSec! >= 100 ? m.outputTokPerSec!.round() : m.outputTokPerSec!.toStringAsFixed(1)} tok/s',
+                      if (m.cacheHitRate != null)
+                        '缓存 ${(m.cacheHitRate! * 100).toStringAsFixed(1)}%',
                       if (m.toolCalls.isNotEmpty)
                         '${m.toolCalls.length} 次工具',
                       _fmtCharCount(m.text.length),
@@ -616,13 +620,18 @@ class _MessageBubbleState extends State<MessageBubble> {
                           tooltip: '复制回复',
                           onCopy: () => _copyText(m.text, '已复制完整回复'),
                         ),
-                        const Spacer(),
-                        Text(
-                          metaParts.join(' · '),
-                          style: TextStyle(
-                            fontFamily: 'JetBrainsMono',
-                            fontSize: 11,
-                            color: p.placeholder,
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            metaParts.join(' · '),
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontFamily: 'JetBrainsMono',
+                              fontSize: 11,
+                              color: p.placeholder,
+                            ),
                           ),
                         ),
                       ],

@@ -290,6 +290,11 @@ class ChatMessage {
   bool animateEntry;
   final DateTime timestamp;
   Duration? turnDuration;
+  double? outputTokPerSec;
+  double? cacheHitRate;
+  int? outputTokens;
+  int? cacheReadTokens;
+  int? inputTokens;
 
   ChatMessage({
     required this.id,
@@ -304,6 +309,11 @@ class ChatMessage {
     this.animateEntry = false,
     DateTime? timestamp,
     this.turnDuration,
+    this.outputTokPerSec,
+    this.cacheHitRate,
+    this.outputTokens,
+    this.cacheReadTokens,
+    this.inputTokens,
   })  : toolCalls = toolCalls ?? [],
         images = images ?? [],
         fileAttachments = fileAttachments ?? [],

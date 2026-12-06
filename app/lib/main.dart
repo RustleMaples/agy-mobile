@@ -222,7 +222,75 @@ class _WorkspaceShellState extends State<WorkspaceShell>
 
   int? _usageUsed;
   int? _usageSize;
+  double? _lastCacheHitRate;
+  int? _lastCacheReadTokens;
+  int? _lastInputTokens;
+  int? _lastOutputTokens;
+  double? _lastOutputTokPerSec;
+  double _liveEstOutputTokens = 0.0;
+  int _liveDecodeAccumMs = 0;
+  DateTime? _liveBurstStartedAt;
+  DateTime? _liveBurstLastChunkAt;
   int? _hiddenHistoryCount;
+
+  static double _estimateChunkTokens(String s) {
+    var est = 0.0;
+    for (final rune in s.runes) {
+      final isCjk = (rune >= 0x4E00 && rune <= 0x9FFF) ||
+          (rune >= 0x3400 && rune <= 0x4DBF) ||
+          (rune >= 0x3040 && rune <= 0x30FF) ||
+          (rune >= 0xAC00 && rune <= 0xD7AF);
+      est += isCjk ? 0.65 : 0.26;
+    }
+    return est;
+  }
+
+  void _resetLiveMetrics() {
+    _liveEstOutputTokens = 0.0;
+    _liveDecodeAccumMs = 0;
+    _liveBurstStartedAt = null;
+    _liveBurstLastChunkAt = null;
+  }
+
+  void _clearSessionTelemetry() {
+    _lastCacheHitRate = null;
+    _lastCacheReadTokens = null;
+    _lastInputTokens = null;
+    _lastOutputTokens = null;
+    _lastOutputTokPerSec = null;
+    _resetLiveMetrics();
+  }
+
+  void _recordLiveChunk(String s) {
+    if (s.isEmpty) return;
+    final now = DateTime.now();
+    _liveBurstStartedAt ??= now;
+    _liveBurstLastChunkAt = now;
+    _liveEstOutputTokens += _estimateChunkTokens(s);
+  }
+
+  void _pauseLiveBurst() {
+    final started = _liveBurstStartedAt;
+    if (started != null) {
+      final end = _liveBurstLastChunkAt ?? DateTime.now();
+      final delta = end.difference(started).inMilliseconds;
+      _liveDecodeAccumMs += delta < 150 ? 150 : delta;
+      _liveBurstStartedAt = null;
+      _liveBurstLastChunkAt = null;
+    }
+  }
+
+  double? _currentLiveTokPerSec() {
+    if (!_isStreaming || _liveEstOutputTokens < 4.0) return null;
+    var ms = _liveDecodeAccumMs;
+    if (_liveBurstStartedAt != null) {
+      final end = _liveBurstLastChunkAt ?? DateTime.now();
+      final delta = end.difference(_liveBurstStartedAt!).inMilliseconds;
+      ms += delta < 150 ? 150 : delta;
+    }
+    if (ms < 350) return null;
+    return _liveEstOutputTokens / (ms / 1000.0);
+  }
 
   @override
   void initState() {
@@ -473,6 +541,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         _queuedPrompt = null;
         _turnStartedAt = null;
         _clearAllTimers();
+        _clearSessionTelemetry();
         _hiddenHistoryCount = null;
         _currentSessionTitle = null;
       });
@@ -539,6 +608,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         _queuedPrompt = null;
         _turnStartedAt = null;
         _clearAllTimers();
+        _clearSessionTelemetry();
         _hiddenHistoryCount = null;
         _pendingPermission = null;
         _currentSessionTitle = null;
@@ -675,8 +745,13 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         _queuedPrompt = null;
         _turnStartedAt = null;
         _clearAllTimers();
+        _clearSessionTelemetry();
         _usageUsed = snap.usageUsed;
         _usageSize = snap.usageSize;
+        _lastCacheHitRate = snap.cacheHitRate;
+        _lastCacheReadTokens = snap.cacheReadTokens;
+        _lastInputTokens = snap.inputTokens;
+        _lastOutputTokens = snap.outputTokens;
         _hiddenHistoryCount = snap.totalMessages > converted.length
             ? snap.totalMessages - converted.length
             : null;
@@ -980,12 +1055,16 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         break;
       case 'agent_text_chunk':
         _startPhase('正在生成回复…');
-        _pendingTextBuf.write((evt['text'] ?? '').toString());
+        final textChunk = (evt['text'] ?? '').toString();
+        _recordLiveChunk(textChunk);
+        _pendingTextBuf.write(textChunk);
         _scheduleFlush();
         break;
       case 'agent_thought_chunk':
         _startPhase('正在深度思考…');
-        _pendingThoughtBuf.write((evt['text'] ?? '').toString());
+        final thoughtChunk = (evt['text'] ?? '').toString();
+        _recordLiveChunk(thoughtChunk);
+        _pendingThoughtBuf.write(thoughtChunk);
         _scheduleFlush();
         break;
       case 'tool_call':
@@ -1019,6 +1098,18 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         setState(() {
           if (evt['used'] is num) _usageUsed = (evt['used'] as num).toInt();
           if (evt['size'] is num) _usageSize = (evt['size'] as num).toInt();
+          if (evt['cache_hit_rate'] is num) {
+            _lastCacheHitRate = (evt['cache_hit_rate'] as num).toDouble();
+          }
+          if (evt['cache_read_tokens'] is num) {
+            _lastCacheReadTokens = (evt['cache_read_tokens'] as num).toInt();
+          }
+          if (evt['input_tokens'] is num) {
+            _lastInputTokens = (evt['input_tokens'] as num).toInt();
+          }
+          if (evt['output_tokens'] is num) {
+            _lastOutputTokens = (evt['output_tokens'] as num).toInt();
+          }
         });
         _notifyAux();
         break;
@@ -1034,19 +1125,63 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       case 'turn_complete':
         _flushStreamBuffers();
         _stopPhaseTimer();
+        _pauseLiveBurst();
         final turnElapsed = _turnStartedAt != null
             ? DateTime.now().difference(_turnStartedAt!)
             : null;
         _turnStartedAt = null;
         final queued = _queuedPrompt;
         _triggerHappyBurst();
+
+        final outTok = evt['output_tokens'] is num
+            ? (evt['output_tokens'] as num).toInt()
+            : null;
+        final inTok = evt['input_tokens'] is num
+            ? (evt['input_tokens'] as num).toInt()
+            : null;
+        final crTok = evt['cache_read_tokens'] is num
+            ? (evt['cache_read_tokens'] as num).toInt()
+            : null;
+        final hitRate = evt['cache_hit_rate'] is num
+            ? (evt['cache_hit_rate'] as num).toDouble()
+            : null;
+        double? tokPerSec = evt['output_tok_per_sec'] is num
+            ? (evt['output_tok_per_sec'] as num).toDouble()
+            : null;
+        if (tokPerSec == null &&
+            _liveEstOutputTokens >= 4.0 &&
+            _liveDecodeAccumMs >= 300) {
+          tokPerSec = _liveEstOutputTokens / (_liveDecodeAccumMs / 1000.0);
+        }
+        _resetLiveMetrics();
+
         setState(() {
           _isStreaming = false;
           _queuedPrompt = null;
+          if (hitRate != null) _lastCacheHitRate = hitRate;
+          if (crTok != null) _lastCacheReadTokens = crTok;
+          if (inTok != null) _lastInputTokens = inTok;
+          if (outTok != null) _lastOutputTokens = outTok;
+          if (tokPerSec != null) _lastOutputTokPerSec = tokPerSec;
           if (_messages.isNotEmpty && _messages.last.role == 'agent') {
             _messages.last.isStreaming = false;
             if (turnElapsed != null) {
               _messages.last.turnDuration = turnElapsed;
+            }
+            if (tokPerSec != null && tokPerSec > 0) {
+              _messages.last.outputTokPerSec = tokPerSec;
+            }
+            if (hitRate != null) {
+              _messages.last.cacheHitRate = hitRate;
+            }
+            if (outTok != null) {
+              _messages.last.outputTokens = outTok;
+            }
+            if (crTok != null) {
+              _messages.last.cacheReadTokens = crTok;
+            }
+            if (inTok != null) {
+              _messages.last.inputTokens = inTok;
             }
           }
           if (_isPlanFinished) {
@@ -1069,6 +1204,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         _flushStreamBuffers();
         _stopPhaseTimer();
         _turnStartedAt = null;
+        _resetLiveMetrics();
         final msg = (evt['message'] ?? '未知错误').toString();
         _appendLog('[error] $msg');
         setState(() {
@@ -1156,6 +1292,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         lowerStatus == 'error' ||
         lowerStatus == 'cancelled';
     if (!isDone) {
+      _pauseLiveBurst();
       _startPhase(_toolPhaseLabel(title, kind), resetIfSame: false);
     }
 
@@ -1252,6 +1389,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       _isStreaming = true;
       _isHappy = false;
       _turnStartedAt = DateTime.now();
+      _resetLiveMetrics();
       _messages.add(ChatMessage(
         id: 'u_${DateTime.now().microsecondsSinceEpoch}',
         role: 'user',
@@ -1604,6 +1742,12 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       getQuotaError: () => _quotaError,
       onRefreshQuota: _refreshQuota,
       onCompact: _confirmAndCompact,
+      getCacheHitRate: () => _lastCacheHitRate,
+      getCacheReadTokens: () => _lastCacheReadTokens,
+      getInputTokens: () => _lastInputTokens,
+      getOutputTokens: () => _lastOutputTokens,
+      getOutputTokPerSec: () => _lastOutputTokPerSec,
+      getLiveTokPerSec: _currentLiveTokPerSec,
     );
   }
 
@@ -1671,6 +1815,11 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       recentTools: recentTools,
       usageUsed: _usageUsed,
       usageSize: _usageSize,
+      cacheHitRate: _lastCacheHitRate,
+      cacheReadTokens: _lastCacheReadTokens,
+      outputTokPerSec: _isStreaming
+          ? (_currentLiveTokPerSec() ?? _lastOutputTokPerSec)
+          : _lastOutputTokPerSec,
       quotaLoading: _loadingQuota,
       quotaError: _quotaError,
       isStreaming: _isStreaming,
@@ -2969,6 +3118,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       _queuedPrompt = null;
       _isStreaming = false;
       _turnStartedAt = null;
+      _resetLiveMetrics();
       if (_messages.isNotEmpty && _messages.last.role == 'agent') {
         _messages.last.isStreaming = false;
       }
@@ -3030,6 +3180,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                   mascotStyle: _mascotStyle,
                   mascotMood: _mascotMood,
                   mascotPaused: _appPaused,
+                  getLiveTokPerSec: _currentLiveTokPerSec,
                 ),
 
                 // DSH Go Concentric Frosted Glass Stadium Composer Capsule

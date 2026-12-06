@@ -517,6 +517,12 @@ Future<void> showContextQuotaPopover({
   required String? Function() getQuotaError,
   required VoidCallback onRefreshQuota,
   required VoidCallback onCompact,
+  double? Function()? getCacheHitRate,
+  int? Function()? getCacheReadTokens,
+  int? Function()? getInputTokens,
+  int? Function()? getOutputTokens,
+  double? Function()? getOutputTokPerSec,
+  double? Function()? getLiveTokPerSec,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -546,6 +552,12 @@ Future<void> showContextQuotaPopover({
             final quotaItems = getQuotaItems();
             final quotaLoading = isQuotaLoading();
             final quotaError = getQuotaError();
+            final cacheHitRate = getCacheHitRate?.call();
+            final cacheReadTokens = getCacheReadTokens?.call();
+            final inputTokens = getInputTokens?.call();
+            final outputTokens = getOutputTokens?.call();
+            final outputSpeed = getOutputTokPerSec?.call();
+            final liveSpeed = getLiveTokPerSec?.call();
 
             final ratio =
                 (usedTokens != null && maxTokens != null && maxTokens > 0)
@@ -756,6 +768,124 @@ Future<void> showContextQuotaPopover({
                             color: p.textPrimary,
                             fontSize: 11,
                             fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 10),
+
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: p.surfaceElevated,
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(color: p.borderEtched),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '缓存命中率',
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                cacheHitRate != null
+                                    ? '${(cacheHitRate * 100).toStringAsFixed(1)}%'
+                                    : '--',
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: cacheHitRate == null
+                                      ? p.textMuted
+                                      : (cacheHitRate >= 0.75
+                                          ? p.success
+                                          : (cacheHitRate >= 0.40
+                                              ? p.warning
+                                              : p.danger)),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                (cacheReadTokens != null || inputTokens != null)
+                                    ? '命中 ${_fmtTokens(cacheReadTokens ?? 0)} · 新增 ${_fmtTokens(inputTokens ?? 0)}'
+                                    : '等待本轮回报',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: p.textMuted,
+                                  fontSize: 9.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Container(
+                          padding: const EdgeInsets.all(9),
+                          decoration: BoxDecoration(
+                            color: p.surfaceElevated,
+                            borderRadius: BorderRadius.circular(9),
+                            border: Border.all(color: p.borderEtched),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '输出速度',
+                                style: TextStyle(
+                                  color: p.textMuted,
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                (streaming &&
+                                        liveSpeed != null &&
+                                        liveSpeed > 0)
+                                    ? '~${_fmtSpeed(liveSpeed)} tok/s'
+                                    : (outputSpeed != null && outputSpeed > 0)
+                                        ? '${_fmtSpeed(outputSpeed)} tok/s'
+                                        : '--',
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: (streaming && liveSpeed != null)
+                                      ? p.accent
+                                      : (outputSpeed != null
+                                          ? p.textPrimary
+                                          : p.textMuted),
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                (outputTokens != null && outputTokens > 0)
+                                    ? '本轮输出 ${_fmtTokens(outputTokens)} tok'
+                                    : (streaming ? '流式实时估算' : '等待本轮回报'),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontFamily: 'JetBrainsMono',
+                                  color: p.textMuted,
+                                  fontSize: 9.5,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                       ),
@@ -1055,3 +1185,6 @@ String _fmtCap(int n) {
   if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(0)}M';
   return '${(n / 1024).round()}K';
 }
+
+String _fmtSpeed(double v) =>
+    v >= 100 ? v.round().toString() : v.toStringAsFixed(1);

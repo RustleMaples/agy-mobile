@@ -129,6 +129,14 @@ pub enum CoreEvent {
         size: Option<u64>,
         quota_text: Option<String>,
         raw: Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_hit_rate: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_read_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output_tokens: Option<u64>,
     },
     PermissionRequest {
         rpc_id: Value,
@@ -137,6 +145,18 @@ pub enum CoreEvent {
     },
     TurnComplete {
         stop_reason: String,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        input_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_read_tokens: Option<u64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_hit_rate: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        output_tok_per_sec: Option<f64>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        generation_ms: Option<u64>,
     },
     Error {
         message: String,
@@ -185,4 +205,12 @@ pub struct SessionLoadSnapshot {
     pub plan: Vec<PlanStep>,
     pub usage_used: Option<u64>,
     pub usage_size: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_hit_rate: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub input_tokens: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_tokens: Option<u64>,
 }

@@ -327,6 +327,10 @@ class SessionLoadSnapshot {
   final List<PlanStep> plan;
   final int? usageUsed;
   final int? usageSize;
+  final double? cacheHitRate;
+  final int? cacheReadTokens;
+  final int? inputTokens;
+  final int? outputTokens;
 
   const SessionLoadSnapshot({
     required this.meta,
@@ -335,6 +339,10 @@ class SessionLoadSnapshot {
     required this.plan,
     this.usageUsed,
     this.usageSize,
+    this.cacheHitRate,
+    this.cacheReadTokens,
+    this.inputTokens,
+    this.outputTokens,
   });
 
   factory SessionLoadSnapshot.fromJson(Map<String, dynamic> j) => SessionLoadSnapshot(
@@ -350,6 +358,18 @@ class SessionLoadSnapshot {
             .toList(),
         usageUsed: (j['usage_used'] is num) ? (j['usage_used'] as num).toInt() : null,
         usageSize: (j['usage_size'] is num) ? (j['usage_size'] as num).toInt() : null,
+        cacheHitRate: (j['cache_hit_rate'] is num)
+            ? (j['cache_hit_rate'] as num).toDouble()
+            : null,
+        cacheReadTokens: (j['cache_read_tokens'] is num)
+            ? (j['cache_read_tokens'] as num).toInt()
+            : null,
+        inputTokens: (j['input_tokens'] is num)
+            ? (j['input_tokens'] as num).toInt()
+            : null,
+        outputTokens: (j['output_tokens'] is num)
+            ? (j['output_tokens'] as num).toInt()
+            : null,
       );
 }
 

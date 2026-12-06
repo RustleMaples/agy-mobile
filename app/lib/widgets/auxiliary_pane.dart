@@ -19,6 +19,9 @@ class AuxiliaryWorkbench extends StatefulWidget {
   final List<ToolCallItem> recentTools;
   final int? usageUsed;
   final int? usageSize;
+  final double? cacheHitRate;
+  final int? cacheReadTokens;
+  final double? outputTokPerSec;
   final bool quotaLoading;
   final String? quotaError;
   final bool isStreaming;
@@ -41,6 +44,9 @@ class AuxiliaryWorkbench extends StatefulWidget {
     required this.recentTools,
     required this.usageUsed,
     required this.usageSize,
+    this.cacheHitRate,
+    this.cacheReadTokens,
+    this.outputTokPerSec,
     required this.quotaLoading,
     this.quotaError,
     required this.isStreaming,
@@ -320,6 +326,61 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                           : '发送消息后自动同步实时占用',
                       style: TextStyle(color: p.textMuted, fontSize: 11),
                     ),
+                    if (widget.cacheHitRate != null ||
+                        (widget.outputTokPerSec != null &&
+                            widget.outputTokPerSec! > 0)) ...[
+                      const SizedBox(height: 4),
+                      Builder(
+                        builder: (_) {
+                          final hit = widget.cacheHitRate;
+                          final cachedTok = widget.cacheReadTokens;
+                          final spd = widget.outputTokPerSec;
+                          final hitColor = hit == null
+                              ? p.textMuted
+                              : (hit >= 0.75
+                                  ? p.success
+                                  : (hit >= 0.40 ? p.warning : p.danger));
+                          return Text.rich(
+                            TextSpan(
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                fontSize: 10.5,
+                                color: p.textSecondary,
+                              ),
+                              children: [
+                                if (hit != null) ...[
+                                  const TextSpan(text: '缓存命中 '),
+                                  TextSpan(
+                                    text: '${(hit * 100).toStringAsFixed(1)}%',
+                                    style: TextStyle(
+                                      color: hitColor,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  if (cachedTok != null && cachedTok > 0)
+                                    TextSpan(
+                                      text: ' (${_fmtTokens(cachedTok)})',
+                                      style: TextStyle(color: p.textMuted),
+                                    ),
+                                ],
+                                if (hit != null && spd != null && spd > 0)
+                                  TextSpan(
+                                    text: ' · ',
+                                    style: TextStyle(color: p.textMuted),
+                                  ),
+                                if (spd != null && spd > 0)
+                                  TextSpan(
+                                    text:
+                                        '${spd >= 100 ? spd.round() : spd.toStringAsFixed(1)} tok/s',
+                                  ),
+                              ],
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          );
+                        },
+                      ),
+                    ],
                   ],
                 ),
               ),

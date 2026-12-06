@@ -9,10 +9,101 @@ use std::collections::HashMap;
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{broadcast, oneshot, Mutex};
 use tracing::{error, info, warn};
+
+#[derive(Default)]
+struct TurnMetricsTracker {
+    turn_started_at: Option<Instant>,
+    in_burst: bool,
+    burst_start: Option<Instant>,
+    burst_last_chunk: Option<Instant>,
+    accumulated_decode_ms: u64,
+    in_tool: bool,
+    tool_started_at: Option<Instant>,
+    accumulated_tool_ms: u64,
+}
+
+impl TurnMetricsTracker {
+    fn start_turn(&mut self) {
+        self.turn_started_at = Some(Instant::now());
+        self.in_burst = false;
+        self.burst_start = None;
+        self.burst_last_chunk = None;
+        self.accumulated_decode_ms = 0;
+        self.in_tool = false;
+        self.tool_started_at = None;
+        self.accumulated_tool_ms = 0;
+    }
+
+    fn close_burst(&mut self) {
+        if self.in_burst {
+            if let Some(start) = self.burst_start {
+                let end = self.burst_last_chunk.unwrap_or_else(Instant::now);
+                let ms = end.saturating_duration_since(start).as_millis() as u64;
+                self.accumulated_decode_ms += ms.max(150);
+            }
+            self.in_burst = false;
+            self.burst_start = None;
+            self.burst_last_chunk = None;
+        }
+    }
+
+    fn close_tool(&mut self) {
+        if self.in_tool {
+            if let Some(start) = self.tool_started_at {
+                let ms = Instant::now().saturating_duration_since(start).as_millis() as u64;
+                self.accumulated_tool_ms += ms;
+            }
+            self.in_tool = false;
+            self.tool_started_at = None;
+        }
+    }
+
+    fn on_model_chunk(&mut self) {
+        let now = Instant::now();
+        self.close_tool();
+        if !self.in_burst {
+            self.in_burst = true;
+            self.burst_start = Some(now);
+        }
+        self.burst_last_chunk = Some(now);
+    }
+
+    fn on_tool_event(&mut self, status: &str) {
+        self.close_burst();
+        let lower = status.trim().to_ascii_lowercase();
+        let is_done = matches!(
+            lower.as_str(),
+            "completed" | "done" | "success" | "failed" | "error" | "cancelled"
+        );
+        if is_done {
+            self.close_tool();
+        } else if !self.in_tool {
+            self.in_tool = true;
+            self.tool_started_at = Some(Instant::now());
+        }
+    }
+
+    fn finish_turn(&mut self) -> u64 {
+        let Some(turn_start) = self.turn_started_at else {
+            return 0;
+        };
+        self.close_burst();
+        self.close_tool();
+        if self.accumulated_decode_ms >= 200 {
+            self.accumulated_decode_ms
+        } else {
+            let total_ms = Instant::now()
+                .saturating_duration_since(turn_start)
+                .as_millis() as u64;
+            total_ms.saturating_sub(self.accumulated_tool_ms).max(200)
+        }
+    }
+}
 
 pub struct AcpSession {
     child: Mutex<Child>,
@@ -20,6 +111,8 @@ pub struct AcpSession {
     next_id: AtomicU64,
     pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>>,
     replay: Arc<std::sync::Mutex<Option<ReplayAccumulator>>>,
+    active_sid: Arc<std::sync::Mutex<String>>,
+    metrics: Arc<std::sync::Mutex<TurnMetricsTracker>>,
     pub rootfs: String,
     pub session_id: String,
     pub workspace: String,
@@ -58,6 +151,10 @@ impl AcpSession {
             Arc::new(Mutex::new(HashMap::new()));
         let replay: Arc<std::sync::Mutex<Option<ReplayAccumulator>>> =
             Arc::new(std::sync::Mutex::new(None));
+        let active_sid: Arc<std::sync::Mutex<String>> =
+            Arc::new(std::sync::Mutex::new(String::new()));
+        let metrics: Arc<std::sync::Mutex<TurnMetricsTracker>> =
+            Arc::new(std::sync::Mutex::new(TurnMetricsTracker::default()));
 
         let tx_err = tx.clone();
         tokio::spawn(async move {
@@ -71,6 +168,9 @@ impl AcpSession {
 
         let pending_reader = Arc::clone(&pending);
         let replay_reader = Arc::clone(&replay);
+        let active_sid_reader = Arc::clone(&active_sid);
+        let metrics_reader = Arc::clone(&metrics);
+        let rootfs_reader = rootfs.to_string();
         let tx_reader = tx.clone();
         tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
@@ -116,7 +216,34 @@ impl AcpSession {
                                 false
                             };
                             if !handled_in_replay {
-                                handle_session_update(&params, &tx_reader);
+                                let update = params.get("update").unwrap_or(&params);
+                                let kind = update
+                                    .get("sessionUpdate")
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("");
+                                match kind {
+                                    "agent_message_chunk" | "agent_thought_chunk" => {
+                                        if let Ok(mut m) = metrics_reader.lock() {
+                                            m.on_model_chunk();
+                                        }
+                                    }
+                                    "tool_call" | "tool_call_update" => {
+                                        let status = update
+                                            .get("status")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("in_progress");
+                                        if let Ok(mut m) = metrics_reader.lock() {
+                                            m.on_tool_event(status);
+                                        }
+                                    }
+                                    _ => {}
+                                }
+                                handle_session_update(
+                                    &params,
+                                    &tx_reader,
+                                    &rootfs_reader,
+                                    &active_sid_reader,
+                                );
                             }
                         }
                         "session/request_permission" => {
@@ -148,6 +275,8 @@ impl AcpSession {
             next_id: AtomicU64::new(1),
             pending,
             replay,
+            active_sid,
+            metrics,
             rootfs: rootfs.to_string(),
             session_id: String::new(),
             workspace: workspace.to_string(),
@@ -183,7 +312,10 @@ impl AcpSession {
         let session_id = meta.session_id.clone();
 
         let mut inner = Arc::try_unwrap(temp).map_err(|_| anyhow!("arc unwrap failed"))?;
-        inner.session_id = session_id;
+        inner.session_id = session_id.clone();
+        if let Ok(mut g) = inner.active_sid.lock() {
+            *g = session_id;
+        }
         inner.meta = Mutex::new(meta.clone());
         let session = Arc::new(inner);
 
@@ -274,6 +406,9 @@ impl AcpSession {
             )
             .await?;
         let meta = parse_session_meta(&sess_res, workspace);
+        if let Ok(mut g) = self.active_sid.lock() {
+            *g = meta.session_id.clone();
+        }
         *self.meta.lock().await = meta.clone();
         let _ = tx.send(CoreEvent::SessionStarted { meta: meta.clone() });
         Ok(meta)
@@ -333,6 +468,9 @@ impl AcpSession {
             }
         }
         *self.meta.lock().await = meta.clone();
+        if let Ok(mut g) = self.active_sid.lock() {
+            *g = meta.session_id.clone();
+        }
         let _ = tx.send(CoreEvent::SessionStarted { meta: meta.clone() });
 
         let total_messages = acc.messages.len();
@@ -342,6 +480,18 @@ impl AcpSession {
             acc.messages
         };
 
+        let transcript_stats = read_transcript_tail_stats(&self.rootfs, &meta.session_id, None).await;
+        let (cache_hit_rate, cache_read_tokens, input_tokens, output_tokens) =
+            match transcript_stats {
+                Some(s) if s.matched_steps > 0 => (
+                    compute_cache_hit_rate(s.input_tokens, s.cache_read_tokens),
+                    Some(s.cache_read_tokens),
+                    Some(s.input_tokens),
+                    Some(s.output_tokens),
+                ),
+                _ => (None, None, None, None),
+            };
+
         Ok(SessionLoadSnapshot {
             meta,
             messages,
@@ -349,6 +499,10 @@ impl AcpSession {
             plan: acc.plan,
             usage_used: acc.usage_used,
             usage_size: acc.usage_size,
+            cache_hit_rate,
+            cache_read_tokens,
+            input_tokens,
+            output_tokens,
         })
     }
 
@@ -464,6 +618,13 @@ impl AcpSession {
         if !text.is_empty() {
             blocks.push(json!({ "type": "text", "text": text }));
         }
+        let baseline_step = read_transcript_tail_stats(&self.rootfs, &sid, None)
+            .await
+            .map(|s| s.last_step_index)
+            .unwrap_or(0);
+        if let Ok(mut m) = self.metrics.lock() {
+            m.start_turn();
+        }
         let res = self
             .request(
                 "session/prompt",
@@ -481,7 +642,53 @@ impl AcpSession {
                     .and_then(|s| s.as_str())
                     .unwrap_or("end_turn")
                     .to_string();
-                let _ = tx.send(CoreEvent::TurnComplete { stop_reason });
+                let generation_ms = self.metrics.lock().ok().map(|mut m| m.finish_turn()).unwrap_or(0);
+
+                let mut t_stats =
+                    read_transcript_tail_stats(&self.rootfs, &sid, Some(baseline_step)).await;
+                if t_stats.as_ref().map(|s| s.matched_steps).unwrap_or(0) == 0 {
+                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    t_stats =
+                        read_transcript_tail_stats(&self.rootfs, &sid, Some(baseline_step)).await;
+                }
+
+                let (input_tokens, cache_read_tokens, output_tokens) = match t_stats {
+                    Some(s) if s.matched_steps > 0 => (
+                        Some(s.input_tokens),
+                        Some(s.cache_read_tokens),
+                        Some(s.output_tokens),
+                    ),
+                    _ => match parse_acp_usage(&v) {
+                        Some((inp, cr, out)) => (Some(inp), Some(cr), Some(out)),
+                        None => (None, None, None),
+                    },
+                };
+
+                let cache_hit_rate = match (input_tokens, cache_read_tokens) {
+                    (Some(inp), Some(cr)) => compute_cache_hit_rate(inp, cr),
+                    _ => None,
+                };
+                let output_tok_per_sec = match output_tokens {
+                    Some(out) if out > 0 && generation_ms > 0 => {
+                        let secs = (generation_ms as f64 / 1000.0).max(0.2);
+                        Some(out as f64 / secs)
+                    }
+                    _ => None,
+                };
+
+                let _ = tx.send(CoreEvent::TurnComplete {
+                    stop_reason,
+                    output_tokens,
+                    input_tokens,
+                    cache_read_tokens,
+                    cache_hit_rate,
+                    output_tok_per_sec,
+                    generation_ms: if generation_ms > 0 {
+                        Some(generation_ms)
+                    } else {
+                        None
+                    },
+                });
                 Ok(())
             }
             Err(e) => {
@@ -753,7 +960,178 @@ fn extract_update_steps(
     }
 }
 
-fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
+struct TranscriptTokenStats {
+    last_step_index: u64,
+    input_tokens: u64,
+    cache_read_tokens: u64,
+    output_tokens: u64,
+    matched_steps: usize,
+}
+
+fn compute_cache_hit_rate(input_tokens: u64, cache_read_tokens: u64) -> Option<f64> {
+    let total = input_tokens.saturating_add(cache_read_tokens);
+    if total == 0 {
+        None
+    } else {
+        Some((cache_read_tokens as f64 / total as f64).clamp(0.0, 1.0))
+    }
+}
+
+fn parse_acp_usage(val: &Value) -> Option<(u64, u64, u64)> {
+    let u = val
+        .get("usage")
+        .or_else(|| val.pointer("/_meta/antigravity/usage"))
+        .unwrap_or(val);
+    let inp = u
+        .get("inputTokens")
+        .or_else(|| u.get("input_tokens"))
+        .and_then(|v| v.as_u64());
+    let cr = u
+        .get("cachedReadTokens")
+        .or_else(|| u.get("cache_read_tokens"))
+        .and_then(|v| v.as_u64());
+    let out = u
+        .get("outputTokens")
+        .or_else(|| u.get("output_tokens"))
+        .and_then(|v| v.as_u64());
+    let thought = u
+        .get("thoughtTokens")
+        .or_else(|| u.get("thought_tokens"))
+        .and_then(|v| v.as_u64());
+    if inp.is_none() && cr.is_none() && out.is_none() && thought.is_none() {
+        return None;
+    }
+    let raw_in = inp.unwrap_or(0);
+    let cached = cr.unwrap_or(0);
+    let uncached = if raw_in >= cached && cached > 0 {
+        raw_in - cached
+    } else {
+        raw_in
+    };
+    let total_out = out.unwrap_or(0).saturating_add(thought.unwrap_or(0));
+    Some((uncached, cached, total_out))
+}
+
+async fn read_transcript_tail_stats(
+    rootfs: &str,
+    session_id: &str,
+    after_step_index: Option<u64>,
+) -> Option<TranscriptTokenStats> {
+    if session_id.is_empty()
+        || !session_id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return None;
+    }
+    let path = format!(
+        "{rootfs}/root/.gemini/antigravity-cli/brain/{session_id}/.system_generated/logs/transcript.jsonl"
+    );
+    let cmd = format!("tail -n 120 '{}' 2>/dev/null", escape_sh_single(&path));
+    let output = Command::new("su").args(["-M", "-c", &cmd]).output().await.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&output.stdout);
+
+    struct ParsedRow {
+        step_index: u64,
+        is_user: bool,
+        is_planner: bool,
+        inp: Option<u64>,
+        cache_read: Option<u64>,
+        out: Option<u64>,
+    }
+
+    let mut rows = Vec::new();
+    let mut last_step_index = 0u64;
+    for line in text.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || !trimmed.starts_with('{') {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<Value>(trimmed) else {
+            continue;
+        };
+        let step_index = v.get("step_index").and_then(|x| x.as_u64()).unwrap_or(0);
+        if step_index > last_step_index {
+            last_step_index = step_index;
+        }
+        let typ = v.get("type").and_then(|x| x.as_str()).unwrap_or("");
+        rows.push(ParsedRow {
+            step_index,
+            is_user: typ == "USER_INPUT",
+            is_planner: typ == "PLANNER_RESPONSE",
+            inp: v.get("input_tokens").and_then(|x| x.as_u64()),
+            cache_read: v.get("cache_read_tokens").and_then(|x| x.as_u64()),
+            out: v.get("output_tokens").and_then(|x| x.as_u64()),
+        });
+    }
+
+    if rows.is_empty() {
+        return None;
+    }
+
+    let mut input_tokens = 0u64;
+    let mut cache_read_tokens = 0u64;
+    let mut output_tokens = 0u64;
+    let mut matched_steps = 0usize;
+
+    if let Some(base) = after_step_index {
+        for r in &rows {
+            if r.step_index > base
+                && r.is_planner
+                && (r.inp.is_some() || r.cache_read.is_some() || r.out.is_some())
+            {
+                input_tokens = input_tokens.saturating_add(r.inp.unwrap_or(0));
+                cache_read_tokens = cache_read_tokens.saturating_add(r.cache_read.unwrap_or(0));
+                output_tokens = output_tokens.saturating_add(r.out.unwrap_or(0));
+                matched_steps += 1;
+            }
+        }
+    } else {
+        let start_idx = rows
+            .iter()
+            .rposition(|r| r.is_user)
+            .map(|i| i + 1)
+            .unwrap_or(0);
+        for r in &rows[start_idx..] {
+            if r.is_planner && (r.inp.is_some() || r.cache_read.is_some() || r.out.is_some()) {
+                input_tokens = input_tokens.saturating_add(r.inp.unwrap_or(0));
+                cache_read_tokens = cache_read_tokens.saturating_add(r.cache_read.unwrap_or(0));
+                output_tokens = output_tokens.saturating_add(r.out.unwrap_or(0));
+                matched_steps += 1;
+            }
+        }
+        if matched_steps == 0 {
+            if let Some(r) = rows
+                .iter()
+                .rev()
+                .find(|r| r.is_planner && (r.inp.is_some() || r.cache_read.is_some() || r.out.is_some()))
+            {
+                input_tokens = r.inp.unwrap_or(0);
+                cache_read_tokens = r.cache_read.unwrap_or(0);
+                output_tokens = r.out.unwrap_or(0);
+                matched_steps = 1;
+            }
+        }
+    }
+
+    Some(TranscriptTokenStats {
+        last_step_index,
+        input_tokens,
+        cache_read_tokens,
+        output_tokens,
+        matched_steps,
+    })
+}
+
+fn handle_session_update(
+    params: &Value,
+    tx: &broadcast::Sender<CoreEvent>,
+    rootfs: &str,
+    active_sid: &Arc<std::sync::Mutex<String>>,
+) {
     let update = params.get("update").unwrap_or(params);
     let kind = update
         .get("sessionUpdate")
@@ -852,12 +1230,61 @@ fn handle_session_update(params: &Value, tx: &broadcast::Sender<CoreEvent>) {
                 .pointer("/_meta/antigravity/quota")
                 .or_else(|| update.get("quota"))
                 .map(|q| q.to_string());
+            let acp_usage = parse_acp_usage(update);
+            let (input_tokens, cache_read_tokens, output_tokens, cache_hit_rate) =
+                if let Some((inp, cr, out)) = acp_usage {
+                    (
+                        Some(inp),
+                        Some(cr),
+                        Some(out),
+                        compute_cache_hit_rate(inp, cr),
+                    )
+                } else {
+                    (None, None, None, None)
+                };
             let _ = tx.send(CoreEvent::UsageUpdate {
                 used,
                 size,
                 quota_text,
                 raw: update.clone(),
+                cache_hit_rate,
+                cache_read_tokens,
+                input_tokens,
+                output_tokens,
             });
+            if cache_hit_rate.is_none() {
+                let sid = active_sid
+                    .lock()
+                    .ok()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if !sid.is_empty() {
+                    let rf = rootfs.to_string();
+                    let tx_bg = tx.clone();
+                    let raw_bg = update.clone();
+                    tokio::spawn(async move {
+                        if let Some(stats) = read_transcript_tail_stats(&rf, &sid, None).await {
+                            if stats.matched_steps > 0 {
+                                if let Some(rate) = compute_cache_hit_rate(
+                                    stats.input_tokens,
+                                    stats.cache_read_tokens,
+                                ) {
+                                    let _ = tx_bg.send(CoreEvent::UsageUpdate {
+                                        used: None,
+                                        size: None,
+                                        quota_text: None,
+                                        raw: raw_bg,
+                                        cache_hit_rate: Some(rate),
+                                        cache_read_tokens: Some(stats.cache_read_tokens),
+                                        input_tokens: Some(stats.input_tokens),
+                                        output_tokens: Some(stats.output_tokens),
+                                    });
+                                }
+                            }
+                        }
+                    });
+                }
+            }
         }
         _ => {}
     }

@@ -36,6 +36,7 @@ class ComposerDockBar extends StatefulWidget {
   final PixelMascotStyle mascotStyle;
   final MascotMood mascotMood;
   final bool mascotPaused;
+  final double? Function()? getLiveTokPerSec;
 
   const ComposerDockBar({
     super.key,
@@ -58,6 +59,7 @@ class ComposerDockBar extends StatefulWidget {
     required this.mascotStyle,
     required this.mascotMood,
     required this.mascotPaused,
+    this.getLiveTokPerSec,
   });
 
   @override
@@ -406,8 +408,13 @@ class _ComposerDockBarState extends State<ComposerDockBar> {
                 final elapsed = widget.phaseStartedAt != null
                     ? DateTime.now().difference(widget.phaseStartedAt!)
                     : Duration.zero;
+                final liveSpeed = widget.getLiveTokPerSec?.call();
+                final elapsedText = formatElapsedShort(elapsed);
+                final speedText = (liveSpeed != null && liveSpeed > 0)
+                    ? '~${liveSpeed >= 100 ? liveSpeed.round() : liveSpeed.toStringAsFixed(1)} tok/s · $elapsedText'
+                    : elapsedText;
                 return Text(
-                  formatElapsedShort(elapsed),
+                  speedText,
                   style: TextStyle(
                     fontFamily: 'JetBrainsMono',
                     fontSize: 10.5,
