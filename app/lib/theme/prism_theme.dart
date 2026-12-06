@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 
 enum PrismThemeId {
   auto,
+  desktopDark,
+  desktopLight,
   mistDark,
   mistLight,
   obsidianDark,
@@ -23,6 +25,10 @@ extension PrismThemeIdMeta on PrismThemeId {
     switch (this) {
       case PrismThemeId.auto:
         return '自动跟随系统';
+      case PrismThemeId.desktopDark:
+        return 'Antigravity Dark';
+      case PrismThemeId.desktopLight:
+        return 'Antigravity Light';
       case PrismThemeId.mistDark:
         return '深海石板';
       case PrismThemeId.mistLight:
@@ -41,7 +47,11 @@ extension PrismThemeIdMeta on PrismThemeId {
   String get subtitle {
     switch (this) {
       case PrismThemeId.auto:
-        return '暗色使用深海石板，亮色使用晨雾蓝玻璃（默认推荐）';
+        return '暗色使用 Antigravity Dark，亮色使用 Antigravity Light（默认推荐）';
+      case PrismThemeId.desktopDark:
+        return 'Antigravity Desktop 官方纯黑极简暗色 · 发丝线描边';
+      case PrismThemeId.desktopLight:
+        return 'Antigravity Desktop 官方纯白极简亮色 · 清晰高对比';
       case PrismThemeId.mistDark:
         return 'DSH Go 同款低饱和深海石板 · 护眼不晕';
       case PrismThemeId.mistLight:
@@ -212,8 +222,90 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   });
 
   static PrismPalette of(BuildContext context) {
-    return Theme.of(context).extension<PrismPalette>() ?? obsidianDark;
+    return Theme.of(context).extension<PrismPalette>() ?? desktopDark;
   }
+
+  /// Antigravity Desktop Official Dark Palette (Default Dark)
+  static const desktopDark = PrismPalette(
+    brightness: Brightness.dark,
+    bg: Color(0xFF0D0E11),
+    sidebar: Color(0xFF121316),
+    surface: Color(0xFF16171C),
+    surfaceElevated: Color(0xFF1C1E25),
+    surfaceHover: Color(0xFF22242C),
+    codeBg: Color(0xFF0A0B0E),
+    codeHeaderBg: Color(0xFF14151A),
+    userBubble: Color(0xFF18191F),
+    border: Color(0xFF262830),
+    borderEtched: Color(0xFF1F2129),
+    specular: Color(0x14FFFFFF),
+    selectionWash: Color(0xFF22242C),
+    ambientGlowA: Color(0xFF3B82F6),
+    ambientGlowB: Color(0xFF60A5FA),
+    heatLevels: [
+      Color(0x0AFFFFFF),
+      Color(0x363B82F6),
+      Color(0x663B82F6),
+      Color(0x9960A5FA),
+      Color(0xCC60A5FA),
+      Color(0xFF93C5FD),
+    ],
+    sendButtonBg: Color(0xFFECEEF2),
+    sendButtonFg: Color(0xFF0D0E11),
+    accent: Color(0xFF3B82F6),
+    accentSecondary: Color(0xFF60A5FA),
+    textPrimary: Color(0xFFECEEF2),
+    textSecondary: Color(0xFFA0A4B0),
+    textMuted: Color(0xFF6D7280),
+    placeholder: Color(0xFF525766),
+    success: Color(0xFF34D399),
+    warning: Color(0xFFF59E0B),
+    danger: Color(0xFFEF4444),
+    poolGemini: Color(0xFF3B82F6),
+    poolPro: Color(0xFF8B5CF6),
+    poolClaude: Color(0xFF38BDF8),
+  );
+
+  /// Antigravity Desktop Official Light Palette (Default Light)
+  static const desktopLight = PrismPalette(
+    brightness: Brightness.light,
+    bg: Color(0xFFFFFFFF),
+    sidebar: Color(0xFFF7F8FA),
+    surface: Color(0xFFF4F5F7),
+    surfaceElevated: Color(0xFFECEEF2),
+    surfaceHover: Color(0xFFE5E7EB),
+    codeBg: Color(0xFFF3F4F6),
+    codeHeaderBg: Color(0xFFEAECEF),
+    userBubble: Color(0xFFF4F5F7),
+    border: Color(0xFFE5E7EB),
+    borderEtched: Color(0xFFEAECEF),
+    specular: Color(0xFFFFFFFF),
+    selectionWash: Color(0xFFEAECEF),
+    ambientGlowA: Color(0xFF2563EB),
+    ambientGlowB: Color(0xFF4F46E5),
+    heatLevels: [
+      Color(0x0D111318),
+      Color(0x362563EB),
+      Color(0x662563EB),
+      Color(0x994F46E5),
+      Color(0xCC4F46E5),
+      Color(0xFF1D4ED8),
+    ],
+    sendButtonBg: Color(0xFF111318),
+    sendButtonFg: Color(0xFFFFFFFF),
+    accent: Color(0xFF2563EB),
+    accentSecondary: Color(0xFF4F46E5),
+    textPrimary: Color(0xFF111318),
+    textSecondary: Color(0xFF4B5563),
+    textMuted: Color(0xFF6B7280),
+    placeholder: Color(0xFF9CA3AF),
+    success: Color(0xFF059669),
+    warning: Color(0xFFD97706),
+    danger: Color(0xFFDC2626),
+    poolGemini: Color(0xFF2563EB),
+    poolPro: Color(0xFF4F46E5),
+    poolClaude: Color(0xFF0284C7),
+  );
 
   /// Quadrant 0A (Default Dark): Deep Slate Mist · Calm DSH Go inspired
   static const mistDark = PrismPalette(
@@ -465,8 +557,12 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     switch (id) {
       case PrismThemeId.auto:
         return systemBrightness == Brightness.dark
-            ? mistDark
-            : mistLight;
+            ? desktopDark
+            : desktopLight;
+      case PrismThemeId.desktopDark:
+        return desktopDark;
+      case PrismThemeId.desktopLight:
+        return desktopLight;
       case PrismThemeId.mistDark:
         return mistDark;
       case PrismThemeId.mistLight:
@@ -988,7 +1084,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       color: p.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(18),
+        borderRadius: BorderRadius.circular(12),
         side: BorderSide(color: p.borderEtched, width: 1),
       ),
     ),
@@ -996,7 +1092,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       backgroundColor: p.surface,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: p.border),
       ),
     ),
@@ -1005,22 +1101,22 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
         backgroundColor: p.accent,
         foregroundColor: Colors.white,
         elevation: 0,
-        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 11),
-        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: p.textPrimary,
         side: BorderSide(color: p.border),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-        shape: const StadiumBorder(),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
         foregroundColor: p.accent,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
@@ -1028,18 +1124,18 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       fillColor: p.surfaceElevated,
       hintStyle: TextStyle(color: p.placeholder),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: p.borderEtched),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: p.borderEtched),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: p.accent, width: 1.4),
       ),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: isDark ? p.surfaceElevated : p.textPrimary,

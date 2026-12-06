@@ -1,7 +1,10 @@
 mod acp;
 mod chroot;
+mod mcp_apps;
+mod plugins;
 mod server;
 mod types;
+mod workspace;
 
 use std::net::SocketAddr;
 use tracing::info;

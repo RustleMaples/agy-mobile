@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:web_socket_channel/web_socket_channel.dart';
 
+import 'models/plugin_models.dart';
+
 class EnvStatus {
   final bool rootAvailable;
   final String rootId;
@@ -382,9 +384,32 @@ class CoreClient {
   WebSocketChannel? _ws;
   final _eventCtrl = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get events => _eventCtrl.stream;
+  final _deepLinkCtrl = StreamController<String>.broadcast();
+  Stream<String> get deepLinks => _deepLinkCtrl.stream;
+  bool _channelBound = false;
 
   bool _coreOnline = false;
   bool get coreOnline => _coreOnline;
+
+  void bindNativeCallbacks() {
+    if (_channelBound || !Platform.isAndroid) return;
+    _channelBound = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onDeepLink' && call.arguments is String) {
+        final link = (call.arguments as String).trim();
+        if (link.isNotEmpty) _deepLinkCtrl.add(link);
+      }
+    });
+  }
+
+  static Future<String?> getInitialDeepLink() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      return await _channel.invokeMethod<String>('getInitialDeepLink');
+    } catch (_) {
+      return null;
+    }
+  }
 
   static Future<String?> getAppFilesDir() async {
     if (!Platform.isAndroid) return null;
@@ -667,10 +692,390 @@ class CoreClient {
     await http.post(Uri.parse('$baseUrl/api/session/cancel'));
   }
 
+  // --- Customizations, Plugins, Marketplace & Sidecar APIs ---
+
+  Future<CustomizationsData> getCustomizations({String? workspace}) async {
+    final uri = Uri.parse('$baseUrl/api/customizations').replace(
+      queryParameters: (workspace != null && workspace.isNotEmpty)
+          ? {'workspace': workspace}
+          : null,
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 25));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return CustomizationsData.fromJson(body);
+  }
+
+  Future<List<MarketplacePlugin>> getMarketplace({bool refresh = false}) async {
+    final uri = Uri.parse('$baseUrl/api/marketplace').replace(
+      queryParameters: refresh ? {'refresh': 'true'} : null,
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 25));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['plugins'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(MarketplacePlugin.fromJson)
+        .toList();
+  }
+
+  Future<String> installPlugin(String target) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/plugins/install'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'target': target}),
+        )
+        .timeout(const Duration(seconds: 90));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '安装插件失败');
+    }
+    return (body['output'] ?? '').toString();
+  }
+
+  Future<String> uninstallPlugin(String name) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/plugins/uninstall'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({'name': name}),
+        )
+        .timeout(const Duration(seconds: 45));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '卸载插件失败');
+    }
+    return (body['output'] ?? '').toString();
+  }
+
+  Future<void> togglePlugin(String dir, bool enabled) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/plugins/toggle'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'dir': dir, 'enabled': enabled}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '切换插件状态失败');
+    }
+  }
+
+  Future<String> createPlugin({
+    required String name,
+    String displayName = '',
+    String description = '',
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/plugins/create'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'name': name,
+        'display_name': displayName,
+        'description': description,
+      }),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '创建插件失败');
+    }
+    return (body['path'] ?? '').toString();
+  }
+
+  Future<void> updatePluginEnv({
+    required String pluginPath,
+    required String serverKey,
+    required Map<String, String> env,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/plugins/env'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'plugin_path': pluginPath,
+        'server_key': serverKey,
+        'env': env,
+      }),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '保存凭据失败');
+    }
+  }
+
+  Future<String> importPlugins({String? source}) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/plugins/import'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'source': source}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '导入插件失败');
+    }
+    return (body['output'] ?? '').toString();
+  }
+
+  Future<void> addMcpServer({
+    required String name,
+    String command = '',
+    List<String> args = const [],
+    String url = '',
+    Map<String, String> env = const {},
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/mcp/add'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'name': name,
+        'command': command,
+        'args': args,
+        'url': url,
+        'env': env,
+      }),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '添加 MCP 服务器失败');
+    }
+  }
+
+  Future<void> removeMcpServer(String name) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/mcp/remove'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'name': name}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '移除 MCP 服务器失败');
+    }
+  }
+
+  Future<void> toggleMcpServer(String name, bool enabled) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/mcp/toggle'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'name': name, 'enabled': enabled}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '切换 MCP 服务器状态失败');
+    }
+  }
+
+  Future<String> startSidecar({
+    required String sidecarId,
+    required String sidecarDir,
+    String viewPath = '/',
+    String? sessionId,
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/sidecar/start'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'sidecar_id': sidecarId,
+            'sidecar_dir': sidecarDir,
+            'view_path': viewPath,
+            if (sessionId != null) 'session_id': sessionId,
+          }),
+        )
+        .timeout(const Duration(seconds: 25));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '启动 Sidecar 失败');
+    }
+    return (body['url'] ?? '').toString();
+  }
+
+  // --- MCP Apps Host APIs ---
+
+  Future<List<McpAppTool>> discoverMcpApps({String? workspace}) async {
+    final uri = Uri.parse('$baseUrl/api/mcp-apps/discover').replace(
+      queryParameters: (workspace != null && workspace.isNotEmpty)
+          ? {'workspace': workspace}
+          : null,
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 30));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['apps'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(McpAppTool.fromJson)
+        .toList();
+  }
+
+  Future<McpAppResourceContent> readMcpAppResource(
+    String serverKey,
+    String resourceUri,
+  ) async {
+    final uri = Uri.parse('$baseUrl/api/mcp-apps/resource').replace(
+      queryParameters: {'server_key': serverKey, 'uri': resourceUri},
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 20));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? '加载 ui:// 资源失败');
+    }
+    return McpAppResourceContent.fromJson(body);
+  }
+
+  Future<Map<String, dynamic>> callMcpAppRpc(
+    String serverKey,
+    String method,
+    Map<String, dynamic> params,
+  ) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/mcp-apps/rpc'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'server_key': serverKey,
+            'method': method,
+            'params': params,
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? 'MCP RPC 失败');
+    }
+    final result = body['result'];
+    return result is Map<String, dynamic> ? result : {'value': result};
+  }
+
+  Future<void> restartMcpAppServer(String serverKey) async {
+    await http.post(
+      Uri.parse('$baseUrl/api/mcp-apps/restart'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'server_key': serverKey}),
+    );
+  }
+
+  Future<String> registerOpaqueFile(String path) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/mcp-apps/register-file'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({'path': path}),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['resource_uri'] ?? '').toString();
+  }
+
+  // --- Workspace & Side Panel APIs ---
+
+  Future<List<WorkspaceFileEntry>> listWorkspaceFiles({
+    String? dir,
+    String query = '',
+  }) async {
+    final params = <String, String>{};
+    if (dir != null && dir.isNotEmpty) params['dir'] = dir;
+    if (query.isNotEmpty) params['query'] = query;
+    final uri = Uri.parse('$baseUrl/api/workspace/files').replace(
+      queryParameters: params.isEmpty ? null : params,
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 15));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['entries'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(WorkspaceFileEntry.fromJson)
+        .toList();
+  }
+
+  Future<WorkspaceFileContent> readWorkspaceFile(String path) async {
+    final uri = Uri.parse('$baseUrl/api/workspace/file').replace(
+      queryParameters: {'path': path},
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 15));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? '读取文件失败');
+    }
+    return WorkspaceFileContent.fromJson(body);
+  }
+
+  Future<void> writeWorkspaceFile(
+    String path,
+    String content, {
+    bool isBase64 = false,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/api/workspace/file'),
+      headers: {'Content-Type': 'application/json'},
+      body: jsonEncode({
+        'path': path,
+        'content': content,
+        'is_base64': isBase64,
+      }),
+    );
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    if (res.statusCode != 200 || body['ok'] != true) {
+      throw Exception(body['error'] ?? '写入文件失败');
+    }
+  }
+
+  Future<GitReviewData> getGitReview({String? workspace}) async {
+    final uri = Uri.parse('$baseUrl/api/workspace/git-review').replace(
+      queryParameters: (workspace != null && workspace.isNotEmpty)
+          ? {'workspace': workspace}
+          : null,
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 15));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return GitReviewData.fromJson(body);
+  }
+
+  Future<List<ArtifactItem>> listArtifacts({String? sessionId}) async {
+    final uri = Uri.parse('$baseUrl/api/workspace/artifacts').replace(
+      queryParameters: (sessionId != null && sessionId.isNotEmpty)
+          ? {'session_id': sessionId}
+          : null,
+    );
+    final res = await http.get(uri).timeout(const Duration(seconds: 15));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['artifacts'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(ArtifactItem.fromJson)
+        .toList();
+  }
+
+  Future<List<ProjectInfo>> listProjects() async {
+    final res = await http
+        .get(Uri.parse('$baseUrl/api/workspace/projects'))
+        .timeout(const Duration(seconds: 15));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (body['projects'] as List? ?? [])
+        .whereType<Map<String, dynamic>>()
+        .map(ProjectInfo.fromJson)
+        .toList();
+  }
+
+  Future<({bool ok, int exitCode, String output})> runTerminalCommand(
+    String cmd, {
+    String? cwd,
+  }) async {
+    final res = await http
+        .post(
+          Uri.parse('$baseUrl/api/terminal/run'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'cmd': cmd,
+            if (cwd != null && cwd.isNotEmpty) 'cwd': cwd,
+          }),
+        )
+        .timeout(const Duration(seconds: 35));
+    final body = jsonDecode(res.body) as Map<String, dynamic>;
+    return (
+      ok: body['ok'] == true,
+      exitCode: (body['exit_code'] is num)
+          ? (body['exit_code'] as num).toInt()
+          : -1,
+      output: (body['output'] ?? '').toString(),
+    );
+  }
+
   void dispose() {
     _ws?.sink.close();
     // Intentionally keep libagy_core.so running so returning to the app
     // reconnects to the existing ACP session immediately without restarting.
     _eventCtrl.close();
+    _deepLinkCtrl.close();
   }
 }

@@ -4,23 +4,37 @@ import 'package:flutter/material.dart';
 
 import '../core_client.dart';
 import '../models/chat_models.dart';
+import '../models/plugin_models.dart';
 import '../theme/prism_theme.dart';
 import 'm3e_widgets.dart';
+
+enum MainSurfaceKind {
+  chat,
+  customizations,
+  automations,
+  globalPlugin,
+}
 
 class DesktopSidebar extends StatefulWidget {
   final EnvStatus status;
   final SessionMeta meta;
   final List<SessionSummary> sessions;
+  final List<ProjectInfo> projects;
+  final List<McpAppTool> globalPluginApps;
+  final MainSurfaceKind activeSurface;
+  final String? activeGlobalAppKey;
   final bool loadingSessions;
-  final bool collapsed;
   final bool isDrawer;
   final List<ActiveScheduleTimer> activeTimers;
   final String? quotaBadgeText;
   final VoidCallback onNewConversation;
+  final VoidCallback onOpenAutomations;
+  final VoidCallback onOpenCustomizations;
   final VoidCallback onRefreshSessions;
   final ValueChanged<SessionSummary> onSelectSession;
-  final VoidCallback onChangeWorkspace;
-  final VoidCallback onOpenTimers;
+  final ValueChanged<String> onSelectProject;
+  final VoidCallback onAddOrSwitchWorkspace;
+  final ValueChanged<McpAppTool> onOpenGlobalPlugin;
   final VoidCallback onOpenQuota;
   final VoidCallback onOpenSettings;
   final ValueChanged<String> onCancelTimer;
@@ -31,16 +45,22 @@ class DesktopSidebar extends StatefulWidget {
     required this.status,
     required this.meta,
     required this.sessions,
+    required this.projects,
+    required this.globalPluginApps,
+    required this.activeSurface,
+    this.activeGlobalAppKey,
     required this.loadingSessions,
-    this.collapsed = false,
     this.isDrawer = false,
     required this.activeTimers,
     this.quotaBadgeText,
     required this.onNewConversation,
+    required this.onOpenAutomations,
+    required this.onOpenCustomizations,
     required this.onRefreshSessions,
     required this.onSelectSession,
-    required this.onChangeWorkspace,
-    required this.onOpenTimers,
+    required this.onSelectProject,
+    required this.onAddOrSwitchWorkspace,
+    required this.onOpenGlobalPlugin,
     required this.onOpenQuota,
     required this.onOpenSettings,
     required this.onCancelTimer,
@@ -51,23 +71,10 @@ class DesktopSidebar extends StatefulWidget {
   State<DesktopSidebar> createState() => _DesktopSidebarState();
 }
 
-sealed class _SidebarEntry {
-  const _SidebarEntry();
-}
-
-class _GroupHeaderEntry extends _SidebarEntry {
-  final String label;
-  const _GroupHeaderEntry(this.label);
-}
-
-class _SessionEntry extends _SidebarEntry {
-  final SessionSummary session;
-  const _SessionEntry(this.session);
-}
-
 class _DesktopSidebarState extends State<DesktopSidebar> {
-  String _query = '';
-  bool _searchOpen = false;
+  String _filterQuery = '';
+  bool _filterOpen = false;
+  final Set<String> _collapsedProjects = {};
   Timer? _countdownTicker;
 
   @override
@@ -99,188 +106,155 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
     super.dispose();
   }
 
-  String _shortWorkspace(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty || trimmed == '/') return '/';
-    final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
-    return parts.isEmpty ? trimmed : parts.last;
+  String _shortName(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t == '/') return '/';
+    final parts = t.split('/').where((s) => s.isNotEmpty).toList();
+    return parts.isEmpty ? t : parts.last;
   }
 
-  List<_SidebarEntry> _buildGroupedEntries(List<SessionSummary> list) {
-    final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day);
-    final weekStart = todayStart.subtract(const Duration(days: 7));
-
-    final todayList = <SessionSummary>[];
-    final weekList = <SessionSummary>[];
-    final earlierList = <SessionSummary>[];
-
-    for (final s in list) {
-      final dt = DateTime.tryParse(s.updatedAt)?.toLocal();
-      if (dt == null) {
-        earlierList.add(s);
-      } else if (!dt.isBefore(todayStart)) {
-        todayList.add(s);
-      } else if (!dt.isBefore(weekStart)) {
-        weekList.add(s);
-      } else {
-        earlierList.add(s);
-      }
+  String _normPath(String p) {
+    final trimmed = p.trim();
+    if (trimmed.length > 1 && trimmed.endsWith('/')) {
+      return trimmed.substring(0, trimmed.length - 1);
     }
-
-    final entries = <_SidebarEntry>[];
-    if (todayList.isNotEmpty) {
-      entries.add(const _GroupHeaderEntry('今天'));
-      entries.addAll(todayList.map(_SessionEntry.new));
-    }
-    if (weekList.isNotEmpty) {
-      entries.add(const _GroupHeaderEntry('过去 7 天'));
-      entries.addAll(weekList.map(_SessionEntry.new));
-    }
-    if (earlierList.isNotEmpty) {
-      entries.add(const _GroupHeaderEntry('更早'));
-      entries.addAll(earlierList.map(_SessionEntry.new));
-    }
-    return entries;
+    return trimmed;
   }
 
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
-    final showRail =
-        widget.collapsed && widget.onToggleCollapse != null && !widget.isDrawer;
-
-    return AnimatedContainer(
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-      width: widget.isDrawer ? double.infinity : (showRail ? 64 : 256),
-      margin: widget.isDrawer
-          ? const EdgeInsets.all(10)
-          : const EdgeInsets.fromLTRB(10, 10, 0, 10),
-      decoration: islandDecoration(p, radius: 22),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(22),
-        child: SafeArea(
-          top: true,
-          bottom: true,
-          left: false,
-          right: false,
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 180),
-            switchInCurve: Curves.easeOut,
-            switchOutCurve: Curves.easeIn,
-            child: showRail
-                ? KeyedSubtree(
-                    key: const ValueKey('rail'),
-                    child: _buildRail(p),
-                  )
-                : KeyedSubtree(
-                    key: const ValueKey('expanded'),
-                    child: _buildExpanded(p),
-                  ),
-          ),
-        ),
-      ),
+    final activeWs = _normPath(
+      widget.meta.workspace.isNotEmpty
+          ? widget.meta.workspace
+          : widget.status.workspace,
     );
-  }
 
-  Widget _buildExpanded(PrismPalette p) {
-    final workspacePath = widget.meta.workspace.isNotEmpty
-        ? widget.meta.workspace
-        : widget.status.workspace;
-    final filtered = _query.trim().isEmpty
+    final q = _filterQuery.trim().toLowerCase();
+    final filteredSessions = q.isEmpty
         ? widget.sessions
         : widget.sessions
             .where((s) =>
-                s.title.toLowerCase().contains(_query.toLowerCase()) ||
-                s.sessionId.toLowerCase().contains(_query.toLowerCase()) ||
-                s.cwd.toLowerCase().contains(_query.toLowerCase()))
+                s.title.toLowerCase().contains(q) ||
+                s.sessionId.toLowerCase().contains(q) ||
+                s.cwd.toLowerCase().contains(q))
             .toList();
-    final entries = _buildGroupedEntries(filtered);
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-            // Brand header + search / refresh / collapse or close
+    // Build project list ensuring active workspace is always first
+    final projectMap = <String, ProjectInfo>{};
+    projectMap[activeWs] = ProjectInfo(
+      id: _shortName(activeWs),
+      name: _shortName(activeWs),
+      path: activeWs,
+    );
+    for (final pr in widget.projects) {
+      final np = _normPath(pr.path);
+      if (np.isNotEmpty && !projectMap.containsKey(np)) {
+        projectMap[np] = ProjectInfo(
+          id: pr.id,
+          name: pr.name.isNotEmpty ? pr.name : _shortName(np),
+          path: np,
+        );
+      }
+    }
+
+    final Map<String, List<SessionSummary>> grouped = {
+      for (final k in projectMap.keys) k: <SessionSummary>[],
+    };
+    final List<SessionSummary> otherSessions = [];
+
+    for (final s in filteredSessions) {
+      final scwd = _normPath(s.cwd);
+      if (grouped.containsKey(scwd)) {
+        grouped[scwd]!.add(s);
+      } else if (scwd.isEmpty && grouped.containsKey(activeWs)) {
+        grouped[activeWs]!.add(s);
+      } else {
+        otherSessions.add(s);
+      }
+    }
+
+    return Container(
+      width: widget.isDrawer ? 284 : 248,
+      decoration: BoxDecoration(
+        color: p.sidebar,
+        border: Border(right: BorderSide(color: p.borderEtched, width: 1)),
+      ),
+      child: SafeArea(
+        top: true,
+        bottom: true,
+        left: false,
+        right: false,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            // Compact Brand Header when in drawer or narrow mode
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 12, 10, 8),
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 6),
               child: Row(
                 children: [
-                  const AgyBrandMark(size: 18),
+                  const AgyBrandMark(size: 16),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
-                      'AGY',
+                      'Antigravity',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: flexStyle(
-                        useFlex: true,
-                        fontSize: 15.5,
-                        wght: 650,
-                        rond: 70,
+                      style: TextStyle(
                         color: p.textPrimary,
-                        letterSpacing: 0.2,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: -0.1,
                       ),
                     ),
                   ),
-                  _RailIconButton(
-                    icon: Icons.search_rounded,
-                    tooltip: '搜索历史对话',
-                    active: _searchOpen,
-                    onTap: () => setState(() {
-                      _searchOpen = !_searchOpen;
-                      if (!_searchOpen) _query = '';
-                    }),
-                  ),
-                  _RailIconButton(
+                  _SmallIconBtn(
                     icon: Icons.refresh_rounded,
-                    tooltip: '刷新会话列表',
-                    active: widget.loadingSessions,
+                    tooltip: '刷新会话与项目',
                     onTap: widget.loadingSessions
                         ? null
                         : widget.onRefreshSessions,
                   ),
-                  if (widget.onToggleCollapse != null && !widget.isDrawer)
-                    _RailIconButton(
-                      icon: Icons.menu_open_rounded,
+                  if (widget.isDrawer)
+                    _SmallIconBtn(
+                      icon: Icons.close_rounded,
+                      tooltip: '关闭侧栏',
+                      onTap: () => Navigator.of(context).maybePop(),
+                    )
+                  else if (widget.onToggleCollapse != null)
+                    _SmallIconBtn(
+                      icon: Icons.keyboard_double_arrow_left_rounded,
                       tooltip: '收起侧边栏',
                       onTap: widget.onToggleCollapse,
-                    )
-                  else if (widget.isDrawer)
-                    _RailIconButton(
-                      icon: Icons.close_rounded,
-                      tooltip: '关闭抽屉',
-                      onTap: () => Navigator.of(context).maybePop(),
                     ),
                 ],
               ),
             ),
 
-            // Prominent M3E pill New Conversation CTA
+            // Outlined + New Conversation Button
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
-              child: SpringTap(
-                haptic: true,
-                borderRadius: BorderRadius.circular(999),
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(10),
                 onTap: widget.onNewConversation,
                 child: Container(
-                  height: 40,
-                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
                   decoration: BoxDecoration(
-                    color: p.accent.withAlpha(22),
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: p.accent.withAlpha(75)),
+                    color: p.surface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: p.border),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.add_rounded, size: 19, color: p.accent),
-                      const SizedBox(width: 8),
+                      Icon(Icons.add_rounded, size: 17, color: p.textPrimary),
+                      const SizedBox(width: 9),
                       Text(
-                        '新建对话',
+                        'New Conversation',
                         style: TextStyle(
                           color: p.textPrimary,
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                     ],
@@ -289,509 +263,273 @@ class _DesktopSidebarState extends State<DesktopSidebar> {
               ),
             ),
 
-            // Compact Antigravity 2.0 Surface Shortcuts
+            // Automations & Customizations Navigation Rows
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: p.surfaceElevated,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: p.borderEtched),
-                ),
-                child: Column(
-                  children: [
-                    _SurfaceNavTile(
-                      icon: Icons.folder_outlined,
-                      label: '工作区',
-                      trailingText: _shortWorkspace(workspacePath),
-                      onTap: widget.onChangeWorkspace,
-                    ),
-                    Divider(height: 1, color: p.borderEtched),
-                    _SurfaceNavTile(
-                      icon: Icons.schedule_rounded,
-                      label: '定时任务',
-                      badgeCount: widget.activeTimers.length,
-                      onTap: widget.onOpenTimers,
-                    ),
-                    Divider(height: 1, color: p.borderEtched),
-                    _SurfaceNavTile(
-                      icon: Icons.speed_rounded,
-                      label: '配额与光学瓶',
-                      trailingText: widget.quotaBadgeText,
-                      onTap: widget.onOpenQuota,
-                    ),
-                  ],
-                ),
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              child: Column(
+                children: [
+                  _NavItemRow(
+                    icon: Icons.schedule_rounded,
+                    label: 'Automations',
+                    active: widget.activeSurface == MainSurfaceKind.automations,
+                    badgeCount: widget.activeTimers.length,
+                    onTap: widget.onOpenAutomations,
+                  ),
+                  const SizedBox(height: 2),
+                  _NavItemRow(
+                    icon: Icons.work_outline_rounded,
+                    label: 'Customizations',
+                    active:
+                        widget.activeSurface == MainSurfaceKind.customizations,
+                    onTap: widget.onOpenCustomizations,
+                  ),
+                ],
               ),
             ),
 
-            // Collapsible Search Bar
-            AnimatedSize(
-              duration: const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              child: _searchOpen
-                  ? Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                      child: TextField(
-                        onChanged: (v) => setState(() => _query = v),
-                        style: TextStyle(color: p.textPrimary, fontSize: 12.5),
-                        decoration: InputDecoration(
-                          hintText: '搜索标题或工作区…',
-                          hintStyle: TextStyle(
-                            color: p.placeholder,
-                            fontSize: 12,
-                          ),
-                          prefixIcon: Icon(
-                            Icons.search_rounded,
-                            size: 16,
-                            color: p.textMuted,
-                          ),
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 8,
-                          ),
-                        ),
-                      ),
-                    )
-                  : const SizedBox.shrink(),
-            ),
+            const SizedBox(height: 12),
 
-            // Time-grouped conversation list
-            Expanded(
-              child: entries.isEmpty
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Text(
-                          widget.status.sessionActive
-                              ? (_query.isNotEmpty
-                                  ? '没有匹配的对话'
-                                  : '暂无历史记录\n发送消息即可开启对话')
-                              : '启动 ACP 后将自动加载列表',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            color: p.placeholder,
-                            fontSize: 12,
-                            height: 1.5,
-                          ),
-                        ),
+            // Projects Header
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 0, 8, 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Projects',
+                      style: TextStyle(
+                        color: p.textMuted,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
                       ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
-                      itemCount: entries.length,
-                      itemBuilder: (ctx, i) {
-                        final entry = entries[i];
-                        if (entry is _GroupHeaderEntry) {
-                          return Padding(
-                            padding: EdgeInsets.fromLTRB(
-                              10,
-                              i == 0 ? 4 : 12,
-                              8,
-                              4,
-                            ),
-                            child: Text(
-                              entry.label,
-                              style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          );
-                        }
-                        final s = (entry as _SessionEntry).session;
-                        final active = s.sessionId == widget.meta.sessionId;
-                        return InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          hoverColor: p.selectionWash,
-                          onTap: () => widget.onSelectSession(s),
-                          child: Container(
-                            margin: const EdgeInsets.only(bottom: 2),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 8.5,
-                            ),
-                            decoration: BoxDecoration(
-                              color: active
-                                  ? p.selectionWash
-                                  : Colors.transparent,
-                              borderRadius: BorderRadius.circular(14),
-                              border: active
-                                  ? Border.all(
-                                      color: p.borderEtched,
-                                      width: 0.8,
-                                    )
-                                  : null,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    s.title.isNotEmpty ? s.title : s.sessionId,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: active
-                                          ? p.textPrimary
-                                          : p.textSecondary,
-                                      fontSize: 13,
-                                      fontWeight: active
-                                          ? FontWeight.w600
-                                          : FontWeight.w400,
-                                    ),
-                                  ),
-                                ),
-                                if (active) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    width: 6.5,
-                                    height: 6.5,
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: p.accent,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: p.accent.withAlpha(110),
-                                          blurRadius: 5,
-                                          spreadRadius: 1,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
-                        );
-                      },
                     ),
+                  ),
+                  _SmallIconBtn(
+                    icon: Icons.filter_list_rounded,
+                    tooltip: '筛选对话',
+                    active: _filterOpen,
+                    onTap: () => setState(() {
+                      _filterOpen = !_filterOpen;
+                      if (!_filterOpen) _filterQuery = '';
+                    }),
+                  ),
+                  _SmallIconBtn(
+                    icon: Icons.create_new_folder_outlined,
+                    tooltip: '添加或切换工作区',
+                    onTap: widget.onAddOrSwitchWorkspace,
+                  ),
+                ],
+              ),
             ),
 
-            // Live active timers quick preview (when running)
-            if (widget.activeTimers.isNotEmpty)
+            if (_filterOpen)
               Padding(
                 padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-                child: Container(
-                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
-                  decoration: BoxDecoration(
-                    color: p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(14),
-                    border: Border.all(color: p.accent.withAlpha(70)),
+                child: SizedBox(
+                  height: 32,
+                  child: TextField(
+                    onChanged: (v) => setState(() => _filterQuery = v),
+                    style: TextStyle(color: p.textPrimary, fontSize: 12),
+                    decoration: InputDecoration(
+                      hintText: 'Filter conversations…',
+                      hintStyle: TextStyle(color: p.placeholder, fontSize: 12),
+                      prefixIcon: Icon(Icons.search_rounded,
+                          size: 14, color: p.textMuted),
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(vertical: 6),
+                    ),
                   ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      InkWell(
-                        onTap: widget.onOpenTimers,
+                ),
+              ),
+
+            // Scrollable Projects + Conversations + Plugins List
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(10, 2, 10, 10),
+                children: [
+                  for (final proj in projectMap.values) ...[
+                    _ProjectRow(
+                      name: proj.name,
+                      isActiveWorkspace: proj.path == activeWs,
+                      collapsed: _collapsedProjects.contains(proj.path),
+                      onTap: () {
+                        if (proj.path != activeWs) {
+                          widget.onSelectProject(proj.path);
+                        } else {
+                          setState(() {
+                            if (_collapsedProjects.contains(proj.path)) {
+                              _collapsedProjects.remove(proj.path);
+                            } else {
+                              _collapsedProjects.add(proj.path);
+                            }
+                          });
+                        }
+                      },
+                      onToggleExpand: () => setState(() {
+                        if (_collapsedProjects.contains(proj.path)) {
+                          _collapsedProjects.remove(proj.path);
+                        } else {
+                          _collapsedProjects.add(proj.path);
+                        }
+                      }),
+                    ),
+                    if (!_collapsedProjects.contains(proj.path))
+                      ...grouped[proj.path]!.map(
+                        (s) => _SessionRow(
+                          session: s,
+                          active: widget.activeSurface == MainSurfaceKind.chat &&
+                              s.sessionId == widget.meta.sessionId,
+                          onTap: () => widget.onSelectSession(s),
+                        ),
+                      ),
+                  ],
+                  if (otherSessions.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    _ProjectRow(
+                      name: 'Other Sessions (${otherSessions.length})',
+                      isActiveWorkspace: false,
+                      collapsed: _collapsedProjects.contains('__other__'),
+                      icon: Icons.history_rounded,
+                      onTap: () => setState(() {
+                        if (_collapsedProjects.contains('__other__')) {
+                          _collapsedProjects.remove('__other__');
+                        } else {
+                          _collapsedProjects.add('__other__');
+                        }
+                      }),
+                      onToggleExpand: () => setState(() {
+                        if (_collapsedProjects.contains('__other__')) {
+                          _collapsedProjects.remove('__other__');
+                        } else {
+                          _collapsedProjects.add('__other__');
+                        }
+                      }),
+                    ),
+                    if (!_collapsedProjects.contains('__other__'))
+                      ...otherSessions.map(
+                        (s) => _SessionRow(
+                          session: s,
+                          active: widget.activeSurface == MainSurfaceKind.chat &&
+                              s.sessionId == widget.meta.sessionId,
+                          onTap: () => widget.onSelectSession(s),
+                        ),
+                      ),
+                  ],
+                  if (widget.sessions.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
+                      child: Text(
+                        widget.status.sessionActive
+                            ? 'No conversations yet'
+                            : 'Start ACP to load conversations',
+                        style: TextStyle(color: p.placeholder, fontSize: 11.5),
+                      ),
+                    ),
+
+                  // Global Plugins Section (when enabled plugins expose global UI entrypoints)
+                  if (widget.globalPluginApps.isNotEmpty) ...[
+                    const SizedBox(height: 14),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 0, 6, 4),
+                      child: Text(
+                        'Plugins',
+                        style: TextStyle(
+                          color: p.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                    for (final app in widget.globalPluginApps)
+                      _GlobalPluginRow(
+                        label: app.labelFor('global'),
+                        active: widget.activeSurface ==
+                                MainSurfaceKind.globalPlugin &&
+                            widget.activeGlobalAppKey ==
+                                '${app.serverKey}:${app.toolName}',
+                        onTap: () => widget.onOpenGlobalPlugin(app),
+                      ),
+                  ],
+                ],
+              ),
+            ),
+
+            // Bottom Pinned Footer: Settings + ACP & Quota Pill
+            Container(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 10),
+              decoration: BoxDecoration(
+                border: Border(top: BorderSide(color: p.borderEtched)),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: widget.onOpenSettings,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 7),
                         child: Row(
                           children: [
-                            PulseDot(color: p.accent, pulse: true, size: 6),
-                            const SizedBox(width: 6),
+                            Icon(Icons.settings_outlined,
+                                size: 16, color: p.textSecondary),
+                            const SizedBox(width: 8),
                             Text(
-                              '运行中定时器 (${widget.activeTimers.length})',
+                              'Settings',
                               style: TextStyle(
                                 color: p.textSecondary,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
                               ),
-                            ),
-                            const Spacer(),
-                            Icon(
-                              Icons.chevron_right_rounded,
-                              size: 14,
-                              color: p.textMuted,
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 5),
-                      ...widget.activeTimers.take(2).map((t) {
-                        final label = t.isCron
-                            ? 'CRON ${t.cronExpression}'
-                            : (t.triggered
-                                ? '触发中'
-                                : formatCountdown(t.remaining));
-                        return Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Row(
-                            children: [
-                              Text(
-                                label,
-                                style: TextStyle(
-                                  fontFamily: 'JetBrainsMono',
-                                  color: p.accent,
-                                  fontSize: 10.5,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  t.prompt,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.textPrimary,
-                                    fontSize: 11.5,
-                                  ),
-                                ),
-                              ),
-                              InkWell(
-                                onTap: () => widget.onCancelTimer(t.id),
-                                borderRadius: BorderRadius.circular(999),
-                                child: Padding(
-                                  padding: const EdgeInsets.all(3),
-                                  child: Icon(
-                                    Icons.close_rounded,
-                                    size: 13,
-                                    color: p.textMuted,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      }),
-                    ],
-                  ),
-                ),
-              ),
-
-            // Footer: Settings + ACP connection pulse pill
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
-              child: SpringTap(
-                haptic: true,
-                borderRadius: BorderRadius.circular(999),
-                onTap: widget.onOpenSettings,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.surfaceElevated,
-                    borderRadius: BorderRadius.circular(999),
-                    border: Border.all(color: p.borderEtched),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.tune_rounded,
-                        size: 16,
-                        color: p.textSecondary,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          '外观与空间设置',
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                      PulseDot(
-                        color: widget.status.sessionActive
-                            ? p.success
-                            : (widget.status.agyInstalled
-                                ? p.warning
-                                : p.placeholder),
-                        pulse: widget.status.sessionActive,
-                        size: 6,
-                      ),
-                      const SizedBox(width: 5),
-                      Text(
-                        widget.status.sessionActive ? '已连接' : '待连接',
-                        style: TextStyle(
-                          color: p.textMuted,
-                          fontSize: 10.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-  }
-
-  /// Collapsed 64px Tablet Rail inside floating island.
-  Widget _buildRail(PrismPalette p) {
-    return Column(
-      children: [
-        const SizedBox(height: 12),
-        const AgyBrandMark(size: 20),
-        const SizedBox(height: 10),
-        _RailIconButton(
-          icon: Icons.chevron_right_rounded,
-          tooltip: '展开侧边栏',
-          size: 20,
-          onTap: widget.onToggleCollapse,
-        ),
-        const SizedBox(height: 12),
-        Tooltip(
-          message: '新建对话',
-          child: SpringTap(
-            haptic: true,
-            borderRadius: BorderRadius.circular(999),
-            onTap: widget.onNewConversation,
-            child: Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                color: p.accent.withAlpha(28),
-                shape: BoxShape.circle,
-                border: Border.all(color: p.accent.withAlpha(90)),
-              ),
-              alignment: Alignment.center,
-              child: Icon(Icons.add_rounded, size: 20, color: p.accent),
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            _RailIconButton(
-              icon: Icons.schedule_rounded,
-              tooltip: '定时任务',
-              size: 19,
-              active: widget.activeTimers.isNotEmpty,
-              onTap: widget.onOpenTimers,
-            ),
-            if (widget.activeTimers.isNotEmpty)
-              Positioned(
-                top: -2,
-                right: -2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
-                    vertical: 1,
-                  ),
-                  decoration: BoxDecoration(
-                    color: p.accent,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  child: Text(
-                    '${widget.activeTimers.length}',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 9,
-                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 8),
-        _RailIconButton(
-          icon: Icons.speed_rounded,
-          tooltip: '配额与光学瓶',
-          size: 19,
-          onTap: widget.onOpenQuota,
-        ),
-        const SizedBox(height: 8),
-        _RailIconButton(
-          icon: Icons.folder_outlined,
-          tooltip: '切换工作区',
-          size: 19,
-          onTap: widget.onChangeWorkspace,
-        ),
-        const Spacer(),
-        Padding(
-          padding: const EdgeInsets.only(bottom: 10),
-          child: PulseDot(
-            color: widget.status.sessionActive ? p.success : p.warning,
-            pulse: widget.status.sessionActive,
-            size: 7,
-          ),
-        ),
-        _RailIconButton(
-          icon: Icons.tune_rounded,
-          tooltip: '外观与空间设置',
-          size: 19,
-          onTap: widget.onOpenSettings,
-        ),
-        const SizedBox(height: 12),
-      ],
-    );
-  }
-}
-
-class _SurfaceNavTile extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final String? trailingText;
-  final int badgeCount;
-  final VoidCallback onTap;
-
-  const _SurfaceNavTile({
-    required this.icon,
-    required this.label,
-    this.trailingText,
-    this.badgeCount = 0,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final p = PrismPalette.of(context);
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        child: Row(
-          children: [
-            Icon(icon, size: 16, color: p.accent),
-            const SizedBox(width: 9),
-            Expanded(
-              child: Text(
-                label,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w500,
-                ),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: widget.onOpenQuota,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: p.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: p.borderEtched),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          PulseDot(
+                            color: widget.status.sessionActive
+                                ? p.success
+                                : (widget.status.agyInstalled
+                                    ? p.warning
+                                    : p.placeholder),
+                            pulse: widget.status.sessionActive,
+                            size: 6,
+                          ),
+                          if (widget.quotaBadgeText != null &&
+                              widget.quotaBadgeText!.isNotEmpty) ...[
+                            const SizedBox(width: 5),
+                            Text(
+                              widget.quotaBadgeText!,
+                              style: TextStyle(
+                                fontFamily: 'JetBrainsMono',
+                                color: p.textSecondary,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
-            if (badgeCount > 0)
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: p.accent.withAlpha(32),
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: p.accent.withAlpha(90)),
-                ),
-                child: Text(
-                  '$badgeCount',
-                  style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
-                    color: p.accent,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              )
-            else if (trailingText != null && trailingText!.isNotEmpty)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 96),
-                child: Text(
-                  trailingText!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
-                    color: p.textMuted,
-                    fontSize: 10.5,
-                  ),
-                ),
-              ),
           ],
         ),
       ),
@@ -799,19 +537,17 @@ class _SurfaceNavTile extends StatelessWidget {
   }
 }
 
-class _RailIconButton extends StatelessWidget {
+class _SmallIconBtn extends StatelessWidget {
   final IconData icon;
   final String tooltip;
   final VoidCallback? onTap;
   final bool active;
-  final double size;
 
-  const _RailIconButton({
+  const _SmallIconBtn({
     required this.icon,
     required this.tooltip,
     required this.onTap,
     this.active = false,
-    this.size = 17,
   });
 
   @override
@@ -820,21 +556,263 @@ class _RailIconButton extends StatelessWidget {
     return Tooltip(
       message: tooltip,
       child: InkWell(
+        borderRadius: BorderRadius.circular(6),
         onTap: onTap,
-        borderRadius: BorderRadius.circular(10),
         child: Container(
-          width: 32,
-          height: 32,
+          width: 26,
+          height: 26,
           decoration: BoxDecoration(
-            color: active ? p.selectionWash : Colors.transparent,
-            borderRadius: BorderRadius.circular(10),
+            color: active ? p.surfaceElevated : Colors.transparent,
+            borderRadius: BorderRadius.circular(6),
           ),
           alignment: Alignment.center,
           child: Icon(
             icon,
-            size: size,
-            color: active ? p.accent : p.textMuted,
+            size: 15,
+            color: active ? p.textPrimary : p.textMuted,
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItemRow extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final bool active;
+  final int badgeCount;
+  final VoidCallback onTap;
+
+  const _NavItemRow({
+    required this.icon,
+    required this.label,
+    required this.active,
+    this.badgeCount = 0,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        decoration: BoxDecoration(
+          color: active ? p.surfaceElevated : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          border: active ? Border.all(color: p.borderEtched) : null,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 16,
+              color: active ? p.textPrimary : p.textSecondary,
+            ),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: active ? p.textPrimary : p.textSecondary,
+                  fontSize: 13,
+                  fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                ),
+              ),
+            ),
+            if (badgeCount > 0)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: p.accent.withAlpha(32),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  '$badgeCount',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.accent,
+                    fontSize: 10,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProjectRow extends StatelessWidget {
+  final String name;
+  final bool isActiveWorkspace;
+  final bool collapsed;
+  final IconData icon;
+  final VoidCallback onTap;
+  final VoidCallback onToggleExpand;
+
+  const _ProjectRow({
+    required this.name,
+    required this.isActiveWorkspace,
+    required this.collapsed,
+    this.icon = Icons.folder_outlined,
+    required this.onTap,
+    required this.onToggleExpand,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 15,
+              color: isActiveWorkspace ? p.textPrimary : p.textSecondary,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: isActiveWorkspace ? p.textPrimary : p.textSecondary,
+                  fontSize: 13,
+                  fontWeight:
+                      isActiveWorkspace ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
+            ),
+            GestureDetector(
+              onTap: onToggleExpand,
+              child: Icon(
+                collapsed
+                    ? Icons.keyboard_arrow_right_rounded
+                    : Icons.keyboard_arrow_down_rounded,
+                size: 15,
+                color: p.textMuted,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SessionRow extends StatelessWidget {
+  final SessionSummary session;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _SessionRow({
+    required this.session,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(left: 8, bottom: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? p.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.chat_bubble_outline_rounded,
+              size: 13.5,
+              color: active ? p.textPrimary : p.textMuted,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                session.title.isNotEmpty ? session.title : session.sessionId,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: active ? p.textPrimary : p.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GlobalPluginRow extends StatelessWidget {
+  final String label;
+  final bool active;
+  final VoidCallback onTap;
+
+  const _GlobalPluginRow({
+    required this.label,
+    required this.active,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    return InkWell(
+      borderRadius: BorderRadius.circular(8),
+      onTap: onTap,
+      child: Container(
+        margin: const EdgeInsets.only(bottom: 2),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? p.surfaceHover : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 18,
+              height: 18,
+              decoration: BoxDecoration(
+                color: p.accent.withAlpha(32),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              alignment: Alignment.center,
+              child: Icon(Icons.widgets_outlined, size: 12, color: p.accent),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: active ? p.textPrimary : p.textSecondary,
+                  fontSize: 12.5,
+                  fontWeight: active ? FontWeight.w500 : FontWeight.w400,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );

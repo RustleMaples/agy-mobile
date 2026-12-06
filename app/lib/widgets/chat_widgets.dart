@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -5,9 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
+import '../core_client.dart';
 import '../models/chat_models.dart';
+import '../models/plugin_models.dart';
 import '../theme/prism_theme.dart';
 import 'm3e_widgets.dart';
+import 'mcp_app_webview.dart';
 
 void showImageLightbox(BuildContext context, Uint8List bytes) {
   showDialog<void>(
@@ -141,6 +145,18 @@ class MessageBubble extends StatefulWidget {
   final ValueChanged<ToolCallItem> onInspectTool;
   final double maxProseWidth;
   final double verticalPadding;
+  final CoreClient? client;
+  final List<McpAppTool> mcpApps;
+  final List<MarketplacePlugin> marketplace;
+  final ValueChanged<String>? onQuoteText;
+  final ValueChanged<String>? onTapLink;
+  final ValueChanged<McpAppTool>? onOpenMcpAppInSidePanel;
+  final void Function(String text, {bool startNew})? onMcpSendMessage;
+  final void Function(String label, String text)? onMcpUpdateModelContext;
+  final ValueChanged<String>? onMcpOpenUrl;
+  final ValueChanged<String>? onMcpOpenFileUri;
+  final ValueChanged<String>? onInstallPluginSpec;
+  final ValueChanged<String>? onOpenPluginDetail;
 
   const MessageBubble({
     super.key,
@@ -148,6 +164,18 @@ class MessageBubble extends StatefulWidget {
     required this.onInspectTool,
     this.maxProseWidth = 760,
     this.verticalPadding = 7,
+    this.client,
+    this.mcpApps = const [],
+    this.marketplace = const [],
+    this.onQuoteText,
+    this.onTapLink,
+    this.onOpenMcpAppInSidePanel,
+    this.onMcpSendMessage,
+    this.onMcpUpdateModelContext,
+    this.onMcpOpenUrl,
+    this.onMcpOpenFileUri,
+    this.onInstallPluginSpec,
+    this.onOpenPluginDetail,
   });
 
   @override
@@ -331,13 +359,8 @@ class _MessageBubbleState extends State<MessageBubble> {
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
           decoration: BoxDecoration(
             color: p.userBubble,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(20),
-              topRight: Radius.circular(8),
-              bottomLeft: Radius.circular(20),
-              bottomRight: Radius.circular(20),
-            ),
-            border: Border.all(color: p.borderEtched),
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p.border),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -537,6 +560,7 @@ class _MessageBubbleState extends State<MessageBubble> {
         foldProse ? '${m.text.substring(0, _foldThreshold)}\n\n…' : m.text;
 
     final hasProcess = m.thought.isNotEmpty || m.toolCalls.isNotEmpty;
+    final matchedApps = _matchMcpApps(m.toolCalls);
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
@@ -553,23 +577,29 @@ class _MessageBubbleState extends State<MessageBubble> {
               isStreaming: m.isStreaming,
               onInspectTool: widget.onInspectTool,
             ),
+          for (final match in matchedApps)
+            if (match.app.hasAuxPane)
+              _buildAuxPaneOpenedPill(p, match.app)
+            else if (match.app.isInlineEligible && widget.client != null)
+              McpAppWebView(
+                client: widget.client!,
+                tool: match.app,
+                mode: McpAppSurfaceMode.inline,
+                initialArgs: _tryDecodeMap(match.tool.rawInputPreview),
+                initialResult: _tryDecodeResult(match.tool.rawOutputPreview),
+                onSendMessage: widget.onMcpSendMessage,
+                onUpdateModelContext: widget.onMcpUpdateModelContext,
+                onOpenUrl: widget.onMcpOpenUrl,
+                onOpenFileUri: widget.onMcpOpenFileUri,
+                onOpenInSidePanel: widget.onOpenMcpAppInSidePanel != null
+                    ? () => widget.onOpenMcpAppInSidePanel!(match.app)
+                    : null,
+              ),
 
           // Editorial borderless Markdown prose + Obsidian Prism fenced Code Cards
           if (visibleText.isNotEmpty) ...[
             if (hasProcess) const SizedBox(height: 6),
-            SelectionArea(
-              child: MarkdownBody(
-                data: visibleText,
-                selectable: false,
-                styleSheet: mdStyle,
-                builders: {
-                  'pre': PrismCodeBlockBuilder(
-                    palette: p,
-                    onCopy: (code) => _copyText(code, '已复制代码块'),
-                  ),
-                },
-              ),
-            ),
+            _buildMarkdownAndPluginCards(p, visibleText, mdStyle),
             if (m.text.length > _foldThreshold && !m.isStreaming)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
@@ -620,6 +650,24 @@ class _MessageBubbleState extends State<MessageBubble> {
                           tooltip: '复制回复',
                           onCopy: () => _copyText(m.text, '已复制完整回复'),
                         ),
+                        if (widget.onQuoteText != null) ...[
+                          const SizedBox(width: 4),
+                          Tooltip(
+                            message: '引用到输入框',
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () => widget.onQuoteText!(m.text),
+                              child: Padding(
+                                padding: const EdgeInsets.all(4),
+                                child: Icon(
+                                  Icons.format_quote_outlined,
+                                  size: 15,
+                                  color: p.textMuted,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
@@ -650,6 +698,206 @@ class _MessageBubbleState extends State<MessageBubble> {
           ],
         ],
       ),
+    );
+  }
+
+  List<({ToolCallItem tool, McpAppTool app})> _matchMcpApps(
+      List<ToolCallItem> toolCalls) {
+    if (widget.mcpApps.isEmpty || toolCalls.isEmpty) return const [];
+    final matched = <({ToolCallItem tool, McpAppTool app})>[];
+    final seenAppKeys = <String>{};
+    for (final t in toolCalls) {
+      final hay = '${t.title} ${t.id} ${t.kind ?? ''}'.toLowerCase();
+      for (final app in widget.mcpApps) {
+        final tn = app.toolName.toLowerCase();
+        if (tn.isNotEmpty && hay.contains(tn)) {
+          final key = '${app.serverKey}:$tn:${t.id}';
+          if (!seenAppKeys.contains(key)) {
+            seenAppKeys.add(key);
+            matched.add((tool: t, app: app));
+          }
+        }
+      }
+    }
+    return matched;
+  }
+
+  Map<String, dynamic>? _tryDecodeMap(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final d = jsonDecode(raw);
+      if (d is Map) return Map<String, dynamic>.from(d);
+    } catch (_) {}
+    return null;
+  }
+
+  Map<String, dynamic>? _tryDecodeResult(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    try {
+      final d = jsonDecode(raw);
+      if (d is Map) return Map<String, dynamic>.from(d);
+    } catch (_) {}
+    return {
+      'content': [
+        {'type': 'text', 'text': raw}
+      ],
+    };
+  }
+
+  Widget _buildAuxPaneOpenedPill(PrismPalette p, McpAppTool app) {
+    final label = app.labelFor('aux_pane');
+    return Padding(
+      padding: const EdgeInsets.only(top: 6, bottom: 2),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(8),
+        onTap: widget.onOpenMcpAppInSidePanel != null
+            ? () => widget.onOpenMcpAppInSidePanel!(app)
+            : null,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: p.surface,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: p.borderEtched),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.view_sidebar_outlined, size: 14, color: p.textSecondary),
+              const SizedBox(width: 6),
+              Container(
+                width: 6,
+                height: 6,
+                decoration: BoxDecoration(
+                  color: p.success,
+                  shape: BoxShape.circle,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                'Opened $label',
+                style: TextStyle(color: p.textPrimary, fontSize: 12.5),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: p.surfaceElevated,
+                  borderRadius: BorderRadius.circular(5),
+                ),
+                child: Text(
+                  'aux_pane',
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.textMuted,
+                    fontSize: 10.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMarkdownAndPluginCards(
+    PrismPalette p,
+    String text,
+    MarkdownStyleSheet mdStyle,
+  ) {
+    final tagRe = RegExp(
+      r'<plugin-card\s+[^>]*catalog-id="([^"]+)"[^>]*>(?:</plugin-card>)?',
+      caseSensitive: false,
+    );
+    final matches = tagRe.allMatches(text).toList();
+    if (matches.isEmpty) {
+      return SelectionArea(
+        child: MarkdownBody(
+          data: text,
+          selectable: false,
+          styleSheet: mdStyle,
+          onTapLink: (_, href, __) {
+            if (href != null) widget.onTapLink?.call(href);
+          },
+          builders: {
+            'pre': PrismCodeBlockBuilder(
+              palette: p,
+              onCopy: (code) => _copyText(code, '已复制代码块'),
+            ),
+          },
+        ),
+      );
+    }
+
+    final children = <Widget>[];
+    var cursor = 0;
+    for (final m in matches) {
+      if (m.start > cursor) {
+        final seg = text.substring(cursor, m.start).trim();
+        if (seg.isNotEmpty) {
+          children.add(
+            SelectionArea(
+              child: MarkdownBody(
+                data: seg,
+                selectable: false,
+                styleSheet: mdStyle,
+                onTapLink: (_, href, __) {
+                  if (href != null) widget.onTapLink?.call(href);
+                },
+                builders: {
+                  'pre': PrismCodeBlockBuilder(
+                    palette: p,
+                    onCopy: (code) => _copyText(code, '已复制代码块'),
+                  ),
+                },
+              ),
+            ),
+          );
+        }
+      }
+      final catId = m.group(1)!.trim();
+      final mp = widget.marketplace
+          .where((x) =>
+              x.id == catId ||
+              x.installSpec == catId ||
+              catId.endsWith('/${x.id}'))
+          .firstOrNull;
+      children.add(_InlineMarketplaceCard(
+        catalogId: catId,
+        plugin: mp,
+        onInstall: widget.onInstallPluginSpec,
+        onDetails: widget.onOpenPluginDetail,
+      ));
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      final tail = text.substring(cursor).trim();
+      if (tail.isNotEmpty) {
+        children.add(
+          SelectionArea(
+            child: MarkdownBody(
+              data: tail,
+              selectable: false,
+              styleSheet: mdStyle,
+              onTapLink: (_, href, __) {
+                if (href != null) widget.onTapLink?.call(href);
+              },
+              builders: {
+                'pre': PrismCodeBlockBuilder(
+                  palette: p,
+                  onCopy: (code) => _copyText(code, '已复制代码块'),
+                ),
+              },
+            ),
+          ),
+        );
+      }
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
     );
   }
 
@@ -1768,4 +2016,91 @@ String _fmtTurnDuration(Duration d) {
   final mins = secs ~/ 60;
   final rem = secs % 60;
   return '$mins 分 ${rem.toString().padLeft(2, '0')} 秒';
+}
+
+class _InlineMarketplaceCard extends StatelessWidget {
+  final String catalogId;
+  final MarketplacePlugin? plugin;
+  final ValueChanged<String>? onInstall;
+  final ValueChanged<String>? onDetails;
+
+  const _InlineMarketplaceCard({
+    required this.catalogId,
+    this.plugin,
+    this.onInstall,
+    this.onDetails,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final name = plugin?.name ?? catalogId;
+    final desc = plugin?.description ?? 'Antigravity Marketplace Plugin';
+    final spec = plugin?.installSpec ?? catalogId;
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: p.accent.withAlpha(28),
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: Icon(Icons.extension_outlined, size: 18, color: p.accent),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: TextStyle(
+                    color: p.textPrimary,
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  desc,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(color: p.textMuted, fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          if (onDetails != null)
+            OutlinedButton(
+              onPressed: () => onDetails!(plugin?.id ?? catalogId),
+              style: OutlinedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('Details', style: TextStyle(fontSize: 12)),
+            ),
+          const SizedBox(width: 6),
+          if (onInstall != null)
+            ElevatedButton(
+              onPressed: () => onInstall!(spec),
+              style: ElevatedButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+              ),
+              child: const Text('Install', style: TextStyle(fontSize: 12)),
+            ),
+        ],
+      ),
+    );
+  }
 }

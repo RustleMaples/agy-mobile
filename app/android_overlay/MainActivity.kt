@@ -1,6 +1,8 @@
 package io.agymobile.agy_mobile
 
+import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.view.Display
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
@@ -11,14 +13,42 @@ class MainActivity : FlutterActivity() {
     private val channelName = "agy.mobile/core"
     private var refreshRateMode: String = "auto"
     private var frameActive: Boolean = false
+    private var methodChannel: MethodChannel? = null
+    private var initialDeepLink: String? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val uri = intent?.dataString
+        if (!uri.isNullOrEmpty() && uri.startsWith("antigravity://")) {
+            initialDeepLink = uri
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val uri = intent.dataString
+        if (!uri.isNullOrEmpty() && uri.startsWith("antigravity://")) {
+            initialDeepLink = uri
+            runOnUiThread {
+                methodChannel?.invokeMethod("onDeepLink", uri)
+            }
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler { call, result ->
+        val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        methodChannel = ch
+        ch.setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getNativeLibDir" -> result.success(applicationInfo.nativeLibraryDir)
                     "getAppFilesDir" -> result.success(applicationContext.filesDir.absolutePath)
+                    "getInitialDeepLink" -> {
+                        val link = initialDeepLink
+                        initialDeepLink = null
+                        result.success(link)
+                    }
                     "setKeepScreenOn" -> {
                         val enabled = call.argument<Boolean>("enabled") ?: false
                         runOnUiThread {

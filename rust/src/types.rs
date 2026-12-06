@@ -214,3 +214,249 @@ pub struct SessionLoadSnapshot {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_tokens: Option<u64>,
 }
+
+// --- Customizations, Plugins, Marketplace & Sidecar Types ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSkillInfo {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+    #[serde(default)]
+    pub disable_slash_command: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginRuleInfo {
+    pub name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginAgentInfo {
+    pub name: String,
+    pub description: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginMcpServerInfo {
+    pub key: String,
+    pub server_name: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub env_keys: Vec<String>,
+    #[serde(default)]
+    pub missing_env_keys: Vec<String>,
+    #[serde(default)]
+    pub requires_auth: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SidecarViewInfo {
+    pub path: String,
+    pub entrypoint: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PluginSidecarInfo {
+    pub id: String,
+    pub sidecar_dir: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub has_web_ui: bool,
+    #[serde(default)]
+    pub views: Vec<SidecarViewInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InstalledPluginInfo {
+    pub dir: String,
+    pub name: String,
+    pub display_name: String,
+    #[serde(default)]
+    pub description: String,
+    pub path: String,
+    pub scope: String, // "builtin" | "global" | "workspace"
+    pub enabled: bool,
+    #[serde(default)]
+    pub disabled_by_default: bool,
+    #[serde(default)]
+    pub logo_data_uri: String,
+    #[serde(default)]
+    pub readme: String,
+    #[serde(default)]
+    pub suggested_prompts: Vec<String>,
+    #[serde(default)]
+    pub skills: Vec<PluginSkillInfo>,
+    #[serde(default)]
+    pub rules: Vec<PluginRuleInfo>,
+    #[serde(default)]
+    pub agents: Vec<PluginAgentInfo>,
+    #[serde(default)]
+    pub has_hooks: bool,
+    #[serde(default)]
+    pub mcp_servers: Vec<PluginMcpServerInfo>,
+    #[serde(default)]
+    pub sidecars: Vec<PluginSidecarInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StandaloneSkillInfo {
+    pub name: String,
+    pub description: String,
+    pub scope: String, // "builtin" | "global" | "workspace" | "plugin"
+    #[serde(default)]
+    pub plugin_name: String,
+    pub path: String,
+    #[serde(default)]
+    pub disable_slash_command: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StandaloneRuleInfo {
+    pub name: String,
+    pub scope: String,
+    #[serde(default)]
+    pub plugin_name: String,
+    pub path: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StandaloneMcpInfo {
+    pub name: String,
+    #[serde(default)]
+    pub command: String,
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub disabled: bool,
+    #[serde(default)]
+    pub env_keys: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct CustomizationsSnapshot {
+    #[serde(default)]
+    pub plugins: Vec<InstalledPluginInfo>,
+    #[serde(default)]
+    pub skills: Vec<StandaloneSkillInfo>,
+    #[serde(default)]
+    pub rules: Vec<StandaloneRuleInfo>,
+    #[serde(default)]
+    pub mcp_servers: Vec<StandaloneMcpInfo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MarketplacePluginInfo {
+    pub id: String,
+    pub marketplace: String,
+    pub install_spec: String,
+    pub name: String,
+    #[serde(default)]
+    pub publisher: String,
+    #[serde(default)]
+    pub shelf: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub logo_url: String,
+    #[serde(default)]
+    pub guide_url: String,
+}
+
+// --- MCP Apps Types ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpAppEntrypointInfo {
+    pub entrypoint_type: String, // "aux_pane" | "global" | "file"
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub extensions: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpAppToolInfo {
+    pub server_key: String,
+    #[serde(default)]
+    pub plugin_dir: String,
+    pub tool_name: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub description: String,
+    pub resource_uri: String,
+    #[serde(default)]
+    pub visibility: Vec<String>,
+    #[serde(default)]
+    pub entrypoints: Vec<McpAppEntrypointInfo>,
+}
+
+// --- Workspace & Side Panel Types ---
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceFileEntry {
+    pub name: String,
+    pub path: String,
+    pub is_dir: bool,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub ext: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct GitFileDiff {
+    pub path: String,
+    pub status: String,
+    pub added: usize,
+    pub deleted: usize,
+    pub diff: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GitReviewSummary {
+    pub is_git_repo: bool,
+    #[serde(default)]
+    pub branch: String,
+    #[serde(default)]
+    pub total_added: usize,
+    #[serde(default)]
+    pub total_deleted: usize,
+    #[serde(default)]
+    pub files: Vec<GitFileDiff>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ArtifactInfo {
+    pub id: String,
+    pub title: String,
+    pub filename: String,
+    pub path: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub size: u64,
+    #[serde(default)]
+    pub updated_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectInfo {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+}

@@ -10,20 +10,25 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core_client.dart';
 import 'models/chat_models.dart';
+import 'models/plugin_models.dart';
+import 'pages/customizations_page.dart';
 import 'pages/settings_page.dart';
 import 'services/attachment_cache.dart';
 import 'services/refresh_rate.dart';
 import 'theme/prism_theme.dart';
-import 'widgets/auxiliary_pane.dart';
 import 'widgets/chat_widgets.dart';
-import 'widgets/composer_dock.dart';
+import 'widgets/command_palette.dart';
 import 'widgets/context_vial.dart';
+import 'widgets/desktop_composer.dart';
 import 'widgets/desktop_sidebar.dart';
 import 'widgets/m3e_widgets.dart';
+import 'widgets/mcp_app_webview.dart';
+import 'widgets/overview_panel.dart';
 import 'widgets/periodic_model_picker.dart';
 import 'widgets/pixel_mascots.dart';
-import 'widgets/step_tracker_bar.dart';
+import 'widgets/side_panel.dart';
 import 'widgets/studio_home.dart';
+import 'widgets/timer_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -92,7 +97,7 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
             : ThemeMode.light);
 
     return MaterialApp(
-      title: 'AGY Mobile',
+      title: 'Antigravity',
       debugShowCheckedModeBanner: false,
       themeMode: themeMode,
       theme: buildPrismTheme(lightPalette, _appFont),
@@ -135,12 +140,12 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   final ValueNotifier<int> _auxRevision = ValueNotifier<int>(0);
   final ValueNotifier<int> _liveClockTick = ValueNotifier<int>(0);
   final ValueNotifier<bool> _showScrollToBottom = ValueNotifier<bool>(false);
-  final ValueNotifier<double> _scrolledUnder = ValueNotifier<double>(0.0);
 
   StreamSubscription<Map<String, dynamic>>? _sub;
+  StreamSubscription<String>? _deepLinkSub;
   Timer? _flushTimer;
   Timer? _clockTicker;
-  Timer? _happyTimer;
+  Timer? _mentionDebounce;
 
   final StringBuffer _pendingTextBuf = StringBuffer();
   final StringBuffer _pendingThoughtBuf = StringBuffer();
@@ -152,8 +157,44 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   List<QuotaItem> _quota = const [];
   final List<ChatMessage> _messages = [];
   final List<PendingAttachment> _attachments = [];
+  final List<AttachedAppContext> _attachedAppContexts = [];
   final List<ActiveScheduleTimer> _activeTimers = [];
   final List<String> _logs = [];
+
+  // Desktop surfaces, plugins, MCP Apps & side panel state
+  MainSurfaceKind _activeSurface = MainSurfaceKind.chat;
+  CustomizationsData _customizations = const CustomizationsData();
+  List<MarketplacePlugin> _marketplace = const [];
+  List<McpAppTool> _mcpApps = const [];
+  List<ProjectInfo> _projects = const [];
+  List<ArtifactItem> _artifacts = const [];
+  GitReviewData? _gitReview;
+  bool _loadingCustomizations = false;
+  bool _loadingMarketplace = false;
+  bool _pendingAcpReload = false;
+  int _customizationsInitialTab = 1;
+  String? _customizationsTargetPlugin;
+  McpAppTool? _activeGlobalPlugin;
+
+  bool _overviewOpen = false;
+  OverviewSectionPrefs _overviewPrefs = const OverviewSectionPrefs();
+
+  final List<SidePanelTab> _sideTabs = [];
+  int _sideTabIndex = 0;
+  bool _sidePanelOpen = false;
+  bool _sidePanelMaximized = false;
+  int _sideTabSeq = 0;
+  final Set<String> _autoOpenedToolIds = {};
+
+  // Navigation history across sessions
+  final List<SessionSummary> _navBackStack = [];
+  final List<SessionSummary> _navForwardStack = [];
+
+  // Composer autocomplete
+  bool _showSlashMenu = false;
+  bool _showMentionMenu = false;
+  String _mentionQuery = '';
+  List<WorkspaceFileEntry> _mentionFiles = const [];
 
   PendingPermission? _pendingPermission;
   String? _loginUrl;
@@ -165,7 +206,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   bool _skipPermissions = false;
 
   bool _isStreaming = false;
-  bool _isHappy = false;
   bool _appPaused = false;
   bool _keepScreenAwake = true;
   bool _lastScreenOn = false;
@@ -173,15 +213,10 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   bool _loadingHistory = false;
   bool _loadingQuota = false;
   bool _sidebarCollapsed = false;
-  bool _showAuxPane = false;
-  int _auxTab = 0;
-  bool _showMascots = true;
+  bool _showMascots = false;
   PixelMascotStyle _mascotStyle = PixelMascotStyle.bugdroid;
   RefreshRateMode _refreshRateMode = RefreshRateMode.auto;
   String _chatDensity = 'comfortable';
-  bool _showSlashMenu = false;
-  bool _stepsMinimizedByUser = false;
-  bool _stepsOrbExpanded = false;
 
   bool get _isPlanFinished =>
       _plan.isNotEmpty &&
@@ -202,17 +237,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             return st == 'in_progress' || st == 'running' || st == 'active';
           })) &&
       !_isPlanFinished;
-
-  MascotMood get _mascotMood {
-    if (_isStreaming) {
-      final hasRunningTool = _messages.isNotEmpty &&
-          _messages.last.role == 'agent' &&
-          _messages.last.toolCalls.any((t) => !t.isCompleted && !t.isFailed);
-      return hasRunningTool ? MascotMood.working : MascotMood.thinking;
-    }
-    if (_isHappy) return MascotMood.happy;
-    return MascotMood.idle;
-  }
 
   DateTime? _phaseStartedAt;
   DateTime? _turnStartedAt;
@@ -317,12 +341,13 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     WidgetsBinding.instance.removeObserver(this);
     _flushTimer?.cancel();
     _clockTicker?.cancel();
-    _happyTimer?.cancel();
+    _mentionDebounce?.cancel();
     for (final t in _activeTimers) {
       t.localTimer?.cancel();
     }
     _client.setKeepScreenOn(false);
     _sub?.cancel();
+    _deepLinkSub?.cancel();
     _scrollCtrl.removeListener(_onScroll);
     _promptCtrl.dispose();
     _promptFocus.dispose();
@@ -330,7 +355,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     _auxRevision.dispose();
     _liveClockTick.dispose();
     _showScrollToBottom.dispose();
-    _scrolledUnder.dispose();
     _client.dispose();
     super.dispose();
   }
@@ -341,14 +365,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     if (want == _lastScreenOn) return;
     _lastScreenOn = want;
     _client.setKeepScreenOn(want);
-  }
-
-  void _triggerHappyBurst() {
-    _happyTimer?.cancel();
-    _isHappy = true;
-    _happyTimer = Timer(const Duration(milliseconds: 2400), () {
-      if (mounted) setState(() => _isHappy = false);
-    });
   }
 
   void _notifyAux() {
@@ -363,38 +379,79 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     if (show != _showScrollToBottom.value) {
       _showScrollToBottom.value = show;
     }
-    final nextUnder = _messages.isEmpty ? 0.0 : (offset / 24.0).clamp(0.0, 1.0);
-    if ((nextUnder - _scrolledUnder.value).abs() > 0.04) {
-      _scrolledUnder.value = nextUnder;
-    }
   }
 
   void _onPromptChanged() {
     final text = _promptCtrl.text;
-    final shouldShow = text.startsWith('/') && !text.contains(' ');
+    final shouldShowSlash = text.startsWith('/') && !text.contains(' ');
     final hasDraft = text.trim().isNotEmpty;
-    if (shouldShow != _showSlashMenu || hasDraft != _hasDraftText) {
+
+    bool shouldShowMention = false;
+    String nextMentionQuery = '';
+    final cursor = _promptCtrl.selection.baseOffset;
+    final prefix = (cursor >= 0 && cursor <= text.length)
+        ? text.substring(0, cursor)
+        : text;
+    final mentionMatch = RegExp(r'(?:^|\s)@([^\s]*)$').firstMatch(prefix);
+    if (!shouldShowSlash && mentionMatch != null) {
+      shouldShowMention = true;
+      nextMentionQuery = mentionMatch.group(1) ?? '';
+    }
+
+    if (shouldShowSlash != _showSlashMenu ||
+        shouldShowMention != _showMentionMenu ||
+        nextMentionQuery != _mentionQuery ||
+        hasDraft != _hasDraftText) {
       setState(() {
-        _showSlashMenu = shouldShow;
+        _showSlashMenu = shouldShowSlash;
+        _showMentionMenu = shouldShowMention;
+        _mentionQuery = nextMentionQuery;
         _hasDraftText = hasDraft;
+      });
+    }
+
+    if (shouldShowMention) {
+      _mentionDebounce?.cancel();
+      _mentionDebounce = Timer(const Duration(milliseconds: 180), () async {
+        try {
+          final files = await _client.listWorkspaceFiles(
+            dir: _workspace,
+            query: nextMentionQuery,
+          );
+          if (mounted) setState(() => _mentionFiles = files);
+        } catch (_) {}
       });
     }
   }
 
   Future<void> _init() async {
+    _client.bindNativeCallbacks();
     _sub = _client.events.listen(_handleEvent);
+    _deepLinkSub = _client.deepLinks.listen(_handleUriLink);
+
     final boot = await Future.wait<dynamic>([
       SharedPreferences.getInstance(),
       _client.startDaemon(),
+      CoreClient.getInitialDeepLink(),
     ]);
     final prefs = boot[0] as SharedPreferences;
+    final initialLink = boot[2] as String?;
+
     _workspace = prefs.getString('workspace') ?? '/sdcard';
     _skipPermissions = prefs.getBool('skip_permissions') ?? false;
     _savedModel = prefs.getString('saved_model');
     _savedMode = prefs.getString('saved_mode');
     _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
-    _showMascots = prefs.getBool('show_mascots') ?? true;
+    _showMascots = prefs.getBool('show_mascots') ?? false;
     _keepScreenAwake = prefs.getBool('keep_screen_awake') ?? true;
+    _overviewPrefs = OverviewSectionPrefs(
+      showArtifacts: prefs.getBool('ov_artifacts') ?? true,
+      showSteps: prefs.getBool('ov_steps') ?? true,
+      showModifiedFiles: prefs.getBool('ov_modified') ?? false,
+      showBackgroundTasks: prefs.getBool('ov_tasks') ?? true,
+      showUploads: prefs.getBool('ov_uploads') ?? false,
+    );
+
     final styleStr = prefs.getString('mascot_style');
     if (styleStr != null) {
       _mascotStyle = PixelMascotStyle.values.firstWhere(
@@ -423,6 +480,13 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       }
     } else if (_status.agyInstalled) {
       await _startAcpSession(silent: true);
+    }
+
+    unawaited(_refreshCustomizationsAndApps());
+    unawaited(_refreshWorkspaceMeta());
+
+    if (initialLink != null && initialLink.isNotEmpty) {
+      _handleUriLink(initialLink);
     }
   }
 
@@ -478,6 +542,65 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     }
   }
 
+  Future<void> _refreshCustomizationsAndApps() async {
+    if (!_status.rootfsInstalled || !_status.chrootMounted) return;
+    if (_loadingCustomizations) return;
+    setState(() {
+      _loadingCustomizations = true;
+      _loadingMarketplace = _marketplace.isEmpty;
+    });
+    try {
+      final cust = await _client.getCustomizations(workspace: _workspace);
+      if (mounted) setState(() => _customizations = cust);
+    } catch (e) {
+      _appendLog('[customizations error] $e');
+    } finally {
+      if (mounted) setState(() => _loadingCustomizations = false);
+    }
+
+    // Fetch Marketplace + MCP Apps in parallel without blocking customizations
+    unawaited(() async {
+      try {
+        final mp = await _client.getMarketplace();
+        if (mounted) setState(() => _marketplace = mp);
+      } catch (_) {} finally {
+        if (mounted) setState(() => _loadingMarketplace = false);
+      }
+    }());
+
+    unawaited(() async {
+      try {
+        final apps = await _client.discoverMcpApps(workspace: _workspace);
+        if (mounted) setState(() => _mcpApps = apps);
+      } catch (_) {}
+    }());
+  }
+
+  Future<void> _refreshWorkspaceMeta() async {
+    if (!_status.rootfsInstalled || !_status.chrootMounted) return;
+    unawaited(() async {
+      try {
+        final pr = await _client.listProjects();
+        if (mounted) setState(() => _projects = pr);
+      } catch (_) {}
+    }());
+    unawaited(() async {
+      try {
+        final git = await _client.getGitReview(workspace: _workspace);
+        if (mounted) setState(() => _gitReview = git);
+      } catch (_) {}
+    }());
+    final sid = _meta.sessionId;
+    if (sid.isNotEmpty) {
+      unawaited(() async {
+        try {
+          final arts = await _client.listArtifacts(sessionId: sid);
+          if (mounted) setState(() => _artifacts = arts);
+        } catch (_) {}
+      }());
+    }
+  }
+
   Future<bool> _confirmInterruptIfNeeded(String actionLabel) async {
     if (!_isStreaming && _activeTimers.isEmpty) return true;
     final reasons = <String>[];
@@ -524,7 +647,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       );
       if (!mounted) return;
       _showScrollToBottom.value = false;
-      _scrolledUnder.value = 0.0;
       setState(() {
         _meta = meta;
         _status = _status.copyWith(
@@ -535,11 +657,10 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         );
         _messages.clear();
         _plan = const [];
-        _stepsMinimizedByUser = false;
-        _stepsOrbExpanded = false;
-        _showAuxPane = false;
+        _artifacts = const [];
         _queuedPrompt = null;
         _turnStartedAt = null;
+        _pendingAcpReload = false;
         _clearAllTimers();
         _clearSessionTelemetry();
         _hiddenHistoryCount = null;
@@ -550,12 +671,20 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       await _applySavedModelAndMode(meta);
       unawaited(_refreshSessions());
       unawaited(_refreshQuota());
+      unawaited(_refreshCustomizationsAndApps());
+      unawaited(_refreshWorkspaceMeta());
     } catch (e) {
       _appendLog('[start session failed] $e');
       if (!silent && mounted) {
         _showSnack('启动 ACP 失败: $e');
       }
     }
+  }
+
+  Future<void> _reloadAcpSession() async {
+    if (!await _confirmInterruptIfNeeded('重载 ACP 会话')) return;
+    await _startAcpSession();
+    if (mounted) _showSnack('已重载 ACP 会话并应用最新插件/MCP 配置');
   }
 
   Future<void> _applySavedModelAndMode(SessionMeta meta) async {
@@ -588,6 +717,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   }
 
   Future<void> _newConversation() async {
+    setState(() => _activeSurface = MainSurfaceKind.chat);
     if (!_status.sessionActive) {
       await _startAcpSession();
       return;
@@ -597,14 +727,11 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       final meta = await _client.newSession(workspace: _workspace);
       if (!mounted) return;
       _showScrollToBottom.value = false;
-      _scrolledUnder.value = 0.0;
       setState(() {
         _meta = meta;
         _messages.clear();
         _plan = const [];
-        _stepsMinimizedByUser = false;
-        _stepsOrbExpanded = false;
-        _showAuxPane = false;
+        _artifacts = const [];
         _queuedPrompt = null;
         _turnStartedAt = null;
         _clearAllTimers();
@@ -617,15 +744,31 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       });
       _notifyAux();
       unawaited(_refreshSessions());
+      unawaited(_refreshWorkspaceMeta());
     } catch (e) {
       _showSnack('新建对话失败: $e');
     }
   }
 
-  Future<void> _loadConversation(SessionSummary summary) async {
+  Future<void> _loadConversation(
+    SessionSummary summary, {
+    bool recordHistory = true,
+  }) async {
+    setState(() => _activeSurface = MainSurfaceKind.chat);
     if (_loadingHistory) return;
     if (summary.sessionId == _meta.sessionId && _messages.isNotEmpty) return;
     if (!await _confirmInterruptIfNeeded('切换历史对话')) return;
+
+    if (recordHistory && _meta.sessionId.isNotEmpty) {
+      _navBackStack.add(SessionSummary(
+        sessionId: _meta.sessionId,
+        title: _resolveHeaderTitle(),
+        cwd: _workspace,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+      if (_navBackStack.length > 20) _navBackStack.removeAt(0);
+      _navForwardStack.clear();
+    }
 
     setState(() => _loadingHistory = true);
     try {
@@ -727,7 +870,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       }).toList();
 
       _showScrollToBottom.value = false;
-      _scrolledUnder.value = 0.0;
       setState(() {
         _meta = snap.meta;
         if (snap.meta.workspace.isNotEmpty) {
@@ -739,9 +881,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
           ..clear()
           ..addAll(converted);
         _plan = snap.plan;
-        _stepsMinimizedByUser = false;
-        _stepsOrbExpanded = false;
-        _showAuxPane = false;
         _queuedPrompt = null;
         _turnStartedAt = null;
         _clearAllTimers();
@@ -762,12 +901,348 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       _notifyAux();
       _syncKeepScreenOn();
       _scrollToBottom();
+      unawaited(_refreshWorkspaceMeta());
     } catch (e) {
       _showSnack('加载历史记录失败: $e');
     } finally {
       if (mounted) setState(() => _loadingHistory = false);
     }
   }
+
+  void _navigateBack() {
+    if (_activeSurface != MainSurfaceKind.chat) {
+      setState(() => _activeSurface = MainSurfaceKind.chat);
+      return;
+    }
+    if (_navBackStack.isEmpty) return;
+    final target = _navBackStack.removeLast();
+    if (_meta.sessionId.isNotEmpty) {
+      _navForwardStack.add(SessionSummary(
+        sessionId: _meta.sessionId,
+        title: _resolveHeaderTitle(),
+        cwd: _workspace,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+    }
+    _loadConversation(target, recordHistory: false);
+  }
+
+  void _navigateForward() {
+    if (_navForwardStack.isEmpty) return;
+    final target = _navForwardStack.removeLast();
+    if (_meta.sessionId.isNotEmpty) {
+      _navBackStack.add(SessionSummary(
+        sessionId: _meta.sessionId,
+        title: _resolveHeaderTitle(),
+        cwd: _workspace,
+        updatedAt: DateTime.now().toIso8601String(),
+      ));
+    }
+    _loadConversation(target, recordHistory: false);
+  }
+
+  // --- Side Panel & URI Deep Link Management ---
+
+  void _openOrFocusSideTab(SidePanelTab newTab) {
+    setState(() {
+      _sidePanelOpen = true;
+      if (newTab.isPreview) {
+        final prevIdx = _sideTabs.indexWhere((t) => t.isPreview);
+        if (prevIdx >= 0) {
+          _sideTabs[prevIdx] = newTab;
+          _sideTabIndex = prevIdx;
+          return;
+        }
+      }
+      if (newTab.kind == SidePanelTabKind.review) {
+        final existing =
+            _sideTabs.indexWhere((t) => t.kind == SidePanelTabKind.review);
+        if (existing >= 0) {
+          _sideTabIndex = existing;
+          return;
+        }
+      } else if (newTab.kind == SidePanelTabKind.fileView &&
+          newTab.filePath != null) {
+        final existing =
+            _sideTabs.indexWhere((t) => t.filePath == newTab.filePath);
+        if (existing >= 0) {
+          _sideTabIndex = existing;
+          return;
+        }
+      } else if (newTab.kind == SidePanelTabKind.artifact &&
+          newTab.artifactPath != null) {
+        final existing =
+            _sideTabs.indexWhere((t) => t.artifactPath == newTab.artifactPath);
+        if (existing >= 0) {
+          _sideTabIndex = existing;
+          return;
+        }
+      } else if (newTab.kind == SidePanelTabKind.mcpApp &&
+          newTab.mcpAppTool != null) {
+        final existing = _sideTabs.indexWhere((t) =>
+            t.kind == SidePanelTabKind.mcpApp &&
+            t.mcpAppTool?.serverKey == newTab.mcpAppTool!.serverKey &&
+            t.mcpAppTool?.toolName == newTab.mcpAppTool!.toolName &&
+            t.filePath == newTab.filePath);
+        if (existing >= 0) {
+          _sideTabs[existing].mcpInitialArgs = newTab.mcpInitialArgs;
+          _sideTabs[existing].mcpInitialResult = newTab.mcpInitialResult;
+          _sideTabIndex = existing;
+          return;
+        }
+      } else if (newTab.kind == SidePanelTabKind.sidecar &&
+          newTab.sidecarId != null) {
+        final existing = _sideTabs.indexWhere((t) =>
+            t.kind == SidePanelTabKind.sidecar &&
+            t.sidecarId == newTab.sidecarId);
+        if (existing >= 0) {
+          _sideTabIndex = existing;
+          return;
+        }
+      }
+      _sideTabs.add(newTab);
+      _sideTabIndex = _sideTabs.length - 1;
+    });
+  }
+
+  void _addNewSideTab() {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.newTab,
+      title: 'New Tab',
+    ));
+  }
+
+  void _openReviewInSidePanel() {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.review,
+      title: 'Review',
+    ));
+  }
+
+  void _openFilesInSidePanel() {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.files,
+      title: 'Files',
+    ));
+  }
+
+  void _openTerminalInSidePanel() {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.terminal,
+      title: 'Terminal',
+    ));
+  }
+
+  void _openBrowserInSidePanel(String url) {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.browser,
+      title: Uri.tryParse(url)?.host ?? 'Browser',
+      url: url,
+    ));
+  }
+
+  Future<void> _openFileInSidePanel(String path, {bool preview = true}) async {
+    final trimmed = path.trim();
+    if (trimmed.isEmpty) return;
+    final base = trimmed.split('/').last;
+    final dotIdx = base.lastIndexOf('.');
+    final ext = dotIdx >= 0 ? base.substring(dotIdx).toLowerCase() : '';
+
+    // Check if an enabled MCP App file viewer claims this extension
+    final fileApp = _mcpApps
+        .where((a) =>
+            a.entrypoints.any(
+                (e) => e.type == 'file' && e.extensions.contains(ext)))
+        .firstOrNull;
+    if (fileApp != null) {
+      try {
+        final opaqueUri = await _client.registerOpaqueFile(trimmed);
+        if (!mounted) return;
+        _sideTabSeq++;
+        _openOrFocusSideTab(SidePanelTab(
+          id: 'tab_$_sideTabSeq',
+          kind: SidePanelTabKind.mcpApp,
+          title: base,
+          filePath: trimmed,
+          mcpAppTool: fileApp,
+          mcpInitialArgs: {
+            'file': {'name': base, 'resourceUri': opaqueUri},
+          },
+          isPreview: preview,
+        ));
+        return;
+      } catch (_) {}
+    }
+
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.fileView,
+      title: base.isNotEmpty ? base : trimmed,
+      filePath: trimmed,
+      isPreview: preview,
+    ));
+  }
+
+  void _openArtifactInSidePanel(ArtifactItem artifact) {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.artifact,
+      title: artifact.title,
+      artifactPath: artifact.path,
+    ));
+  }
+
+  void _openMcpAppInSidePanel(
+    McpAppTool app, {
+    Map<String, dynamic>? initialArgs,
+    Map<String, dynamic>? initialResult,
+  }) {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.mcpApp,
+      title: app.labelFor('aux_pane'),
+      mcpAppTool: app,
+      mcpInitialArgs: initialArgs,
+      mcpInitialResult: initialResult,
+    ));
+  }
+
+  void _openSidecarInSidePanel(
+    InstalledPluginInfo plugin,
+    PluginSidecarInfo sidecar,
+    SidecarViewInfo view,
+  ) {
+    _sideTabSeq++;
+    _openOrFocusSideTab(SidePanelTab(
+      id: 'tab_$_sideTabSeq',
+      kind: SidePanelTabKind.sidecar,
+      title: view.title.isNotEmpty ? view.title : sidecar.displayName,
+      sidecarId: sidecar.id,
+      sidecarDir: sidecar.sidecarDir,
+      sidecarViewPath: view.path,
+    ));
+  }
+
+  void _handleUriLink(String href) {
+    final trimmed = href.trim();
+    if (trimmed.isEmpty) return;
+
+    if (trimmed.startsWith('sidecar://')) {
+      final rest = trimmed.substring('sidecar://'.length);
+      final slashIdx = rest.indexOf('/');
+      // Try matching plugin/sidecar or standalone sidecar
+      for (final pl in _customizations.plugins.where((p) => p.enabled)) {
+        for (final sc in pl.sidecars) {
+          if (rest.startsWith(sc.id)) {
+            final viewPath = rest.length > sc.id.length
+                ? rest.substring(sc.id.length)
+                : '/';
+            final view = sc.views.firstOrNull ??
+                SidecarViewInfo(
+                    path: viewPath,
+                    entrypoint: 'SIDECAR_UI_ENTRYPOINT_AUX_PANE',
+                    title: sc.displayName);
+            _openSidecarInSidePanel(pl, sc, view);
+            return;
+          }
+        }
+      }
+      final fallbackId = slashIdx > 0 ? rest.substring(0, slashIdx) : rest;
+      _showSnack('未找到已启用的 Sidecar：$fallbackId');
+      return;
+    }
+
+    if (trimmed.startsWith('customization://')) {
+      final dir = trimmed.substring('customization://'.length).split('?').first;
+      setState(() {
+        _activeSurface = MainSurfaceKind.customizations;
+        _customizationsInitialTab = 1;
+        _customizationsTargetPlugin = dir;
+      });
+      return;
+    }
+
+    if (trimmed.startsWith('antigravity://')) {
+      if (trimmed.contains('/marketplaces/')) {
+        final after = trimmed.split('/marketplaces/').last;
+        final segs = after.split('/');
+        if (segs.length >= 3 && segs[1] == 'plugins') {
+          final id = segs[2].split(RegExp(r'[?#]')).first;
+          setState(() {
+            _activeSurface = MainSurfaceKind.customizations;
+            _customizationsInitialTab = 0;
+            _customizationsTargetPlugin = id;
+          });
+          return;
+        }
+      }
+      if (trimmed.startsWith('antigravity://plugin/')) {
+        final id = trimmed
+            .substring('antigravity://plugin/'.length)
+            .split(RegExp(r'[?#]'))
+            .first;
+        setState(() {
+          _activeSurface = MainSurfaceKind.customizations;
+          _customizationsInitialTab = 0;
+          _customizationsTargetPlugin = id;
+        });
+        return;
+      }
+      setState(() {
+        _activeSurface = MainSurfaceKind.customizations;
+        _customizationsInitialTab = 0;
+        _customizationsTargetPlugin = null;
+      });
+      return;
+    }
+
+    if (trimmed.startsWith('file://')) {
+      _openFileInSidePanel(trimmed.substring('file://'.length));
+      return;
+    }
+
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      _openBrowserInSidePanel(trimmed);
+      return;
+    }
+
+    if (trimmed.startsWith('/')) {
+      _openFileInSidePanel(trimmed);
+    }
+  }
+
+  void _quoteTextToComposer(String text) {
+    final clean = text.trim();
+    if (clean.isEmpty) return;
+    final quoted = clean
+        .split('\n')
+        .take(12)
+        .map((l) => '> $l')
+        .join('\n');
+    final existing = _promptCtrl.text;
+    _promptCtrl.text =
+        existing.isEmpty ? '$quoted\n\n' : '$existing\n$quoted\n\n';
+    _promptCtrl.selection = TextSelection.fromPosition(
+      TextPosition(offset: _promptCtrl.text.length),
+    );
+    _promptFocus.requestFocus();
+    _showSnack('已引用到输入框');
+  }
+
+  // --- Timers & Streaming ---
 
   void _startPhase(String label, {bool resetIfSame = false}) {
     if (!resetIfSame &&
@@ -1076,22 +1551,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             .whereType<Map<String, dynamic>>()
             .map(PlanStep.fromJson)
             .toList();
-        final hadNoActive = _plan.isEmpty || _isPlanFinished;
-        final incomingHasUnfinished = steps.any((s) {
-          final st = s.status.toLowerCase();
-          return st != 'done' &&
-              st != 'completed' &&
-              st != 'skipped' &&
-              st != 'failed' &&
-              st != 'error';
-        });
-        setState(() {
-          _plan = steps;
-          if (incomingHasUnfinished && hadNoActive) {
-            _stepsMinimizedByUser = false;
-            _stepsOrbExpanded = false;
-          }
-        });
+        setState(() => _plan = steps);
         _notifyAux();
         break;
       case 'usage_update':
@@ -1131,7 +1591,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             : null;
         _turnStartedAt = null;
         final queued = _queuedPrompt;
-        _triggerHappyBurst();
 
         final outTok = evt['output_tokens'] is num
             ? (evt['output_tokens'] as num).toInt()
@@ -1174,24 +1633,16 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             if (hitRate != null) {
               _messages.last.cacheHitRate = hitRate;
             }
-            if (outTok != null) {
-              _messages.last.outputTokens = outTok;
-            }
-            if (crTok != null) {
-              _messages.last.cacheReadTokens = crTok;
-            }
-            if (inTok != null) {
-              _messages.last.inputTokens = inTok;
-            }
-          }
-          if (_isPlanFinished) {
-            _stepsOrbExpanded = false;
+            if (outTok != null) _messages.last.outputTokens = outTok;
+            if (crTok != null) _messages.last.cacheReadTokens = crTok;
+            if (inTok != null) _messages.last.inputTokens = inTok;
           }
         });
         _syncClockTicker();
         _syncKeepScreenOn();
         _notifyAux();
         unawaited(_refreshSessions());
+        unawaited(_refreshWorkspaceMeta());
         if (queued != null && queued.trim().isNotEmpty) {
           Future<void>.delayed(const Duration(milliseconds: 120), () {
             if (mounted && !_isStreaming) {
@@ -1291,6 +1742,9 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         lowerStatus == 'failed' ||
         lowerStatus == 'error' ||
         lowerStatus == 'cancelled';
+    final isSuccess = lowerStatus == 'completed' ||
+        lowerStatus == 'done' ||
+        lowerStatus == 'success';
     if (!isDone) {
       _pauseLiveBurst();
       _startPhase(_toolPhaseLabel(title, kind), resetIfSame: false);
@@ -1327,6 +1781,31 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       }
       _handleScheduleToolEvent(id, title, rawInVal, rawOutVal);
     });
+
+    // Auto-open aux_pane MCP App when tool completes cleanly
+    if (isSuccess && _mcpApps.isNotEmpty && !_autoOpenedToolIds.contains(id)) {
+      final hay = '$title $id ${kind ?? ''}'.toLowerCase();
+      final matched = _mcpApps
+          .where((a) => a.hasAuxPane && hay.contains(a.toolName.toLowerCase()))
+          .firstOrNull;
+      if (matched != null) {
+        _autoOpenedToolIds.add(id);
+        Map<String, dynamic>? args;
+        Map<String, dynamic>? result;
+        if (rawInVal is Map) args = Map<String, dynamic>.from(rawInVal);
+        if (rawOutVal is Map) {
+          result = Map<String, dynamic>.from(rawOutVal);
+        } else if (rawOutVal != null) {
+          result = {
+            'content': [
+              {'type': 'text', 'text': rawOutVal.toString()}
+            ]
+          };
+        }
+        _openMcpAppInSidePanel(matched, initialArgs: args, initialResult: result);
+      }
+    }
+
     _notifyAux();
   }
 
@@ -1344,8 +1823,12 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   }
 
   Future<void> _sendPrompt([String? overrideText]) async {
-    final text = (overrideText ?? _promptCtrl.text).trim();
-    if (text.isEmpty && _attachments.isEmpty) return;
+    var text = (overrideText ?? _promptCtrl.text).trim();
+    if (text.isEmpty &&
+        _attachments.isEmpty &&
+        _attachedAppContexts.isEmpty) {
+      return;
+    }
 
     if (text.startsWith('/') && overrideText == null) {
       final handled = await _handleSlashCommand(text);
@@ -1356,8 +1839,18 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     }
 
     if (!_status.sessionActive) {
-      _showSnack('请先点击右上角「启动」或前往设置完成初始化。');
+      _showSnack('请先点击右上角「Start ACP」或前往 Settings 完成初始化。');
       return;
+    }
+
+    if (_attachedAppContexts.isNotEmpty) {
+      final ctxBuf = StringBuffer();
+      for (final ac in _attachedAppContexts) {
+        ctxBuf.writeln('[Attached context from ${ac.label}]');
+        ctxBuf.writeln(ac.text);
+        ctxBuf.writeln('[End attached context]');
+      }
+      text = '${ctxBuf.toString()}\n$text'.trim();
     }
 
     final atts = List<PendingAttachment>.from(_attachments);
@@ -1379,15 +1872,13 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         .toList();
 
     setState(() {
+      _activeSurface = MainSurfaceKind.chat;
       _attachments.clear();
+      _attachedAppContexts.clear();
       _showSlashMenu = false;
-      if (_isPlanFinished) {
-        _plan = const [];
-        _stepsOrbExpanded = false;
-        _stepsMinimizedByUser = false;
-      }
+      _showMentionMenu = false;
+      if (_isPlanFinished) _plan = const [];
       _isStreaming = true;
-      _isHappy = false;
       _turnStartedAt = DateTime.now();
       _resetLiveMetrics();
       _messages.add(ChatMessage(
@@ -1448,7 +1939,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         return true;
       case '/clear':
         _showScrollToBottom.value = false;
-      _scrolledUnder.value = 0.0;
         setState(() {
           _messages.clear();
         });
@@ -1458,6 +1948,14 @@ class _WorkspaceShellState extends State<WorkspaceShell>
         return true;
       case '/models':
         _openModelPicker();
+        return true;
+      case '/plugin':
+      case '/plugins':
+        setState(() {
+          _activeSurface = MainSurfaceKind.customizations;
+          _customizationsInitialTab = 1;
+          _customizationsTargetPlugin = null;
+        });
         return true;
       case '/plan':
         final planMode = _meta.modes
@@ -1687,7 +2185,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             .where((m) => m.id == _meta.currentModel)
             .map((m) => m.name)
             .firstOrNull ??
-        (_meta.currentModel.isNotEmpty ? _meta.currentModel : '选择模型');
+        (_meta.currentModel.isNotEmpty ? _meta.currentModel : 'Select Model');
   }
 
   Future<void> _confirmAndCompact() async {
@@ -1751,90 +2249,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     );
   }
 
-  void _openWorkbench({int? tab}) {
-    if (_quota.isEmpty && !_loadingQuota) {
-      unawaited(_refreshQuota());
-    }
-    final width = MediaQuery.of(context).size.width;
-    if (width >= 840) {
-      setState(() {
-        if (tab == null) {
-          _showAuxPane = !_showAuxPane;
-        } else if (_showAuxPane && _auxTab == tab) {
-          _showAuxPane = false;
-        } else {
-          _auxTab = tab;
-          _showAuxPane = true;
-        }
-      });
-      return;
-    }
-
-    final initialTab = tab ?? _auxTab;
-    showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      sheetAnimationStyle: PrismMotion.sheetStyle(context),
-      builder: (sheetCtx) => SizedBox(
-        height: MediaQuery.of(context).size.height * 0.80,
-        child: ListenableBuilder(
-          listenable: _auxRevision,
-          builder: (_, __) => _buildWorkbenchWidget(
-            initialTab: initialTab,
-            isFloating: false,
-            onClose: () => Navigator.pop(sheetCtx),
-            onOpenVial: () {
-              Navigator.pop(sheetCtx);
-              _openContextQuotaSheet();
-            },
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildWorkbenchWidget({
-    required int initialTab,
-    required bool isFloating,
-    VoidCallback? onClose,
-    required VoidCallback onOpenVial,
-  }) {
-    final recentTools = _messages
-        .where((m) => m.role == 'agent' && m.toolCalls.isNotEmpty)
-        .expand((m) => m.toolCalls)
-        .toList()
-        .reversed
-        .toList();
-
-    return AuxiliaryWorkbench(
-      initialTab: initialTab,
-      plan: _plan,
-      quotaItems: _quota,
-      activeTimers: _activeTimers,
-      recentTools: recentTools,
-      usageUsed: _usageUsed,
-      usageSize: _usageSize,
-      cacheHitRate: _lastCacheHitRate,
-      cacheReadTokens: _lastCacheReadTokens,
-      outputTokPerSec: _isStreaming
-          ? (_currentLiveTokPerSec() ?? _lastOutputTokPerSec)
-          : _lastOutputTokPerSec,
-      quotaLoading: _loadingQuota,
-      quotaError: _quotaError,
-      isStreaming: _isStreaming,
-      activePhaseLabel: _activePhaseLabel,
-      isFloating: isFloating,
-      onRefreshQuota: _refreshQuota,
-      onOpenVial: onOpenVial,
-      onCompact: _confirmAndCompact,
-      onCancelTimer: _cancelTimer,
-      onCreateLocalTimer: _createLocalTimer,
-      onInspectTool: (t) => showToolInspectSheet(context, t),
-      onClose: onClose,
-    );
-  }
-
   void _openSettings() {
     Navigator.of(context).push(
       MaterialPageRoute(
@@ -1886,6 +2300,8 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             setState(() => _workspace = ws);
             final prefs = await SharedPreferences.getInstance();
             await prefs.setString('workspace', ws);
+            unawaited(_refreshWorkspaceMeta());
+            unawaited(_refreshCustomizationsAndApps());
           },
           onSkipPermissionsChanged: (v) async {
             setState(() => _skipPermissions = v);
@@ -1899,776 +2315,148 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     );
   }
 
+  Future<void> _switchProjectPath(String ws) async {
+    final trimmed = ws.trim();
+    if (trimmed.isEmpty) return;
+    setState(() => _workspace = trimmed);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('workspace', trimmed);
+    unawaited(_refreshWorkspaceMeta());
+    unawaited(_refreshCustomizationsAndApps());
+    await _newConversation();
+  }
+
   Future<void> _promptChangeWorkspace() async {
     final ctrl = TextEditingController(text: _workspace);
-    const presets = ['/workspace', '/sdcard', '/sdcard/Download', '/root'];
+    const presets = [
+      '/workspace',
+      '/workspace/agy-mobile',
+      '/sdcard',
+      '/sdcard/Download',
+      '/root',
+    ];
     final p = PrismPalette.of(context);
 
-    final res = await showModalBottomSheet<String>(
+    final res = await showDialog<String>(
       context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      sheetAnimationStyle: PrismMotion.sheetStyle(context),
-      builder: (ctx) => Padding(
-        padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewInsets.bottom),
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-          decoration: islandDecoration(p, radius: 24, shadowScale: 1.2),
-          child: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(18, 12, 18, 18),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Center(
-                    child: Container(
-                      width: 36,
-                      height: 4,
-                      margin: const EdgeInsets.only(bottom: 14),
-                      decoration: BoxDecoration(
-                        color: p.border,
-                        borderRadius: BorderRadius.circular(2),
-                      ),
-                    ),
-                  ),
-                  Row(
-                    children: [
-                      Icon(Icons.folder_outlined, size: 18, color: p.accent),
-                      const SizedBox(width: 8),
-                      Text(
-                        '切换工作区目录',
-                        style: TextStyle(
-                          color: p.textPrimary,
-                          fontSize: 15,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: presets
-                        .map((dir) => ActionChip(
-                              label: Text(
-                                dir,
-                                style: const TextStyle(
-                                  fontFamily: 'JetBrainsMono',
-                                  fontSize: 11.5,
-                                ),
-                              ),
-                              onPressed: () => Navigator.pop(ctx, dir),
-                            ))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: ctrl,
-                    style: const TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      fontSize: 13,
-                    ),
-                    decoration: const InputDecoration(
-                      labelText: '自定义 Chroot 目录路径',
-                      hintText: '/sdcard',
-                    ),
-                    onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
-                  ),
-                  const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: const Text('取消'),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: ElevatedButton(
-                          onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
-                          child: const Text('确认切换'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
+      builder: (ctx) => AlertDialog(
+        title: const Text('Select Workspace / Project'),
+        content: SizedBox(
+          width: 440,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: presets
+                    .map((dir) => ActionChip(
+                          label: Text(
+                            dir,
+                            style: TextStyle(
+                              fontFamily: 'JetBrainsMono',
+                              fontSize: 11.5,
+                              color: p.textPrimary,
+                            ),
+                          ),
+                          onPressed: () => Navigator.pop(ctx, dir),
+                        ))
+                    .toList(),
               ),
-            ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: ctrl,
+                style: const TextStyle(
+                  fontFamily: 'JetBrainsMono',
+                  fontSize: 13,
+                ),
+                decoration: const InputDecoration(
+                  labelText: 'Chroot Directory Path',
+                  hintText: '/sdcard',
+                ),
+                onSubmitted: (v) => Navigator.pop(ctx, v.trim()),
+              ),
+            ],
           ),
         ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('切换工作区'),
+          ),
+        ],
       ),
     );
     if (res != null && res.isNotEmpty) {
-      setState(() => _workspace = res);
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('workspace', res);
-      await _newConversation();
+      await _switchProjectPath(res);
     }
   }
 
-  void _openComposerPlusSheet() {
+  void _openComposerPlusMenu() {
     HapticFeedback.selectionClick();
     final p = PrismPalette.of(context);
-    final actions = [
-      (
-        icon: Icons.attach_file_rounded,
-        label: '图片与文件',
-        sub: '上传代码或截图',
-        onTap: _pickAttachments,
-      ),
-      (
-        icon: Icons.add_alarm_rounded,
-        label: '新建定时任务',
-        sub: '到点自动执行',
-        onTap: () => _openWorkbench(tab: 1),
-      ),
-      (
-        icon: Icons.bolt_rounded,
-        label: '快捷指令 /',
-        sub: '呼出斜杠命令',
-        onTap: () {
-          _promptCtrl.text = '/';
-          _promptCtrl.selection = TextSelection.fromPosition(
-            const TextPosition(offset: 1),
-          );
-          _promptFocus.requestFocus();
-          setState(() => _showSlashMenu = true);
-        },
-      ),
-      (
-        icon: Icons.science_outlined,
-        label: '配额与光学瓶',
-        sub: '512K 上下文视窗',
-        onTap: _openContextQuotaSheet,
-      ),
-      (
-        icon: Icons.folder_outlined,
-        label: '切换工作区',
-        sub: _workspace,
-        onTap: _promptChangeWorkspace,
-      ),
-      (
-        icon: Icons.tune_rounded,
-        label: '外观与空间设置',
-        sub: '主题 · 密度 · Chroot',
-        onTap: _openSettings,
-      ),
-    ];
-
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: Colors.transparent,
-      sheetAnimationStyle: PrismMotion.sheetStyle(context),
-      builder: (sheetCtx) => Container(
-        margin: const EdgeInsets.fromLTRB(10, 0, 10, 10),
-        decoration: islandDecoration(p, radius: 24, shadowScale: 1.2),
-        child: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 36,
-                  height: 4,
-                  margin: const EdgeInsets.only(bottom: 14),
-                  decoration: BoxDecoration(
-                    color: p.border,
-                    borderRadius: BorderRadius.circular(2),
-                  ),
-                ),
-                LayoutBuilder(
-                  builder: (ctx, c) {
-                    final cols = c.maxWidth >= 460 ? 3 : 2;
-                    final tileW = (c.maxWidth - 10 * (cols - 1)) / cols;
-                    return Wrap(
-                      spacing: 10,
-                      runSpacing: 10,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: actions.map((a) {
-                        return SizedBox(
-                          width: tileW,
-                          child: SpringTap(
-                            haptic: true,
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: () {
-                              Navigator.pop(sheetCtx);
-                              a.onTap();
-                            },
-                            child: Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: p.surfaceElevated,
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: p.borderEtched),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 32,
-                                    height: 32,
-                                    decoration: BoxDecoration(
-                                      color: p.accent.withAlpha(24),
-                                      borderRadius: BorderRadius.circular(11),
-                                    ),
-                                    alignment: Alignment.center,
-                                    child: Icon(
-                                      a.icon,
-                                      size: 17,
-                                      color: p.accent,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 9),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        Text(
-                                          a.label,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.textPrimary,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Text(
-                                          a.sub,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.textMuted,
-                                            fontSize: 10.5,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        );
-                      }).toList(),
-                    );
-                  },
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _scrollToBottom({bool animate = false}) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollCtrl.hasClients) return;
-      if (animate) {
-        _scrollCtrl.animateTo(
-          _scrollCtrl.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 260),
-          curve: Curves.easeOutCubic,
-        );
-      } else {
-        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
-      }
-    });
-  }
-
-  void _showSnack(String msg) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-  }
-
-  String _resolveHeaderTitle() {
-    if (_currentSessionTitle != null && _currentSessionTitle!.isNotEmpty) {
-      return _currentSessionTitle!;
-    }
-    if (_meta.sessionId.isNotEmpty) {
-      final matched = _sessions
-          .where((s) => s.sessionId == _meta.sessionId)
-          .firstOrNull;
-      if (matched != null && matched.title.isNotEmpty) {
-        return matched.title;
-      }
-      final shortId = _meta.sessionId.length >= 6
-          ? _meta.sessionId.substring(0, 6)
-          : _meta.sessionId;
-      return '新对话 · $shortId';
-    }
-    return 'AGY 对话';
-  }
-
-  String _compactModelPillLabel() {
-    final id = _meta.currentModel;
-    final full = _activeModelName();
-    final baseName = full
-        .replaceFirst(
-          RegExp(r'\s*\((Low|Medium|High|XHigh|Max)\)\s*$', caseSensitive: false),
-          '',
-        )
-        .trim();
-    final effMatch = RegExp(r'-(low|medium|high|xhigh|max)$').firstMatch(id);
-    if (effMatch != null) {
-      final effLabel = kEffortShortLabels[effMatch.group(1)!];
-      if (effLabel != null && effLabel.isNotEmpty) {
-        return '$baseName · $effLabel';
-      }
-    }
-    return baseName;
-  }
-
-  String _shortWorkspaceName() {
-    final trimmed = _workspace.trim();
-    if (trimmed.isEmpty || trimmed == '/') return '/';
-    final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
-    return parts.isEmpty ? trimmed : parts.last;
-  }
-
-  String? _compactQuotaSummary() {
-    final activeItem =
-        _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
-            _quota.where((q) => !q.disabled).firstOrNull;
-    if (activeItem == null || activeItem.percent == null) return null;
-    final pct = (activeItem.percent!.clamp(0.0, 1.0) * 100).round();
-    return '${activeItem.window == '5h' ? '5h ' : ''}$pct%';
-  }
-
-  (double, double) _densityMetrics() {
-    switch (_chatDensity) {
-      case 'compact':
-        return (840.0, 4.0);
-      case 'spacious':
-        return (700.0, 11.0);
-      default:
-        return (760.0, 7.0);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final p = PrismPalette.of(context);
-    final width = MediaQuery.of(context).size.width;
-    final showRail = width >= 840;
-    final showFloatingWorkbench = showRail && _showAuxPane;
-    final quotaBadge = _compactQuotaSummary();
-    final (maxProseWidth, bubblePadY) = _densityMetrics();
-    final hasHiddenNotice =
-        _hiddenHistoryCount != null && _hiddenHistoryCount! > 0;
-    final bool showFloatingStepOrb = _hasActiveSteps && _stepsMinimizedByUser;
-
-    Widget buildSidebarWidget({required bool isDrawer}) {
-      return DesktopSidebar(
-        status: _status,
-        meta: _meta,
-        sessions: _sessions,
-        loadingSessions: _loadingSessions,
-        collapsed: isDrawer ? false : _sidebarCollapsed,
-        isDrawer: isDrawer,
-        activeTimers: _activeTimers,
-        quotaBadgeText: quotaBadge,
-        onNewConversation: () {
-          if (isDrawer) Navigator.of(context).maybePop();
-          _newConversation();
-        },
-        onRefreshSessions: _refreshSessions,
-        onSelectSession: (s) {
-          if (isDrawer) Navigator.of(context).maybePop();
-          _loadConversation(s);
-        },
-        onChangeWorkspace: () {
-          if (isDrawer) Navigator.of(context).maybePop();
-          if (_showAuxPane) setState(() => _showAuxPane = false);
-          _promptChangeWorkspace();
-        },
-        onOpenTimers: () {
-          if (isDrawer) Navigator.of(context).maybePop();
-          _openWorkbench(tab: 1);
-        },
-        onOpenQuota: () {
-          if (isDrawer) Navigator.of(context).maybePop();
-          if (_showAuxPane) setState(() => _showAuxPane = false);
-          _openContextQuotaSheet();
-        },
-        onOpenSettings: () {
-          if (isDrawer) Navigator.of(context).maybePop();
-          if (_showAuxPane) setState(() => _showAuxPane = false);
-          _openSettings();
-        },
-        onCancelTimer: _cancelTimer,
-        onToggleCollapse: isDrawer
-            ? null
-            : () async {
-                final next = !_sidebarCollapsed;
-                setState(() => _sidebarCollapsed = next);
-                final prefs = await SharedPreferences.getInstance();
-                await prefs.setBool('sidebar_collapsed', next);
+      backgroundColor: p.surfaceElevated,
+      builder: (sheetCtx) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: Icon(Icons.attach_file_rounded, color: p.accent),
+              title: const Text('Attach Images or Files'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _pickAttachments();
               },
-      );
-    }
-
-    return Scaffold(
-      key: _scaffoldKey,
-      backgroundColor: p.sidebar,
-      drawer: showRail
-          ? null
-          : Drawer(
-              backgroundColor: Colors.transparent,
-              elevation: 0,
-              width: 296,
-              child: buildSidebarWidget(isDrawer: true),
             ),
-      body: SafeArea(
-        bottom: false,
-        child: Row(
-          children: [
-            // Full-Height Floating Left Sidebar Island on Tablets
-            if (showRail) buildSidebarWidget(isDrawer: false),
-
-            // Open, High-Contrast Chat Canvas + Floating Micro-Islands & Composer Island
-            Expanded(
-              child: Container(
-                margin: showRail
-                    ? const EdgeInsets.all(10)
-                    : EdgeInsets.zero,
-                decoration: BoxDecoration(
-                  color: p.bg,
-                  borderRadius: showRail
-                      ? BorderRadius.circular(22)
-                      : BorderRadius.zero,
-                  border: showRail
-                      ? Border.all(color: p.borderEtched, width: 1)
-                      : null,
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Stack(
-                  children: [
-                    // Layer 0: DSH Go Calm Atmospheric Backdrop
-                    const Positioned.fill(
-                      child: DshCanvasBackdrop(),
-                    ),
-
-                    // Layer 1: Main Scrollable Conversation Canvas + Docked Bottom Composer Island
-                    Column(
-                      children: [
-                        Expanded(
-                          child: Listener(
-                            behavior: HitTestBehavior.translucent,
-                            onPointerDown: (_) {
-                              if ((!_hasActiveSteps && _stepsOrbExpanded) ||
-                                  _showSlashMenu) {
-                                setState(() {
-                                  if (!_hasActiveSteps) {
-                                    _stepsOrbExpanded = false;
-                                  }
-                                  _showSlashMenu = false;
-                                });
-                              }
-                            },
-                            child: _messages.isEmpty
-                                ? StudioHome(
-                                    status: _status,
-                                    meta: _meta,
-                                    sessions: _sessions,
-                                    quotaItems: _quota,
-                                    quotaLoading: _loadingQuota,
-                                    quotaError: _quotaError,
-                                    workspace: _workspace,
-                                    usageUsed: _usageUsed,
-                                    usageSize: _usageSize,
-                                    activeTimerCount: _activeTimers.length,
-                                    useFlex:
-                                        widget.appFont == AppFont.googleSansFlex,
-                                    showMascot: _showMascots,
-                                    mascotStyle: _mascotStyle,
-                                    onRefreshQuota: _refreshQuota,
-                                    onOpenVial: _openContextQuotaSheet,
-                                    onOpenTimers: () => _openWorkbench(tab: 1),
-                                    onOpenModelPicker: _openModelPicker,
-                                    onSelectStarterPrompt: (prompt) {
-                                      _promptCtrl.text = prompt;
-                                      _promptFocus.requestFocus();
-                                    },
-                                    onOpenSettings: _openSettings,
-                                  )
-                                : ListView.builder(
-                                      controller: _scrollCtrl,
-                                      cacheExtent: 600,
-                                      addAutomaticKeepAlives: false,
-                                      addRepaintBoundaries: false,
-                                      padding: const EdgeInsets.fromLTRB(
-                                        6,
-                                        66,
-                                        6,
-                                        14,
-                                      ),
-                                      itemCount: hasHiddenNotice
-                                          ? _messages.length + 1
-                                          : _messages.length,
-                                      itemBuilder: (ctx, i) {
-                                        if (hasHiddenNotice && i == 0) {
-                                          return Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                              14,
-                                              0,
-                                              14,
-                                              10,
-                                            ),
-                                            child: Center(
-                                              child: Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 12,
-                                                  vertical: 5,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: p.surfaceElevated,
-                                                  borderRadius:
-                                                      BorderRadius.circular(999),
-                                                  border: Border.all(
-                                                    color: p.borderEtched,
-                                                  ),
-                                                ),
-                                                child: Text(
-                                                  '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
-                                                  style: TextStyle(
-                                                    color: p.textMuted,
-                                                    fontSize: 11,
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                          );
-                                        }
-                                        final msg = _messages[
-                                            hasHiddenNotice ? i - 1 : i];
-                                        return MessageBubble(
-                                          key: ValueKey(msg.id),
-                                          message: msg,
-                                          maxProseWidth: maxProseWidth,
-                                          verticalPadding: bubblePadY,
-                                          onInspectTool: (t) =>
-                                              showToolInspectSheet(context, t),
-                                        );
-                                      },
-                                    ),
-                          ),
-                        ),
-                        if (_pendingPermission != null)
-                          _buildPermissionBanner(p, _pendingPermission!),
-                        if (_showSlashMenu) _buildSlashMenu(p),
-                        _buildComposer(p, width),
-                      ],
-                    ),
-
-                    // Layer 2: Scroll-reactive DSH Go TopFade + Neural Stream Glow
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: IgnorePointer(
-                        child: ValueListenableBuilder<double>(
-                          valueListenable: _scrolledUnder,
-                          builder: (_, t, child) =>
-                              Opacity(opacity: t, child: child),
-                          child: Container(
-                            height: 64,
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                begin: Alignment.topCenter,
-                                end: Alignment.bottomCenter,
-                                colors: [
-                                  p.bg.withAlpha(235),
-                                  p.bg.withAlpha(155),
-                                  p.bg.withAlpha(0),
-                                ],
-                                stops: const [0.0, 0.58, 1.0],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      top: 0,
-                      left: 0,
-                      right: 0,
-                      child: NeuralAuraBar(active: _isStreaming),
-                    ),
-
-                    // Layer 3: DSH Go Floating Capsule Top Bar
-                    Positioned(
-                      top: 10,
-                      left: 12,
-                      right: 12,
-                      child: _buildFloatingTopBar(
-                        p,
-                        showRail,
-                        width,
-                        quotaBadge,
-                        showFloatingWorkbench,
-                      ),
-                    ),
-
-                    // Layer 4: Floating Step Orb + Scroll-to-Bottom Floating Island
-                    Positioned(
-                      right: 16,
-                      bottom: (_showMascots ||
-                              _isStreaming ||
-                              _hasActiveSteps ||
-                              _activeTimers.isNotEmpty ||
-                              _queuedPrompt != null)
-                          ? 136
-                          : 96,
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _showScrollToBottom,
-                        builder: (_, showBot, __) => Column(
-                          mainAxisSize: MainAxisSize.min,
-                          crossAxisAlignment: CrossAxisAlignment.end,
-                          children: [
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 210),
-                              switchInCurve: Curves.easeOutBack,
-                              switchOutCurve: Curves.easeIn,
-                              transitionBuilder: (child, anim) => FadeTransition(
-                                opacity: anim,
-                                child: ScaleTransition(scale: anim, child: child),
-                              ),
-                              child: showFloatingStepOrb
-                                  ? FloatingStepOrb(
-                                      key: const ValueKey('step_orb'),
-                                      steps: _plan,
-                                      isStreaming: _isStreaming,
-                                      onTap: () => setState(() {
-                                        _stepsMinimizedByUser = false;
-                                      }),
-                                    )
-                                  : const SizedBox.shrink(
-                                      key: ValueKey('step_orb_off'),
-                                    ),
-                            ),
-                            if (showFloatingStepOrb && showBot)
-                              const SizedBox(height: 10),
-                            AnimatedSwitcher(
-                              duration: const Duration(milliseconds: 190),
-                              switchInCurve: Curves.easeOutBack,
-                              switchOutCurve: Curves.easeIn,
-                              transitionBuilder: (child, anim) => FadeTransition(
-                                opacity: anim,
-                                child: ScaleTransition(scale: anim, child: child),
-                              ),
-                              child: showBot
-                                  ? SpringTap(
-                                      key: const ValueKey('scroll_bot'),
-                                      haptic: true,
-                                      borderRadius: BorderRadius.circular(999),
-                                      onTap: () =>
-                                          _scrollToBottom(animate: true),
-                                      child: Container(
-                                        width: 38,
-                                        height: 38,
-                                        decoration: islandDecoration(
-                                          p,
-                                          radius: 999,
-                                          fill: p.surfaceElevated,
-                                          shadowScale: 1.0,
-                                        ),
-                                        alignment: Alignment.center,
-                                        child: Icon(
-                                          Icons.arrow_downward_rounded,
-                                          size: 18,
-                                          color: p.textPrimary,
-                                        ),
-                                      ),
-                                    )
-                                  : const SizedBox.shrink(
-                                      key: ValueKey('scroll_bot_off'),
-                                    ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    // Layer 4.5: Tap-Outside Scrim to Dismiss Floating Workbench
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        ignoring: !showFloatingWorkbench,
-                        child: GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            setState(() => _showAuxPane = false);
-                          },
-                          child: AnimatedOpacity(
-                            opacity: showFloatingWorkbench ? 1.0 : 0.0,
-                            duration: const Duration(milliseconds: 180),
-                            curve: Curves.easeOut,
-                            child: ColoredBox(
-                              color: Colors.black.withAlpha(
-                                p.brightness == Brightness.dark ? 48 : 16,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-
-                    // Layer 5: Floating Right Workbench Island (Tablets >= 840px)
-                    Positioned(
-                      top: 62,
-                      right: 12,
-                      bottom: 14,
-                      child: AnimatedSwitcher(
-                        duration: PrismMotion.of(
-                          context,
-                          PrismMotion.emphasized,
-                        ),
-                        switchInCurve: PrismMotion.glide,
-                        switchOutCurve: Curves.easeInCubic,
-                        transitionBuilder: (child, anim) {
-                          final slide = Tween<Offset>(
-                            begin: const Offset(0.08, 0),
-                            end: Offset.zero,
-                          ).animate(anim);
-                          return FadeTransition(
-                            opacity: anim,
-                            child: SlideTransition(
-                              position: slide,
-                              child: child,
-                            ),
-                          );
-                        },
-                        child: showFloatingWorkbench
-                            ? KeyedSubtree(
-                                key: const ValueKey('wb_open'),
-                                child: _buildWorkbenchWidget(
-                                  initialTab: _auxTab,
-                                  isFloating: true,
-                                  onClose: () =>
-                                      setState(() => _showAuxPane = false),
-                                  onOpenVial: () {
-                                    setState(() => _showAuxPane = false);
-                                    _openContextQuotaSheet();
-                                  },
-                                ),
-                              )
-                            : const SizedBox.shrink(key: ValueKey('wb_closed')),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            ListTile(
+              leading: Icon(Icons.alternate_email_rounded, color: p.accent),
+              title: const Text('Mention File, Rule, or MCP (@)'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                final cur = _promptCtrl.text;
+                _promptCtrl.text = '$cur@';
+                _promptCtrl.selection = TextSelection.fromPosition(
+                  TextPosition(offset: _promptCtrl.text.length),
+                );
+                _promptFocus.requestFocus();
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.bolt_rounded, color: p.accent),
+              title: const Text('Slash Commands & Skills (/)'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                _promptCtrl.text = '/';
+                _promptCtrl.selection = TextSelection.fromPosition(
+                  const TextPosition(offset: 1),
+                );
+                _promptFocus.requestFocus();
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.schedule_rounded, color: p.accent),
+              title: const Text('Schedule Automation'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                setState(() => _activeSurface = MainSurfaceKind.automations);
+              },
+            ),
+            ListTile(
+              leading: Icon(Icons.extension_outlined, color: p.accent),
+              title: const Text('Plugins & Customizations'),
+              onTap: () {
+                Navigator.pop(sheetCtx);
+                setState(() {
+                  _activeSurface = MainSurfaceKind.customizations;
+                  _customizationsInitialTab = 1;
+                });
+              },
             ),
           ],
         ),
@@ -2676,435 +2464,35 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     );
   }
 
-  Widget _buildFloatingTopBar(
-    PrismPalette p,
-    bool showRail,
-    double viewportWidth,
-    String? quotaBadge,
-    bool workbenchOpen,
-  ) {
-    final activeItem =
-        _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
-            _quota.where((q) => !q.disabled).firstOrNull;
-    final pct = (activeItem?.percent ?? 1.0).clamp(0.0, 1.0);
-    final Color quotaDotColor = activeItem == null
-        ? p.textMuted
-        : (pct <= 0.15
-            ? p.danger
-            : (pct <= 0.35 ? p.warning : p.success));
-    final String quotaLabel = _loadingQuota && _quota.isEmpty
-        ? '…'
-        : (quotaBadge ?? (viewportWidth >= 430 ? '工作台' : ''));
-    final modelLabel = _compactModelPillLabel();
-    final rawModelName = _activeModelName();
-    final isDark = p.brightness == Brightness.dark;
-    final pillBg = p.surface.withAlpha(isDark ? 236 : 244);
-
-    return Row(
-      children: [
-        if (!showRail) ...[
-          SpringTap(
-            haptic: true,
-            borderRadius: BorderRadius.circular(999),
-            onTap: () => _scaffoldKey.currentState?.openDrawer(),
-            child: DshGlassChrome(
-              radius: 999,
-              tintFill: pillBg,
-              shadowScale: 0.68,
-              child: SizedBox(
-                width: 42,
-                height: 42,
-                child: Icon(Icons.menu_rounded, size: 19, color: p.textPrimary),
-              ),
-            ),
-          ),
-          const SizedBox(width: 7),
-        ],
-
-        // DSH Go Two-Line Glass Session Title Capsule
-        Expanded(
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: SpringTap(
-              haptic: true,
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => _openWorkbench(tab: workbenchOpen ? null : 0),
-              child: DshGlassChrome(
-                radius: 999,
-                tintFill: pillBg,
-                shadowScale: 0.68,
-                padding: const EdgeInsets.symmetric(horizontal: 13),
-                child: SizedBox(
-                  height: 42,
-                  child: Column(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Flexible(
-                            child: Text(
-                              _resolveHeaderTitle(),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: p.textPrimary,
-                                fontSize: 13.5,
-                                fontWeight: FontWeight.w600,
-                                height: 1.15,
-                              ),
-                            ),
-                          ),
-                          if (_loadingHistory) ...[
-                            const SizedBox(width: 6),
-                            SizedBox(
-                              width: 10,
-                              height: 10,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 1.6,
-                                color: p.accent,
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      const SizedBox(height: 1.5),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          PulseDot(
-                            color: _isStreaming
-                                ? p.accent
-                                : (_status.sessionActive
-                                    ? p.success
-                                    : p.warning),
-                            pulse: _isStreaming,
-                            size: 5.5,
-                          ),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text(
-                              _isStreaming
-                                  ? '生成中'
-                                  : (_status.sessionActive
-                                      ? '本机 · ${_shortWorkspaceName()}'
-                                      : '未启动 ACP'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: 10.5,
-                                height: 1.1,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-        const SizedBox(width: 7),
-
-        // Right cluster: Model Pill + Quota/Workbench + New Chat
-        Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            SpringTap(
-              haptic: true,
-              borderRadius: BorderRadius.circular(999),
-              onTap: _openModelPicker,
-              child: DshGlassChrome(
-                radius: 999,
-                tintFill: pillBg,
-                shadowScale: 0.68,
-                padding: const EdgeInsets.fromLTRB(7, 0, 8, 0),
-                child: SizedBox(
-                  height: 42,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      MiniPeriodicKeycap(
-                        modelId: _meta.currentModel,
-                        modelName: rawModelName,
-                      ),
-                      const SizedBox(width: 5),
-                      ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: viewportWidth >= 520
-                              ? 145
-                              : (viewportWidth >= 390 ? 84 : 62),
-                        ),
-                        child: Text(
-                          modelLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: p.textPrimary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 2),
-                      Icon(
-                        Icons.keyboard_arrow_down_rounded,
-                        size: 15,
-                        color: p.textMuted,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            const SizedBox(width: 6),
-            SpringTap(
-              haptic: true,
-              borderRadius: BorderRadius.circular(999),
-              onTap: () => _openWorkbench(tab: workbenchOpen ? null : 0),
-              child: DshGlassChrome(
-                radius: 999,
-                tintFill: workbenchOpen ? p.accent.withAlpha(32) : pillBg,
-                borderColor: workbenchOpen ? p.accent.withAlpha(110) : null,
-                shadowScale: 0.68,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                child: SizedBox(
-                  height: 42,
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      if (_loadingQuota && _quota.isEmpty)
-                        SizedBox(
-                          width: 10,
-                          height: 10,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 1.5,
-                            color: p.accent,
-                          ),
-                        )
-                      else
-                        Container(
-                          width: 6.5,
-                          height: 6.5,
-                          decoration: BoxDecoration(
-                            color: quotaDotColor,
-                            shape: BoxShape.circle,
-                          ),
-                        ),
-                      if (quotaLabel.isNotEmpty) ...[
-                        const SizedBox(width: 5),
-                        Text(
-                          quotaLabel,
-                          style: TextStyle(
-                            fontFamily: 'JetBrainsMono',
-                            color: workbenchOpen ? p.accent : p.textPrimary,
-                            fontSize: 11,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            ),
-            if (!_status.sessionActive) ...[
-              const SizedBox(width: 6),
-              SpringTap(
-                haptic: true,
-                borderRadius: BorderRadius.circular(999),
-                onTap: () => _startAcpSession(),
-                child: Container(
-                  height: 42,
-                  padding: const EdgeInsets.symmetric(horizontal: 11),
-                  decoration: BoxDecoration(
-                    color: p.accent,
-                    borderRadius: BorderRadius.circular(999),
-                  ),
-                  alignment: Alignment.center,
-                  child: const Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(Icons.play_arrow_rounded, size: 15, color: Colors.white),
-                      SizedBox(width: 2),
-                      Text(
-                        '启动',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(width: 6),
-            SpringTap(
-              haptic: true,
-              borderRadius: BorderRadius.circular(999),
-              onTap: _newConversation,
-              child: DshGlassChrome(
-                radius: 999,
-                tintFill: pillBg,
-                shadowScale: 0.68,
-                child: SizedBox(
-                  width: 42,
-                  height: 42,
-                  child: Icon(
-                    Icons.edit_outlined,
-                    size: 18,
-                    color: p.textPrimary,
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-
-  Widget _buildPermissionBanner(PrismPalette p, PendingPermission perm) {
-    return Align(
-      alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 790),
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 4, 12, 6),
-          padding: const EdgeInsets.all(13),
-          decoration: islandDecoration(
-            p,
-            radius: 18,
-            fill: p.surfaceElevated,
-            borderColor: p.warning,
-            shadowScale: 0.75,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Icon(Icons.shield_outlined, size: 17, color: p.warning),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      perm.title,
-                      style: TextStyle(
-                        color: p.textPrimary,
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final opt in perm.options)
-                    if (opt is Map)
-                      ElevatedButton(
-                        onPressed: () {
-                          final oid = opt['option_id']?.toString();
-                          setState(() => _pendingPermission = null);
-                          _client.respondPermission(perm.rpcId, oid);
-                        },
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: p.accent,
-                          foregroundColor: Colors.white,
-                          visualDensity: VisualDensity.compact,
-                        ),
-                        child: Text((opt['name'] ?? '允许').toString()),
-                      ),
-                  OutlinedButton(
-                    onPressed: () {
-                      setState(() => _pendingPermission = null);
-                      _client.respondPermission(perm.rpcId, null);
-                    },
-                    style: OutlinedButton.styleFrom(
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: const Text('拒绝'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildSlashMenu(PrismPalette p) {
-    final q = _promptCtrl.text.toLowerCase();
-    final matches =
-        kSlashCommands.where((c) => c.command.startsWith(q)).toList();
-    if (matches.isEmpty) return const SizedBox.shrink();
-
-    return Align(
-      alignment: Alignment.center,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 790),
-        child: Container(
-          margin: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-          constraints: const BoxConstraints(maxHeight: 220),
-          decoration: islandDecoration(
-            p,
-            radius: 18,
-            fill: p.surfaceElevated,
-            shadowScale: 1.0,
-          ),
-          child: ListView.builder(
-            shrinkWrap: true,
-            itemCount: matches.length,
-            itemBuilder: (ctx, i) {
-              final item = matches[i];
-              return ListTile(
-                dense: true,
-                leading: Icon(item.icon, size: 17, color: p.accent),
-                title: Text(
-                  item.command,
-                  style: TextStyle(
-                    fontFamily: 'JetBrainsMono',
-                    color: p.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                subtitle: Text(
-                  item.description,
-                  style: TextStyle(color: p.textMuted, fontSize: 11.5),
-                ),
-                onTap: () {
-                  if (item.command == '/schedule') {
-                    _promptCtrl.text = '/schedule 5m ';
-                    _promptCtrl.selection = TextSelection.fromPosition(
-                      TextPosition(offset: _promptCtrl.text.length),
-                    );
-                    setState(() => _showSlashMenu = false);
-                  } else if (item.command == '/compact') {
-                    _promptCtrl.clear();
-                    setState(() => _showSlashMenu = false);
-                    _confirmAndCompact();
-                  } else {
-                    _promptCtrl.text = item.command;
-                    _sendPrompt();
-                  }
-                },
-              );
-            },
-          ),
-        ),
-      ),
+  void _openCommandPalette() {
+    showCommandPalette(
+      context: context,
+      client: _client,
+      workspace: _workspace,
+      sessions: _sessions,
+      plugins: _customizations.plugins,
+      skills: _customizations.skills,
+      onNewConversation: _newConversation,
+      onOpenCustomizations: ({int tab = 1, String? pluginId}) {
+        setState(() {
+          _activeSurface = MainSurfaceKind.customizations;
+          _customizationsInitialTab = tab;
+          _customizationsTargetPlugin = pluginId;
+        });
+      },
+      onOpenReview: _openReviewInSidePanel,
+      onOpenFiles: _openFilesInSidePanel,
+      onOpenTerminal: _openTerminalInSidePanel,
+      onOpenSettings: _openSettings,
+      onSelectSession: (s) => _loadConversation(s),
+      onOpenFile: (path) => _openFileInSidePanel(path),
+      onRunSkill: (cmd) {
+        setState(() => _activeSurface = MainSurfaceKind.chat);
+        _promptCtrl.text = cmd;
+        _promptCtrl.selection =
+            TextSelection.fromPosition(TextPosition(offset: cmd.length));
+        _promptFocus.requestFocus();
+      },
     );
   }
 
@@ -3144,339 +2532,1014 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     }
   }
 
-  Widget _buildComposer(PrismPalette p, double viewportWidth) {
-    final isDark = p.brightness == Brightness.dark;
+  void _scrollToBottom({bool animate = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_scrollCtrl.hasClients) return;
+      if (animate) {
+        _scrollCtrl.animateTo(
+          _scrollCtrl.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 260),
+          curve: Curves.easeOutCubic,
+        );
+      } else {
+        _scrollCtrl.jumpTo(_scrollCtrl.position.maxScrollExtent);
+      }
+    });
+  }
 
-    return SafeArea(
-      top: false,
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 790),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 10),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Unified Single-Row Composer Dock + Same-Row Animated Pixel Mascot
-                ComposerDockBar(
-                  clockTick: _liveClockTick,
-                  isStreaming: _isStreaming,
-                  activePhaseLabel: _activePhaseLabel,
-                  phaseStartedAt: _phaseStartedAt,
-                  steps: _plan,
-                  hasActiveSteps: _hasActiveSteps,
-                  stepsMinimizedByUser: _stepsMinimizedByUser,
-                  onMinimizeSteps: () =>
-                      setState(() => _stepsMinimizedByUser = true),
-                  onDismissSteps: () => setState(() => _plan = const []),
-                  activeTimers: _activeTimers,
-                  onCancelTimer: _cancelTimer,
-                  onOpenTimersPanel: () => _openWorkbench(tab: 1),
-                  queuedPrompt: _queuedPrompt,
-                  onSendQueuedNow: _sendQueuedNow,
-                  onRecallQueued: _recallQueued,
-                  showMascot: _showMascots,
-                  mascotStyle: _mascotStyle,
-                  mascotMood: _mascotMood,
-                  mascotPaused: _appPaused,
-                  getLiveTokPerSec: _currentLiveTokPerSec,
-                ),
+  void _showSnack(String msg) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
-                // DSH Go Concentric Frosted Glass Stadium Composer Capsule
-                ListenableBuilder(
-                  listenable: _promptFocus,
-                  builder: (ctx, child) {
-                    final prismActive = _promptFocus.hasFocus || _isStreaming;
-                    return DshGlassChrome(
-                      radius: 26,
-                      blurSigma: 16,
-                      shadowScale: prismActive ? 0.92 : 0.72,
-                      borderColor: prismActive
-                          ? p.accent.withAlpha(_isStreaming ? 160 : 115)
-                          : null,
-                      child: child!,
-                    );
-                  },
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                        SmoothReveal(
-                          open: _attachments.isNotEmpty,
-                          duration: PrismMotion.collapse,
-                          child: _attachments.isEmpty
-                              ? const SizedBox.shrink()
-                              : Padding(
-                                  padding:
-                                      const EdgeInsets.fromLTRB(10, 8, 10, 2),
-                                  child: SingleChildScrollView(
-                                    scrollDirection: Axis.horizontal,
-                                    child: Row(
-                                      children: _attachments
-                                          .asMap()
-                                          .entries
-                                          .map((entry) {
-                                        final idx = entry.key;
-                                        final att = entry.value;
-                                        return Container(
-                                          margin: const EdgeInsets.only(
-                                            right: 6,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: p.surfaceElevated,
-                                            borderRadius:
-                                                BorderRadius.circular(12),
-                                            border: Border.all(
-                                              color: p.borderEtched,
-                                            ),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              if (att.isImage &&
-                                                  att.previewBytes != null)
-                                                ClipRRect(
-                                                  borderRadius:
-                                                      BorderRadius.circular(6),
-                                                  child: Image.memory(
-                                                    att.previewBytes!,
-                                                    width: 22,
-                                                    height: 22,
-                                                    fit: BoxFit.cover,
-                                                  ),
-                                                )
-                                              else
-                                                Icon(
-                                                  att.mimeType
-                                                          .startsWith('video/')
-                                                      ? Icons.videocam_outlined
-                                                      : (att.isBinary
-                                                          ? Icons
-                                                              .insert_drive_file_outlined
-                                                          : Icons
-                                                              .description_outlined),
-                                                  size: 15,
-                                                  color: p.accent,
-                                                ),
-                                              const SizedBox(width: 6),
-                                              ConstrainedBox(
-                                                constraints:
-                                                    const BoxConstraints(
-                                                  maxWidth: 140,
-                                                ),
-                                                child: Text(
-                                                  att.name,
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: TextStyle(
-                                                    color: p.textPrimary,
-                                                    fontSize: 11.5,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 4),
-                                              GestureDetector(
-                                                onTap: () => setState(
-                                                  () => _attachments
-                                                      .removeAt(idx),
-                                                ),
-                                                child: Icon(
-                                                  Icons.close_rounded,
-                                                  size: 14,
-                                                  color: p.textMuted,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        );
-                                      }).toList(),
-                                    ),
-                                  ),
-                                ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.all(6),
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              // Concentric 36dp '+' Circle
-                              SpringTap(
-                                haptic: true,
-                                borderRadius: BorderRadius.circular(999),
-                                onTap: _openComposerPlusSheet,
-                                child: Container(
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    color: p.surfaceElevated,
-                                    shape: BoxShape.circle,
-                                    border: Border.all(color: p.borderEtched),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Icon(
-                                    Icons.add_rounded,
-                                    size: 19,
-                                    color: p.textPrimary,
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 8),
+  String _resolveHeaderTitle() {
+    if (_currentSessionTitle != null && _currentSessionTitle!.isNotEmpty) {
+      return _currentSessionTitle!;
+    }
+    if (_meta.sessionId.isNotEmpty) {
+      final matched = _sessions
+          .where((s) => s.sessionId == _meta.sessionId)
+          .firstOrNull;
+      if (matched != null && matched.title.isNotEmpty) {
+        return matched.title;
+      }
+      final shortId = _meta.sessionId.length >= 6
+          ? _meta.sessionId.substring(0, 6)
+          : _meta.sessionId;
+      return 'New Conversation ($shortId)';
+    }
+    return 'New Conversation';
+  }
 
-                              // Expanding TextField (1-6 lines, 1.45 lineHeight)
-                              Expanded(
-                                child: ConstrainedBox(
-                                  constraints:
-                                      const BoxConstraints(minHeight: 36),
-                                  child: Center(
-                                    heightFactor: 1.0,
-                                    child: TextField(
-                                      controller: _promptCtrl,
-                                      focusNode: _promptFocus,
-                                      minLines: 1,
-                                      maxLines: 6,
-                                      textInputAction: TextInputAction.newline,
-                                      style: TextStyle(
-                                        color: p.textPrimary,
-                                        fontSize: 15,
-                                        height: 1.45,
-                                      ),
-                                      decoration: InputDecoration(
-                                        filled: false,
-                                        isDense: true,
-                                        contentPadding:
-                                            const EdgeInsets.symmetric(
-                                          horizontal: 2,
-                                          vertical: 7,
-                                        ),
-                                        border: InputBorder.none,
-                                        enabledBorder: InputBorder.none,
-                                        focusedBorder: InputBorder.none,
-                                        hintText: _isStreaming
-                                            ? '生成中 · 输入内容可排队发送…'
-                                            : (_status.sessionActive
-                                                ? '向 AGY 提问，或输入 / …'
-                                                : '请先启动 ACP 或前往设置…'),
-                                        hintStyle: TextStyle(
-                                          color: p.placeholder,
-                                          fontSize: 14.5,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(width: 4),
+  String _shortWorkspaceName() {
+    final trimmed = _workspace.trim();
+    if (trimmed.isEmpty || trimmed == '/') return '/';
+    final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
+    return parts.isEmpty ? trimmed : parts.last;
+  }
 
-                              // 512K Optical Context Ring
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: ContextRingButton(
-                                  usedTokens: _usageUsed,
-                                  maxTokens: _usageSize,
-                                  onTap: _openContextQuotaSheet,
-                                ),
-                              ),
+  String? _compactQuotaSummary() {
+    final activeItem =
+        _quota.where((q) => !q.disabled && q.window == '5h').firstOrNull ??
+            _quota.where((q) => !q.disabled).firstOrNull;
+    if (activeItem == null || activeItem.percent == null) return null;
+    final pct = (activeItem.percent!.clamp(0.0, 1.0) * 100).round();
+    return '${activeItem.window == '5h' ? '5h ' : ''}$pct%';
+  }
 
-                              if (_isStreaming && _hasDraftText) ...[
-                                const SizedBox(width: 4),
-                                Tooltip(
-                                  message: '排队发送（本轮完成后自动发）',
-                                  child: SpringTap(
-                                    haptic: true,
-                                    borderRadius: BorderRadius.circular(999),
-                                    onTap: () {
-                                      final draft = _promptCtrl.text.trim();
-                                      if (draft.isEmpty) return;
-                                      HapticFeedback.selectionClick();
-                                      _promptCtrl.clear();
-                                      setState(() => _queuedPrompt = draft);
-                                    },
-                                    child: Container(
-                                      width: 36,
-                                      height: 36,
-                                      decoration: BoxDecoration(
-                                        color: p.accent,
-                                        shape: BoxShape.circle,
-                                      ),
-                                      alignment: Alignment.center,
-                                      child: const Icon(
-                                        Icons.arrow_upward_rounded,
-                                        color: Colors.white,
-                                        size: 18,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(width: 4),
+  (double, double) _densityMetrics() {
+    switch (_chatDensity) {
+      case 'compact':
+        return (840.0, 4.0);
+      case 'spacious':
+        return (700.0, 11.0);
+      default:
+        return (760.0, 7.0);
+    }
+  }
 
-                              // Concentric 36dp Send / Stop Circle
-                              SpringTap(
-                                haptic: true,
-                                borderRadius: BorderRadius.circular(999),
-                                onTap: () {
-                                  if (_isStreaming) {
-                                    _client.cancelTurn();
-                                    _stopPhaseTimer();
-                                    _turnStartedAt = null;
-                                    setState(() => _isStreaming = false);
-                                    _syncClockTicker();
-                                    _syncKeepScreenOn();
-                                  } else {
-                                    _sendPrompt();
-                                  }
-                                },
-                                child: AnimatedContainer(
-                                  duration: PrismMotion.of(
-                                    context,
-                                    PrismMotion.quick,
-                                  ),
-                                  curve: Curves.easeOutCubic,
-                                  width: 36,
-                                  height: 36,
-                                  decoration: BoxDecoration(
-                                    color: _isStreaming
-                                        ? p.danger
-                                        : (_hasDraftText ||
-                                                _attachments.isNotEmpty
-                                            ? p.accent
-                                            : p.surfaceElevated),
-                                    borderRadius: BorderRadius.circular(
-                                      _isStreaming ? 12 : 18,
-                                    ),
-                                    border: _isStreaming ||
-                                            _hasDraftText ||
-                                            _attachments.isNotEmpty
-                                        ? null
-                                        : Border.all(color: p.borderEtched),
-                                  ),
-                                  child: Icon(
-                                    _isStreaming
-                                        ? Icons.stop_rounded
-                                        : Icons.arrow_upward_rounded,
-                                    color: _isStreaming ||
-                                            _hasDraftText ||
-                                            _attachments.isNotEmpty
-                                        ? Colors.white
-                                        : p.textMuted,
-                                    size: 19,
-                                  ),
-                                ),
-                              ),
-                            ],
+  List<({InstalledPluginInfo plugin, PluginSidecarInfo sidecar, SidecarViewInfo view})>
+      _collectAuxPaneSidecars() {
+    final list =
+        <({InstalledPluginInfo plugin, PluginSidecarInfo sidecar, SidecarViewInfo view})>[];
+    for (final pl in _customizations.plugins.where((p) => p.enabled)) {
+      for (final sc in pl.sidecars.where((s) => s.hasWebUi)) {
+        for (final v in sc.views) {
+          if (v.entrypoint == 'SIDECAR_UI_ENTRYPOINT_AUX_PANE' ||
+              v.entrypoint.isEmpty) {
+            list.add((plugin: pl, sidecar: sc, view: v));
+          }
+        }
+      }
+    }
+    return list;
+  }
+
+  Future<void> _saveOverviewPrefs(OverviewSectionPrefs next) async {
+    setState(() => _overviewPrefs = next);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('ov_artifacts', next.showArtifacts);
+    await prefs.setBool('ov_steps', next.showSteps);
+    await prefs.setBool('ov_modified', next.showModifiedFiles);
+    await prefs.setBool('ov_tasks', next.showBackgroundTasks);
+    await prefs.setBool('ov_uploads', next.showUploads);
+  }
+
+  void _toggleOverview(bool isWide) {
+    if (!isWide) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: Colors.transparent,
+        isScrollControlled: true,
+        builder: (ctx) => _buildOverviewWidget(
+          isSheet: true,
+          closeOverlay: () => Navigator.pop(ctx),
+        ),
+      );
+      return;
+    }
+    setState(() => _overviewOpen = !_overviewOpen);
+  }
+
+  Widget _buildOverviewWidget({
+    required bool isSheet,
+    required VoidCallback closeOverlay,
+  }) {
+    final uploads = <String>[];
+    for (final m in _messages.where((m) => m.role == 'user')) {
+      for (final f in m.fileAttachments) {
+        if (!uploads.contains(f.name)) uploads.add(f.name);
+      }
+    }
+    return OverviewPanel(
+      isSheet: isSheet,
+      gitReview: _gitReview,
+      artifacts: _artifacts,
+      plan: _plan,
+      activeTimers: _activeTimers,
+      uploadedFiles: uploads,
+      auxPaneApps: _mcpApps.where((a) => a.hasAuxPane).toList(),
+      auxPaneSidecars: _collectAuxPaneSidecars(),
+      sectionPrefs: _overviewPrefs,
+      onSectionPrefsChanged: _saveOverviewPrefs,
+      onOpenReview: () {
+        closeOverlay();
+        _openReviewInSidePanel();
+      },
+      onOpenFiles: () {
+        closeOverlay();
+        _openFilesInSidePanel();
+      },
+      onOpenTerminal: () {
+        closeOverlay();
+        _openTerminalInSidePanel();
+      },
+      onOpenCustomizations: () {
+        closeOverlay();
+        setState(() {
+          _activeSurface = MainSurfaceKind.customizations;
+          _customizationsInitialTab = 1;
+        });
+      },
+      onOpenArtifact: (a) {
+        closeOverlay();
+        _openArtifactInSidePanel(a);
+      },
+      onOpenMcpApp: (app) {
+        closeOverlay();
+        _openMcpAppInSidePanel(app);
+      },
+      onOpenSidecar: (pl, sc, v) {
+        closeOverlay();
+        _openSidecarInSidePanel(pl, sc, v);
+      },
+      onCancelTimer: _cancelTimer,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = PrismPalette.of(context);
+    final width = MediaQuery.of(context).size.width;
+    final isWide = width >= 840;
+    final quotaBadge = _compactQuotaSummary();
+    final globalApps = _mcpApps.where((a) => a.hasGlobal).toList();
+    final auxApps = _mcpApps.where((a) => a.hasAuxPane).toList();
+    final auxSidecars = _collectAuxPaneSidecars();
+
+    Widget buildSidebar({required bool isDrawer}) {
+      return DesktopSidebar(
+        status: _status,
+        meta: _meta,
+        sessions: _sessions,
+        projects: _projects,
+        globalPluginApps: globalApps,
+        activeSurface: _activeSurface,
+        activeGlobalAppKey: _activeGlobalPlugin != null
+            ? '${_activeGlobalPlugin!.serverKey}:${_activeGlobalPlugin!.toolName}'
+            : null,
+        loadingSessions: _loadingSessions,
+        isDrawer: isDrawer,
+        activeTimers: _activeTimers,
+        quotaBadgeText: quotaBadge,
+        onNewConversation: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _newConversation();
+        },
+        onOpenAutomations: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          setState(() => _activeSurface = MainSurfaceKind.automations);
+        },
+        onOpenCustomizations: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          setState(() {
+            _activeSurface = MainSurfaceKind.customizations;
+            _customizationsTargetPlugin = null;
+          });
+          unawaited(_refreshCustomizationsAndApps());
+        },
+        onRefreshSessions: () {
+          _refreshSessions();
+          _refreshWorkspaceMeta();
+        },
+        onSelectSession: (s) {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _loadConversation(s);
+        },
+        onSelectProject: (path) {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _switchProjectPath(path);
+        },
+        onAddOrSwitchWorkspace: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _promptChangeWorkspace();
+        },
+        onOpenGlobalPlugin: (app) {
+          if (isDrawer) Navigator.of(context).maybePop();
+          setState(() {
+            _activeGlobalPlugin = app;
+            _activeSurface = MainSurfaceKind.globalPlugin;
+          });
+        },
+        onOpenQuota: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _openContextQuotaSheet();
+        },
+        onOpenSettings: () {
+          if (isDrawer) Navigator.of(context).maybePop();
+          _openSettings();
+        },
+        onCancelTimer: _cancelTimer,
+        onToggleCollapse: isDrawer
+            ? null
+            : () async {
+                final next = !_sidebarCollapsed;
+                setState(() => _sidebarCollapsed = next);
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('sidebar_collapsed', next);
+              },
+      );
+    }
+
+    final showSidePanel = _sidePanelOpen && _sideTabs.isNotEmpty;
+    final hideMainForMaximized = isWide && showSidePanel && _sidePanelMaximized;
+    final phoneFullSidePanel = !isWide && showSidePanel;
+
+    return Scaffold(
+      key: _scaffoldKey,
+      backgroundColor: p.bg,
+      drawer: isWide
+          ? null
+          : Drawer(
+              backgroundColor: p.sidebar,
+              elevation: 0,
+              width: 284,
+              child: buildSidebar(isDrawer: true),
+            ),
+      body: SafeArea(
+        bottom: false,
+        child: Row(
+          children: [
+            if (isWide && !_sidebarCollapsed) buildSidebar(isDrawer: false),
+
+            // Center Main Surface (Hidden only if SidePanel is maximized on tablet or full-screen on phone)
+            if (!hideMainForMaximized && !phoneFullSidePanel)
+              Expanded(
+                flex: 56,
+                child: Column(
+                  children: [
+                    _buildDesktopTopBar(p, isWide),
+                    Expanded(
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: _buildActiveMainSurface(p, isWide),
                           ),
-                        ),
-                      ],
+                          if (_activeSurface == MainSurfaceKind.chat &&
+                              isWide &&
+                              _overviewOpen)
+                            Positioned.fill(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.translucent,
+                                onTap: () =>
+                                    setState(() => _overviewOpen = false),
+                              ),
+                            ),
+                          if (_activeSurface == MainSurfaceKind.chat &&
+                              isWide &&
+                              _overviewOpen)
+                            Positioned(
+                              top: 10,
+                              right: 12,
+                              child: _buildOverviewWidget(
+                                isSheet: false,
+                                closeOverlay: () =>
+                                    setState(() => _overviewOpen = false),
+                              ),
+                            ),
+                        ],
+                      ),
                     ),
+                  ],
                 ),
+              ),
+
+            // Right Side Panel (Tablet split/maximized OR Phone full-screen)
+            if (showSidePanel)
+              Expanded(
+                flex: (hideMainForMaximized || phoneFullSidePanel) ? 1 : 44,
+                child: SidePanel(
+                  client: _client,
+                  workspace: _workspace,
+                  sessionId: _meta.sessionId,
+                  tabs: _sideTabs,
+                  activeIndex: _sideTabIndex,
+                  maximized: _sidePanelMaximized,
+                  isFullScreenPhone: phoneFullSidePanel,
+                  artifacts: _artifacts,
+                  auxPaneApps: auxApps,
+                  auxPaneSidecars: auxSidecars,
+                  onSelectTab: (i) => setState(() => _sideTabIndex = i),
+                  onCloseTab: (i) {
+                    setState(() {
+                      _sideTabs.removeAt(i);
+                      if (_sideTabs.isEmpty) {
+                        _sidePanelOpen = false;
+                        _sidePanelMaximized = false;
+                        _sideTabIndex = 0;
+                      } else if (_sideTabIndex >= _sideTabs.length) {
+                        _sideTabIndex = _sideTabs.length - 1;
+                      }
+                    });
+                  },
+                  onPromotePreviewTab: (i) {
+                    if (i >= 0 && i < _sideTabs.length) {
+                      setState(() => _sideTabs[i].isPreview = false);
+                    }
+                  },
+                  onAddNewTab: _addNewSideTab,
+                  onToggleMaximize: () => setState(
+                    () => _sidePanelMaximized = !_sidePanelMaximized,
+                  ),
+                  onClosePanel: () => setState(() {
+                    _sidePanelOpen = false;
+                    _sidePanelMaximized = false;
+                  }),
+                  onReplaceTab: (replacement) {
+                    setState(() {
+                      final idx = _sideTabIndex.clamp(0, _sideTabs.length - 1);
+                      _sideTabs[idx] = replacement;
+                    });
+                  },
+                  onOpenFile: (path) => _openFileInSidePanel(path),
+                  onOpenArtifact: _openArtifactInSidePanel,
+                  onOpenMcpApp: (app) => _openMcpAppInSidePanel(app),
+                  onOpenSidecar: _openSidecarInSidePanel,
+                  onSendMessage: (text, {bool startNew = false}) async {
+                    if (startNew) {
+                      await _newConversation();
+                    }
+                    await _sendPrompt(text);
+                  },
+                  onUpdateModelContext: (label, text) {
+                    setState(() {
+                      _attachedAppContexts
+                          .removeWhere((c) => c.label == label);
+                      if (text.isNotEmpty) {
+                        _attachedAppContexts.add(AttachedAppContext(
+                          serverKey: label,
+                          label: label,
+                          text: text,
+                        ));
+                      }
+                    });
+                  },
+                  onQuoteText: _quoteTextToComposer,
+                  onOpenUrl: _openBrowserInSidePanel,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildDesktopTopBar(PrismPalette p, bool isWide) {
+    final title = switch (_activeSurface) {
+      MainSurfaceKind.chat => _resolveHeaderTitle(),
+      MainSurfaceKind.customizations => 'Customizations',
+      MainSurfaceKind.automations => 'Automations',
+      MainSurfaceKind.globalPlugin =>
+        _activeGlobalPlugin?.labelFor('global') ?? 'Plugin',
+    };
+
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      decoration: BoxDecoration(
+        color: p.bg,
+        border: Border(bottom: BorderSide(color: p.borderEtched)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            icon: Icon(
+              isWide ? Icons.view_sidebar_outlined : Icons.menu_rounded,
+              size: 18,
+              color: p.textSecondary,
+            ),
+            onPressed: () async {
+              if (!isWide) {
+                _scaffoldKey.currentState?.openDrawer();
+              } else {
+                final next = !_sidebarCollapsed;
+                setState(() => _sidebarCollapsed = next);
+                final prefs = await SharedPreferences.getInstance();
+                await prefs.setBool('sidebar_collapsed', next);
+              }
+            },
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Toggle Sidebar',
+          ),
+          if (isWide) ...[
+            IconButton(
+              icon: Icon(Icons.arrow_back_rounded,
+                  size: 16,
+                  color: (_navBackStack.isNotEmpty ||
+                          _activeSurface != MainSurfaceKind.chat)
+                      ? p.textSecondary
+                      : p.placeholder),
+              onPressed: (_navBackStack.isNotEmpty ||
+                      _activeSurface != MainSurfaceKind.chat)
+                  ? _navigateBack
+                  : null,
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Back',
+            ),
+            IconButton(
+              icon: Icon(Icons.arrow_forward_rounded,
+                  size: 16,
+                  color: _navForwardStack.isNotEmpty
+                      ? p.textSecondary
+                      : p.placeholder),
+              onPressed: _navForwardStack.isNotEmpty ? _navigateForward : null,
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Forward',
+            ),
+          ],
+          IconButton(
+            icon: Icon(Icons.search_rounded, size: 17, color: p.textSecondary),
+            onPressed: _openCommandPalette,
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Search & Command Palette',
+          ),
+          const SizedBox(width: 4),
+          Expanded(
+            child: Row(
+              children: [
+                if (_activeSurface == MainSurfaceKind.chat) ...[
+                  Flexible(
+                    flex: 0,
+                    child: InkWell(
+                      onTap: _promptChangeWorkspace,
+                      child: Text(
+                        _shortWorkspaceName(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(color: p.textMuted, fontSize: 13),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    child: Text('/', style: TextStyle(color: p.placeholder)),
+                  ),
+                ],
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: p.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+                if (_loadingHistory) ...[
+                  const SizedBox(width: 6),
+                  SizedBox(
+                    width: 11,
+                    height: 11,
+                    child: CircularProgressIndicator(
+                        strokeWidth: 1.6, color: p.accent),
+                  ),
+                ],
               ],
             ),
+          ),
+          if (!_status.sessionActive)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: ElevatedButton.icon(
+                onPressed: () => _startAcpSession(),
+                icon: const Icon(Icons.play_arrow_rounded, size: 15),
+                label: const Text('Start ACP', style: TextStyle(fontSize: 12)),
+                style: ElevatedButton.styleFrom(
+                  visualDensity: VisualDensity.compact,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+              ),
+            ),
+          PopupMenuButton<String>(
+            icon: Icon(Icons.more_vert_rounded,
+                size: 17, color: p.textSecondary),
+            color: p.surfaceElevated,
+            tooltip: 'More actions',
+            onSelected: (v) {
+              switch (v) {
+                case 'new':
+                  _newConversation();
+                  break;
+                case 'reload':
+                  _reloadAcpSession();
+                  break;
+                case 'quota':
+                  _openContextQuotaSheet();
+                  break;
+                case 'customizations':
+                  setState(() => _activeSurface = MainSurfaceKind.customizations);
+                  break;
+                case 'settings':
+                  _openSettings();
+                  break;
+              }
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'new', child: Text('New Conversation')),
+              PopupMenuItem(value: 'reload', child: Text('Reload ACP Session')),
+              PopupMenuItem(value: 'quota', child: Text('Context & Quota')),
+              PopupMenuItem(
+                  value: 'customizations', child: Text('Customizations')),
+              PopupMenuItem(value: 'settings', child: Text('Settings')),
+            ],
+          ),
+          if (_activeSurface == MainSurfaceKind.chat)
+            IconButton(
+              icon: Icon(
+                Icons.article_outlined,
+                size: 17,
+                color: _overviewOpen ? p.accent : p.textSecondary,
+              ),
+              onPressed: () => _toggleOverview(isWide),
+              visualDensity: VisualDensity.compact,
+              tooltip: 'Toggle Overview Panel',
+            ),
+          IconButton(
+            icon: Icon(
+              Icons.vertical_split_outlined,
+              size: 17,
+              color: _sidePanelOpen ? p.accent : p.textSecondary,
+            ),
+            onPressed: () {
+              if (_sidePanelOpen) {
+                setState(() {
+                  _sidePanelOpen = false;
+                  _sidePanelMaximized = false;
+                });
+              } else if (_sideTabs.isNotEmpty) {
+                setState(() => _sidePanelOpen = true);
+              } else {
+                _addNewSideTab();
+              }
+            },
+            visualDensity: VisualDensity.compact,
+            tooltip: 'Toggle Side Panel',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActiveMainSurface(PrismPalette p, bool isWide) {
+    if (_activeSurface == MainSurfaceKind.customizations) {
+      return CustomizationsPage(
+        client: _client,
+        workspace: _workspace,
+        data: _customizations,
+        marketplace: _marketplace,
+        mcpApps: _mcpApps,
+        loadingCustomizations: _loadingCustomizations,
+        loadingMarketplace: _loadingMarketplace,
+        sessionActive: _status.sessionActive,
+        pendingAcpReload: _pendingAcpReload,
+        initialTab: _customizationsInitialTab,
+        initialTargetPluginId: _customizationsTargetPlugin,
+        onRefreshAll: _refreshCustomizationsAndApps,
+        onReloadAcpSession: _reloadAcpSession,
+        onMarkAcpNeedsReload: () => setState(() => _pendingAcpReload = true),
+        onUsePromptInChat: (prompt) {
+          setState(() => _activeSurface = MainSurfaceKind.chat);
+          _promptCtrl.text = prompt;
+          _promptCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: prompt.length),
+          );
+          _promptFocus.requestFocus();
+        },
+        onOpenMcpAppInSidePanel: (app) {
+          setState(() => _activeSurface = MainSurfaceKind.chat);
+          _openMcpAppInSidePanel(app);
+        },
+        onOpenMcpAppGlobal: (app) {
+          setState(() {
+            _activeGlobalPlugin = app;
+            _activeSurface = MainSurfaceKind.globalPlugin;
+          });
+        },
+        onOpenSidecar: (pl, sc, v) {
+          setState(() => _activeSurface = MainSurfaceKind.chat);
+          _openSidecarInSidePanel(pl, sc, v);
+        },
+        onOpenUrl: _openBrowserInSidePanel,
+      );
+    }
+
+    if (_activeSurface == MainSurfaceKind.automations) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ScheduledTasksPanel(
+            timers: _activeTimers,
+            onCancelTimer: _cancelTimer,
+            onCreateLocalTimer: _createLocalTimer,
+          ),
+        ),
+      );
+    }
+
+    if (_activeSurface == MainSurfaceKind.globalPlugin &&
+        _activeGlobalPlugin != null) {
+      return McpAppWebView(
+        client: _client,
+        tool: _activeGlobalPlugin!,
+        mode: McpAppSurfaceMode.global,
+        onOpenUrl: _openBrowserInSidePanel,
+      );
+    }
+
+    // Main Chat Canvas
+    final (maxProseWidth, bubblePadY) = _densityMetrics();
+    final hasHiddenNotice =
+        _hiddenHistoryCount != null && _hiddenHistoryCount! > 0;
+
+    return Stack(
+      children: [
+        Column(
+          children: [
+            Expanded(
+              child: Listener(
+                behavior: HitTestBehavior.translucent,
+                onPointerDown: (_) {
+                  if (_showSlashMenu || _showMentionMenu) {
+                    setState(() {
+                      _showSlashMenu = false;
+                      _showMentionMenu = false;
+                    });
+                  }
+                },
+                child: _messages.isEmpty
+                    ? StudioHome(
+                        status: _status,
+                        meta: _meta,
+                        sessions: _sessions,
+                        quotaItems: _quota,
+                        quotaLoading: _loadingQuota,
+                        quotaError: _quotaError,
+                        workspace: _workspace,
+                        gitBranch: _gitReview?.branch ?? '',
+                        installedPluginCount: _customizations.plugins.length,
+                        usageUsed: _usageUsed,
+                        usageSize: _usageSize,
+                        activeTimerCount: _activeTimers.length,
+                        useFlex: widget.appFont == AppFont.googleSansFlex,
+                        showMascot: _showMascots,
+                        mascotStyle: _mascotStyle,
+                        onRefreshQuota: _refreshQuota,
+                        onOpenVial: _openContextQuotaSheet,
+                        onOpenTimers: () => setState(
+                            () => _activeSurface = MainSurfaceKind.automations),
+                        onOpenModelPicker: _openModelPicker,
+                        onSelectStarterPrompt: (prompt) {
+                          _promptCtrl.text = prompt;
+                          _promptFocus.requestFocus();
+                        },
+                        onOpenSettings: _openSettings,
+                        onOpenCustomizations: () => setState(() {
+                          _activeSurface = MainSurfaceKind.customizations;
+                          _customizationsInitialTab = 1;
+                        }),
+                      )
+                    : ListView.builder(
+                        controller: _scrollCtrl,
+                        cacheExtent: 600,
+                        addAutomaticKeepAlives: false,
+                        addRepaintBoundaries: false,
+                        padding: const EdgeInsets.fromLTRB(8, 12, 8, 14),
+                        itemCount: hasHiddenNotice
+                            ? _messages.length + 1
+                            : _messages.length,
+                        itemBuilder: (ctx, i) {
+                          if (hasHiddenNotice && i == 0) {
+                            return Padding(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 10),
+                              child: Center(
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 12, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: p.surface,
+                                    borderRadius: BorderRadius.circular(999),
+                                    border: Border.all(color: p.borderEtched),
+                                  ),
+                                  child: Text(
+                                    '仅展示最近 ${_messages.length} 条记录（已自动折叠 $_hiddenHistoryCount 条更早消息以保障流畅度）',
+                                    style: TextStyle(
+                                      color: p.textMuted,
+                                      fontSize: 11,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          final msg = _messages[hasHiddenNotice ? i - 1 : i];
+                          return MessageBubble(
+                            key: ValueKey(msg.id),
+                            message: msg,
+                            maxProseWidth: maxProseWidth,
+                            verticalPadding: bubblePadY,
+                            client: _client,
+                            mcpApps: _mcpApps,
+                            marketplace: _marketplace,
+                            onInspectTool: (t) =>
+                                showToolInspectSheet(context, t),
+                            onQuoteText: _quoteTextToComposer,
+                            onTapLink: _handleUriLink,
+                            onOpenMcpAppInSidePanel: (app) =>
+                                _openMcpAppInSidePanel(app),
+                            onMcpSendMessage: (text, {bool startNew = false}) async {
+                              if (startNew) await _newConversation();
+                              await _sendPrompt(text);
+                            },
+                            onMcpUpdateModelContext: (label, text) {
+                              setState(() {
+                                _attachedAppContexts
+                                    .removeWhere((c) => c.label == label);
+                                if (text.isNotEmpty) {
+                                  _attachedAppContexts.add(AttachedAppContext(
+                                    serverKey: label,
+                                    label: label,
+                                    text: text,
+                                  ));
+                                }
+                              });
+                            },
+                            onMcpOpenUrl: _openBrowserInSidePanel,
+                            onMcpOpenFileUri: (uri) {
+                              final clean = uri.startsWith('file://')
+                                  ? uri.substring(7)
+                                  : uri;
+                              _openFileInSidePanel(clean);
+                            },
+                            onInstallPluginSpec: (spec) async {
+                              try {
+                                await _client.installPlugin(spec);
+                                setState(() => _pendingAcpReload = true);
+                                unawaited(_refreshCustomizationsAndApps());
+                                _showSnack('已安装 $spec');
+                              } catch (e) {
+                                _showSnack('安装失败: $e');
+                              }
+                            },
+                            onOpenPluginDetail: (id) {
+                              setState(() {
+                                _activeSurface = MainSurfaceKind.customizations;
+                                _customizationsInitialTab = 0;
+                                _customizationsTargetPlugin = id;
+                              });
+                            },
+                          );
+                        },
+                      ),
+              ),
+            ),
+            if (_pendingPermission != null)
+              _buildPermissionBanner(p, _pendingPermission!),
+            DesktopComposer(
+              promptCtrl: _promptCtrl,
+              promptFocus: _promptFocus,
+              clockTick: _liveClockTick,
+              isStreaming: _isStreaming,
+              activePhaseLabel: _activePhaseLabel,
+              phaseStartedAt: _phaseStartedAt,
+              steps: _plan,
+              hasActiveSteps: _hasActiveSteps,
+              activeTimers: _activeTimers,
+              queuedPrompt: _queuedPrompt,
+              hasDraftText: _hasDraftText,
+              workspace: _workspace,
+              gitReview: _gitReview,
+              meta: _meta,
+              sessionActive: _status.sessionActive,
+              usageUsed: _usageUsed,
+              usageSize: _usageSize,
+              getLiveTokPerSec: _currentLiveTokPerSec,
+              attachments: _attachments,
+              attachedAppContexts: _attachedAppContexts,
+              showSlashMenu: _showSlashMenu,
+              slashQuery: _promptCtrl.text.toLowerCase(),
+              enabledSkills: _customizations.skills,
+              showMentionMenu: _showMentionMenu,
+              mentionQuery: _mentionQuery,
+              mentionFiles: _mentionFiles,
+              recentSessions: _sessions,
+              rules: _customizations.rules,
+              mcpServers: _customizations.mcpServers,
+              onSend: () => _sendPrompt(),
+              onCancelTurn: () {
+                _client.cancelTurn();
+                _stopPhaseTimer();
+                _turnStartedAt = null;
+                setState(() => _isStreaming = false);
+                _syncClockTicker();
+                _syncKeepScreenOn();
+              },
+              onQueuePrompt: () {
+                final draft = _promptCtrl.text.trim();
+                if (draft.isEmpty) return;
+                _promptCtrl.clear();
+                setState(() => _queuedPrompt = draft);
+              },
+              onSendQueuedNow: _sendQueuedNow,
+              onRecallQueued: _recallQueued,
+              onOpenPlusMenu: _openComposerPlusMenu,
+              onRemoveAttachment: (idx) =>
+                  setState(() => _attachments.removeAt(idx)),
+              onRemoveAppContext: (idx) =>
+                  setState(() => _attachedAppContexts.removeAt(idx)),
+              onOpenModelPicker: _openModelPicker,
+              onOpenContextVial: _openContextQuotaSheet,
+              onSelectMode: (id) async {
+                try {
+                  final updated = await _client.setMode(id);
+                  final prefs = await SharedPreferences.getInstance();
+                  await prefs.setString('saved_mode', id);
+                  if (mounted) setState(() => _meta = updated);
+                } catch (e) {
+                  _showSnack('切换模式失败: $e');
+                }
+              },
+              onOpenReview: _openReviewInSidePanel,
+              onInsertSlashCommand: (cmd) {
+                if (cmd == '/schedule') {
+                  _promptCtrl.text = '/schedule 5m ';
+                  _promptCtrl.selection = TextSelection.fromPosition(
+                    TextPosition(offset: _promptCtrl.text.length),
+                  );
+                  setState(() => _showSlashMenu = false);
+                } else if (cmd == '/compact') {
+                  _promptCtrl.clear();
+                  setState(() => _showSlashMenu = false);
+                  _confirmAndCompact();
+                } else {
+                  _promptCtrl.text = '$cmd ';
+                  _promptCtrl.selection = TextSelection.fromPosition(
+                    TextPosition(offset: _promptCtrl.text.length),
+                  );
+                  setState(() => _showSlashMenu = false);
+                }
+              },
+              onInsertMention: (insert) {
+                final text = _promptCtrl.text;
+                final cursor = _promptCtrl.selection.baseOffset;
+                final safeCursor =
+                    (cursor >= 0 && cursor <= text.length) ? cursor : text.length;
+                final before = text.substring(0, safeCursor);
+                final after = text.substring(safeCursor);
+                final updatedBefore = before.replaceFirst(
+                  RegExp(r'@[^\s]*$'),
+                  insert,
+                );
+                _promptCtrl.text = '$updatedBefore$after';
+                _promptCtrl.selection = TextSelection.fromPosition(
+                  TextPosition(offset: updatedBefore.length),
+                );
+                setState(() => _showMentionMenu = false);
+              },
+              onCancelTimer: _cancelTimer,
+              onOpenAutomations: () => setState(
+                  () => _activeSurface = MainSurfaceKind.automations),
+            ),
+          ],
+        ),
+
+        // Scroll-to-Bottom Button
+        Positioned(
+          right: 18,
+          bottom: 112,
+          child: ValueListenableBuilder<bool>(
+            valueListenable: _showScrollToBottom,
+            builder: (_, showBot, __) {
+              if (!showBot) return const SizedBox.shrink();
+              return InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: () => _scrollToBottom(animate: true),
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: p.border),
+                  ),
+                  alignment: Alignment.center,
+                  child: Icon(Icons.arrow_downward_rounded,
+                      size: 17, color: p.textPrimary),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPermissionBanner(PrismPalette p, PendingPermission perm) {
+    return Align(
+      alignment: Alignment.center,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780),
+        child: Container(
+          margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+          padding: const EdgeInsets.all(13),
+          decoration: BoxDecoration(
+            color: p.surfaceElevated,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p.warning),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.shield_outlined, size: 17, color: p.warning),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      perm.title,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  for (final opt in perm.options)
+                    if (opt is Map)
+                      ElevatedButton(
+                        onPressed: () {
+                          final oid = opt['option_id']?.toString();
+                          setState(() => _pendingPermission = null);
+                          _client.respondPermission(perm.rpcId, oid);
+                        },
+                        style: ElevatedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: Text((opt['name'] ?? '允许').toString()),
+                      ),
+                  OutlinedButton(
+                    onPressed: () {
+                      setState(() => _pendingPermission = null);
+                      _client.respondPermission(perm.rpcId, null);
+                    },
+                    style: OutlinedButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    child: const Text('拒绝'),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

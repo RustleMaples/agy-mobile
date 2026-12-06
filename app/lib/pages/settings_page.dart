@@ -133,7 +133,7 @@ class _SettingsPageState extends State<SettingsPage> {
     final useFlex = _appFont == AppFont.googleSansFlex;
 
     return Scaffold(
-      backgroundColor: p.sidebar,
+      backgroundColor: p.bg,
       body: SafeArea(
         child: Align(
           alignment: Alignment.topCenter,
@@ -141,81 +141,77 @@ class _SettingsPageState extends State<SettingsPage> {
             constraints: const BoxConstraints(maxWidth: 820),
             child: Column(
               children: [
-                // Floating Top Header Island
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
-                  child: Container(
-                    height: 48,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    decoration: islandDecoration(
-                      p,
-                      radius: 999,
-                      shadowScale: 0.8,
-                    ),
-                    child: Row(
-                      children: [
-                        IconButton(
-                          icon: Icon(
-                            Icons.arrow_back_rounded,
-                            size: 20,
+                // Flat Desktop Header Bar
+                Container(
+                  height: 50,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: p.bg,
+                    border: Border(bottom: BorderSide(color: p.borderEtched)),
+                  ),
+                  child: Row(
+                    children: [
+                      IconButton(
+                        icon: Icon(
+                          Icons.arrow_back_rounded,
+                          size: 19,
+                          color: p.textPrimary,
+                        ),
+                        onPressed: () => Navigator.pop(context),
+                        tooltip: '返回',
+                      ),
+                      Icon(
+                        Icons.settings_outlined,
+                        size: 17,
+                        color: p.textSecondary,
+                      ),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Text(
+                          'Settings',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
                             color: p.textPrimary,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
                           ),
-                          onPressed: () => Navigator.pop(context),
-                          tooltip: '返回',
                         ),
-                        Icon(
-                          Icons.tune_rounded,
+                      ),
+                      PulseDot(
+                        color: widget.status.sessionActive
+                            ? p.success
+                            : p.warning,
+                        pulse: widget.status.sessionActive,
+                        size: 6.5,
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        widget.status.sessionActive ? 'ACP 运行中' : '未启动',
+                        style: TextStyle(color: p.textMuted, fontSize: 11),
+                      ),
+                      const SizedBox(width: 4),
+                      IconButton(
+                        icon: Icon(
+                          Icons.refresh_rounded,
                           size: 18,
-                          color: p.accent,
+                          color: p.textSecondary,
                         ),
-                        const SizedBox(width: 9),
-                        Expanded(
-                          child: Text(
-                            '外观与空间设置',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: p.textPrimary,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                        ),
-                        PulseDot(
-                          color: widget.status.sessionActive
-                              ? p.success
-                              : p.warning,
-                          pulse: widget.status.sessionActive,
-                          size: 6.5,
-                        ),
-                        const SizedBox(width: 6),
-                        Text(
-                          widget.status.sessionActive ? 'ACP 运行中' : '未启动',
-                          style: TextStyle(color: p.textMuted, fontSize: 11),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          icon: Icon(
-                            Icons.refresh_rounded,
-                            size: 19,
-                            color: p.textSecondary,
-                          ),
-                          onPressed: widget.onRefreshStatus,
-                          tooltip: '刷新环境状态',
-                        ),
-                      ],
-                    ),
+                        onPressed: widget.onRefreshStatus,
+                        tooltip: '刷新环境状态',
+                      ),
+                    ],
                   ),
                 ),
 
-                // Floating Settings Islands Feed
+                // Flat Desktop Settings Feed
                 Expanded(
                   child: ListView(
-                    padding: const EdgeInsets.fromLTRB(14, 8, 14, 28),
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                     children: [
-                      // Island 1: Theme Swatches with Miniature Islands Preview
+                      // Card 1: Theme Swatches
                       _IslandCard(
-                        title: '外观主题 · ISLANDS × PRISM',
+                        title: 'APPEARANCE · THEME',
                         icon: Icons.palette_outlined,
                         child: LayoutBuilder(
                           builder: (ctx, c) {
@@ -1250,43 +1246,36 @@ class _IslandCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
     return Container(
-      decoration: islandDecoration(p, radius: 22),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const PrismTopFilament(
-            leftFraction: 0.08,
-            widthFraction: 0.36,
-            opacity: 0.55,
-          ),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.borderEtched),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
               children: [
-                Row(
-                  children: [
-                    Icon(icon, size: 16, color: p.accent),
-                    const SizedBox(width: 7),
-                    Text(
-                      title,
-                      style: TextStyle(
-                        fontFamily: 'JetBrainsMono',
-                        color: p.textMuted,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w600,
-                        letterSpacing: 0.6,
-                      ),
-                    ),
-                  ],
+                Icon(icon, size: 15, color: p.textSecondary),
+                const SizedBox(width: 7),
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: 'JetBrainsMono',
+                    color: p.textMuted,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0.5,
+                  ),
                 ),
-                const SizedBox(height: 12),
-                child,
               ],
             ),
-          ),
-        ],
+            const SizedBox(height: 12),
+            child,
+          ],
+        ),
       ),
     );
   }
