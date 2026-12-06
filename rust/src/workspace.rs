@@ -286,7 +286,7 @@ pub async fn git_review(rootfs: &str, workspace: &str) -> Result<GitReviewSummar
     Ok(summary)
 }
 
-const LIST_ARTIFACTS_PY: &str = r#"
+const LIST_ARTIFACTS_PY: &str = r###"
 import datetime, json, os, sys
 
 sid = sys.argv[1] if len(sys.argv) > 1 else ""
@@ -335,7 +335,7 @@ for name in sorted(os.listdir(base)):
 
 items.sort(key=lambda x: x["updated_at"], reverse=True)
 print(json.dumps(items, ensure_ascii=False))
-"#;
+"###;
 
 pub async fn list_artifacts(rootfs: &str, session_id: &str) -> Result<Vec<ArtifactInfo>> {
     if session_id.trim().is_empty()

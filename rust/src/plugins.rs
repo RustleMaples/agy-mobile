@@ -1024,7 +1024,7 @@ pub async fn create_plugin(
         description.trim().to_string()
     };
 
-    let py = r#"
+    let py = r###"
 import json, os, sys
 name, disp, desc = sys.argv[1], sys.argv[2], sys.argv[3]
 pdir = os.path.join("/root/.gemini/config/plugins", name)
@@ -1046,7 +1046,7 @@ with open(os.path.join(pdir, "README.md"), "w", encoding="utf-8") as f:
 with open(os.path.join(pdir, "skills", name, "SKILL.md"), "w", encoding="utf-8") as f:
     f.write(f"---\nname: {name}\ndescription: {desc}\n---\n\n# {disp}\n\nDescribe instructions for /{name} here.\n")
 print(pdir)
-"#;
+"###;
     run_chroot_python(rootfs, py, &[&safe_name, &disp, &desc]).await
 }
 
