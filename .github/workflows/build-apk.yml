@@ -39,11 +39,11 @@ jobs:
           cargo ndk -t arm64-v8a --platform 29 build --release
           ls -lh target/aarch64-linux-android/release/agy-core
 
-      - name: Setup Java 17 & Flutter
+      - name: Setup Java 21 & Flutter
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: "17"
+          java-version: "21"
 
       - uses: subosito/flutter-action@v2
         with:
