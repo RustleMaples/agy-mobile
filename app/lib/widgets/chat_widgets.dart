@@ -157,10 +157,8 @@ class MessageBubble extends StatefulWidget {
 class _MessageBubbleState extends State<MessageBubble> {
   static const int _foldThreshold = 8000;
   bool _thoughtExpanded = false;
-  bool _processExpanded = false;
   bool _userExpanded = false;
   bool _proseExpanded = false;
-  final Set<String> _openCompletedToolIds = {};
 
   static ({
     Brightness brightness,
@@ -539,27 +537,22 @@ class _MessageBubbleState extends State<MessageBubble> {
         foldProse ? '${m.text.substring(0, _foldThreshold)}\n\n…' : m.text;
 
     final hasProcess = m.thought.isNotEmpty || m.toolCalls.isNotEmpty;
-    final failedCount = m.toolCalls.where((t) => t.isFailed).length;
 
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (m.isStreaming) ...[
-            if (m.thought.isNotEmpty) ...[
-              _buildStreamingThoughtRow(p, isDark, m.thought),
-              const SizedBox(height: 4),
-            ],
-            if (m.toolCalls.isNotEmpty)
-              _ToolCallTimeline(
-                toolCalls: m.toolCalls,
-                isStreaming: true,
-                onInspectTool: widget.onInspectTool,
-              ),
-          ] else if (hasProcess) ...[
-            _buildCompletedProcessAccordion(p, isDark, m, failedCount),
+          if (m.thought.isNotEmpty) ...[
+            _buildThoughtRow(p, isDark, m.thought),
+            if (m.toolCalls.isNotEmpty) const SizedBox(height: 4),
           ],
+          if (m.toolCalls.isNotEmpty)
+            _ToolCallTimeline(
+              toolCalls: m.toolCalls,
+              isStreaming: m.isStreaming,
+              onInspectTool: widget.onInspectTool,
+            ),
 
           // Editorial borderless Markdown prose + Obsidian Prism fenced Code Cards
           if (visibleText.isNotEmpty) ...[
@@ -651,7 +644,7 @@ class _MessageBubbleState extends State<MessageBubble> {
     );
   }
 
-  Widget _buildStreamingThoughtRow(
+  Widget _buildThoughtRow(
     PrismPalette p,
     bool isDark,
     String thought,
@@ -747,135 +740,6 @@ class _MessageBubbleState extends State<MessageBubble> {
                   fontSize: 12.2,
                   height: 1.55,
                 ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _buildCompletedProcessAccordion(
-    PrismPalette p,
-    bool isDark,
-    ChatMessage m,
-    int failedCount,
-  ) {
-    final parts = <String>[
-      if (m.toolCalls.isNotEmpty) summarizeTools(m.toolCalls),
-      if (m.thought.isNotEmpty) '含思考 (${_fmtCharCount(m.thought.length)})',
-      if (failedCount > 0) '$failedCount 项失败',
-    ];
-    final hasFailed = failedCount > 0;
-    final headerText = parts.isEmpty ? '已完成过程' : '已完成 · ${parts.join(' · ')}';
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () => setState(() => _processExpanded = !_processExpanded),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-            child: Row(
-              children: [
-                Icon(
-                  hasFailed
-                      ? Icons.warning_amber_rounded
-                      : Icons.check_circle_outline_rounded,
-                  size: 16,
-                  color: hasFailed ? p.danger : p.textMuted,
-                ),
-                const SizedBox(width: 7),
-                Expanded(
-                  child: Text(
-                    headerText,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: hasFailed ? p.danger : p.textMuted,
-                      fontSize: 12.2,
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                AnimatedRotation(
-                  turns: _processExpanded ? 0.5 : 0.0,
-                  duration: PrismMotion.of(context, PrismMotion.collapse),
-                  curve: PrismMotion.collapseCurve,
-                  child: Icon(
-                    Icons.expand_more_rounded,
-                    size: 16.5,
-                    color: p.textMuted,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        SmoothReveal(
-          open: _processExpanded,
-          child: _ThreadRail(
-            color: p.border.withAlpha(isDark ? 120 : 140),
-            child: Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 6),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (m.thought.isNotEmpty) ...[
-                    Row(
-                      children: [
-                        Icon(
-                          Icons.auto_awesome_outlined,
-                          size: 12.5,
-                          color: p.accentSecondary,
-                        ),
-                        const SizedBox(width: 5),
-                        Text(
-                          '思考过程',
-                          style: TextStyle(
-                            color: p.textSecondary,
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 4),
-                    Text(
-                      m.thought,
-                      style: TextStyle(
-                        color: p.textMuted,
-                        fontSize: 12,
-                        height: 1.52,
-                      ),
-                    ),
-                    if (m.toolCalls.isNotEmpty) const SizedBox(height: 8),
-                  ],
-                  for (final t in m.toolCalls)
-                    _ToolStreamRow(
-                      tool: t,
-                      inlineOpen: _openCompletedToolIds.contains(t.id),
-                      onTap: () {
-                        final hasDetails =
-                            (t.rawInputPreview?.isNotEmpty ?? false) ||
-                            (t.rawOutputPreview?.isNotEmpty ?? false);
-                        if (!hasDetails) {
-                          widget.onInspectTool(t);
-                          return;
-                        }
-                        setState(() {
-                          if (_openCompletedToolIds.contains(t.id)) {
-                            _openCompletedToolIds.remove(t.id);
-                          } else {
-                            _openCompletedToolIds.add(t.id);
-                          }
-                        });
-                      },
-                      onInspect: () => widget.onInspectTool(t),
-                    ),
-                ],
               ),
             ),
           ),
@@ -1043,10 +907,12 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
     final p = PrismPalette.of(context);
     final isDark = p.brightness == Brightness.dark;
     final tools = widget.toolCalls;
-    final activeTools =
-        tools.where((t) => !t.isCompleted && !t.isFailed).toList();
-    final doneTools =
-        tools.where((t) => t.isCompleted || t.isFailed).toList();
+    final activeTools = widget.isStreaming
+        ? tools.where((t) => !t.isCompleted && !t.isFailed).toList()
+        : const <ToolCallItem>[];
+    final doneTools = widget.isStreaming
+        ? tools.where((t) => t.isCompleted || t.isFailed).toList()
+        : tools;
 
     final failedCount = doneTools.where((t) => t.isFailed).length;
     final hasFailed = failedCount > 0;
@@ -1175,11 +1041,9 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
                     height: 24,
                     child: Center(
                       child: Icon(
-                        hasFailed
-                            ? Icons.warning_amber_rounded
-                            : Icons.check_circle_outline_rounded,
+                        Icons.check_circle_outline_rounded,
                         size: 17,
-                        color: hasFailed ? p.danger : p.textMuted,
+                        color: p.textMuted,
                       ),
                     ),
                   ),
@@ -1190,7 +1054,7 @@ class _ToolCallTimelineState extends State<_ToolCallTimeline> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        color: hasFailed ? p.danger : p.textSecondary,
+                        color: p.textSecondary,
                         fontSize: 12.5,
                         fontWeight: FontWeight.w500,
                       ),
@@ -1334,20 +1198,23 @@ class _ToolStreamRow extends StatelessWidget {
                           ? TextStyle(
                               fontFamily: 'JetBrainsMono',
                               fontSize: 12,
-                              color: tool.isFailed ? p.danger : p.textMuted,
+                              color: p.textMuted,
                             )
                           : TextStyle(
                               fontSize: 12.2,
-                              color: tool.isFailed ? p.danger : p.textMuted,
+                              color: p.textMuted,
                             ),
                     ),
                   ),
                   if (tool.isFailed) ...[
                     const SizedBox(width: 6),
-                    Icon(
-                      Icons.error_outline_rounded,
-                      size: 15,
-                      color: p.danger,
+                    Text(
+                      '失败',
+                      style: TextStyle(
+                        color: p.placeholder,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ],
                   if (hasDetails) ...[
@@ -1398,7 +1265,7 @@ class _ToolCodeWellDrawer extends StatelessWidget {
     final hasOutput =
         tool.rawOutputPreview != null && tool.rawOutputPreview!.isNotEmpty;
     final statusColor =
-        tool.isCompleted ? p.success : (tool.isFailed ? p.danger : p.warning);
+        tool.isCompleted ? p.success : (tool.isFailed ? p.textMuted : p.warning);
     final sampleText = tool.rawOutputPreview ?? tool.rawInputPreview ?? '';
     final lineCount =
         sampleText.isEmpty ? 0 : sampleText.trimRight().split('\n').length;
@@ -1411,7 +1278,7 @@ class _ToolCodeWellDrawer extends StatelessWidget {
         color: p.codeBg,
         borderRadius: BorderRadius.circular(11),
         border: Border.all(
-          color: tool.isFailed ? p.danger.withAlpha(100) : p.borderEtched,
+          color: p.borderEtched,
         ),
       ),
       clipBehavior: Clip.antiAlias,

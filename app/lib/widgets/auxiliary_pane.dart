@@ -511,7 +511,7 @@ class _AuxiliaryWorkbenchState extends State<AuxiliaryWorkbench> {
                               size: 15,
                               color: t.isCompleted
                                   ? p.success
-                                  : (t.isFailed ? p.danger : p.accent),
+                                  : (t.isFailed ? p.textMuted : p.accent),
                             ),
                             const SizedBox(width: 8),
                             Expanded(
