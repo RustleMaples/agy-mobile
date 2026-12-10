@@ -6,12 +6,6 @@ enum PrismThemeId {
   auto,
   desktopDark,
   desktopLight,
-  mistDark,
-  mistLight,
-  obsidianDark,
-  warmCharcoal,
-  daylightCrystal,
-  warmAlabaster,
 }
 
 enum AppFont {
@@ -24,46 +18,22 @@ extension PrismThemeIdMeta on PrismThemeId {
   String get label {
     switch (this) {
       case PrismThemeId.auto:
-        return '自动跟随系统';
+        return '跟随系统';
       case PrismThemeId.desktopDark:
-        return 'Antigravity Dark';
+        return '深色';
       case PrismThemeId.desktopLight:
-        return 'Antigravity Light';
-      case PrismThemeId.mistDark:
-        return '深海石板';
-      case PrismThemeId.mistLight:
-        return '晨雾蓝玻璃';
-      case PrismThemeId.obsidianDark:
-        return '黑曜暗黑';
-      case PrismThemeId.warmCharcoal:
-        return '暖炭黑';
-      case PrismThemeId.daylightCrystal:
-        return '日光冷晶';
-      case PrismThemeId.warmAlabaster:
-        return '暖雪花石膏';
+        return '浅色';
     }
   }
 
   String get subtitle {
     switch (this) {
       case PrismThemeId.auto:
-        return '暗色使用 Antigravity Dark，亮色使用 Antigravity Light（默认推荐）';
+        return '浅色与深色自动跟随系统外观';
       case PrismThemeId.desktopDark:
-        return 'Antigravity Desktop 官方纯黑极简暗色 · 发丝线描边';
+        return 'Antigravity 官方深色界面';
       case PrismThemeId.desktopLight:
-        return 'Antigravity Desktop 官方纯白极简亮色 · 清晰高对比';
-      case PrismThemeId.mistDark:
-        return 'DSH Go 同款低饱和深海石板 · 护眼不晕';
-      case PrismThemeId.mistLight:
-        return 'DSH Go 同款晨雾冷蓝纸面 · 冷静克制';
-      case PrismThemeId.obsidianDark:
-        return '零色偏中性黑曜钛金 · 高对比暗色';
-      case PrismThemeId.warmCharcoal:
-        return '暖调编辑暗黑 · 陶土柔光';
-      case PrismThemeId.daylightCrystal:
-        return '白昼冷晶棱镜 · 清晰矿物描边';
-      case PrismThemeId.warmAlabaster:
-        return '暖白画册折光 · 赭石墨韵';
+        return 'Antigravity 官方浅色界面';
     }
   }
 }
@@ -103,12 +73,12 @@ extension AppFontMeta on AppFont {
   }
 }
 
-/// Gemini 4-Stop Optical Prism Spectrum.
+/// Google 4-color accent palette (Blue, Indigo/Blue, Green, Amber/Red).
 const List<Color> kPrismSpectrum = [
-  Color(0xFF4C8DF6), // Cobalt
-  Color(0xFF9B72CB), // Iris
-  Color(0xFFEA5A60), // Coral
-  Color(0xFFF2B84B), // Amber
+  Color(0xFF3279F9),
+  Color(0xFF8AB4F8),
+  Color(0xFF34A853),
+  Color(0xFFFBBC04),
 ];
 
 /// Builds Google Sans Flex variable-font styles (`wght`, `ROND`, `wdth`) with
@@ -225,332 +195,86 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
     return Theme.of(context).extension<PrismPalette>() ?? desktopDark;
   }
 
-  /// Antigravity Desktop Official Dark Palette (Default Dark)
+  /// Google Antigravity Official Dark Palette (`antigravity.google` CSS tokens)
   static const desktopDark = PrismPalette(
     brightness: Brightness.dark,
-    bg: Color(0xFF0D0E11),
-    sidebar: Color(0xFF121316),
-    surface: Color(0xFF16171C),
-    surfaceElevated: Color(0xFF1C1E25),
-    surfaceHover: Color(0xFF22242C),
-    codeBg: Color(0xFF0A0B0E),
-    codeHeaderBg: Color(0xFF14151A),
-    userBubble: Color(0xFF18191F),
-    border: Color(0xFF262830),
-    borderEtched: Color(0xFF1F2129),
-    specular: Color(0x14FFFFFF),
-    selectionWash: Color(0xFF22242C),
-    ambientGlowA: Color(0xFF3B82F6),
-    ambientGlowB: Color(0xFF60A5FA),
+    bg: Color(0xFF121317),
+    sidebar: Color(0xFF0D0E12),
+    surface: Color(0xFF18191D),
+    surfaceElevated: Color(0xFF212226),
+    surfaceHover: Color(0xFF2F3034),
+    codeBg: Color(0xFF0E0F13),
+    codeHeaderBg: Color(0xFF18191D),
+    userBubble: Color(0xFF1E2027),
+    border: Color(0xFF2C2E35),
+    borderEtched: Color(0xFF1F2127),
+    specular: Color(0x0DFFFFFF),
+    selectionWash: Color(0xFF24262E),
+    ambientGlowA: Color(0xFF3279F9),
+    ambientGlowB: Color(0xFF8AB4F8),
     heatLevels: [
       Color(0x0AFFFFFF),
-      Color(0x363B82F6),
-      Color(0x663B82F6),
-      Color(0x9960A5FA),
-      Color(0xCC60A5FA),
-      Color(0xFF93C5FD),
+      Color(0x363279F9),
+      Color(0x663279F9),
+      Color(0x998AB4F8),
+      Color(0xCC8AB4F8),
+      Color(0xFFD2E3FC),
     ],
-    sendButtonBg: Color(0xFFECEEF2),
-    sendButtonFg: Color(0xFF0D0E11),
-    accent: Color(0xFF3B82F6),
-    accentSecondary: Color(0xFF60A5FA),
-    textPrimary: Color(0xFFECEEF2),
-    textSecondary: Color(0xFFA0A4B0),
-    textMuted: Color(0xFF6D7280),
-    placeholder: Color(0xFF525766),
-    success: Color(0xFF34D399),
-    warning: Color(0xFFF59E0B),
-    danger: Color(0xFFEF4444),
-    poolGemini: Color(0xFF3B82F6),
-    poolPro: Color(0xFF8B5CF6),
-    poolClaude: Color(0xFF38BDF8),
+    sendButtonBg: Color(0xFFF8F9FC),
+    sendButtonFg: Color(0xFF121317),
+    accent: Color(0xFF3279F9),
+    accentSecondary: Color(0xFF8AB4F8),
+    textPrimary: Color(0xFFF8F9FC),
+    textSecondary: Color(0xFFB2BBC5),
+    textMuted: Color(0xFF808694),
+    placeholder: Color(0xFF5F6573),
+    success: Color(0xFF34A853),
+    warning: Color(0xFFFBBC04),
+    danger: Color(0xFFEA4335),
+    poolGemini: Color(0xFF3279F9),
+    poolPro: Color(0xFF8AB4F8),
+    poolClaude: Color(0xFF34A853),
   );
 
-  /// Antigravity Desktop Official Light Palette (Default Light)
+  /// Google Antigravity Official Light Palette (`antigravity.google` CSS tokens)
   static const desktopLight = PrismPalette(
     brightness: Brightness.light,
     bg: Color(0xFFFFFFFF),
-    sidebar: Color(0xFFF7F8FA),
-    surface: Color(0xFFF4F5F7),
-    surfaceElevated: Color(0xFFECEEF2),
-    surfaceHover: Color(0xFFE5E7EB),
-    codeBg: Color(0xFFF3F4F6),
-    codeHeaderBg: Color(0xFFEAECEF),
-    userBubble: Color(0xFFF4F5F7),
-    border: Color(0xFFE5E7EB),
-    borderEtched: Color(0xFFEAECEF),
+    sidebar: Color(0xFFF8F9FC),
+    surface: Color(0xFFFFFFFF),
+    surfaceElevated: Color(0xFFF0F1F5),
+    surfaceHover: Color(0xFFE6EAF0),
+    codeBg: Color(0xFFF8F9FC),
+    codeHeaderBg: Color(0xFFF0F1F5),
+    userBubble: Color(0xFFF0F4F9),
+    border: Color(0xFFDADCE0),
+    borderEtched: Color(0xFFE8EAED),
     specular: Color(0xFFFFFFFF),
-    selectionWash: Color(0xFFEAECEF),
-    ambientGlowA: Color(0xFF2563EB),
-    ambientGlowB: Color(0xFF4F46E5),
+    selectionWash: Color(0xFFE8F0FE),
+    ambientGlowA: Color(0xFF1A73E8),
+    ambientGlowB: Color(0xFF1557B0),
     heatLevels: [
-      Color(0x0D111318),
-      Color(0x362563EB),
-      Color(0x662563EB),
-      Color(0x994F46E5),
-      Color(0xCC4F46E5),
-      Color(0xFF1D4ED8),
+      Color(0x0D202124),
+      Color(0x361A73E8),
+      Color(0x661A73E8),
+      Color(0x994285F4),
+      Color(0xCC1A73E8),
+      Color(0xFF1557B0),
     ],
-    sendButtonBg: Color(0xFF111318),
+    sendButtonBg: Color(0xFF1F1F1F),
     sendButtonFg: Color(0xFFFFFFFF),
-    accent: Color(0xFF2563EB),
-    accentSecondary: Color(0xFF4F46E5),
-    textPrimary: Color(0xFF111318),
-    textSecondary: Color(0xFF4B5563),
-    textMuted: Color(0xFF6B7280),
-    placeholder: Color(0xFF9CA3AF),
-    success: Color(0xFF059669),
-    warning: Color(0xFFD97706),
-    danger: Color(0xFFDC2626),
-    poolGemini: Color(0xFF2563EB),
-    poolPro: Color(0xFF4F46E5),
-    poolClaude: Color(0xFF0284C7),
-  );
-
-  /// Quadrant 0A (Default Dark): Deep Slate Mist · Calm DSH Go inspired
-  static const mistDark = PrismPalette(
-    brightness: Brightness.dark,
-    bg: Color(0xFF1B1F29),
-    sidebar: Color(0xFF141720),
-    surface: Color(0xFF232834),
-    surfaceElevated: Color(0xFF2B313F),
-    surfaceHover: Color(0xFF323848),
-    codeBg: Color(0xFF141821),
-    codeHeaderBg: Color(0x09FFFFFF),
-    userBubble: Color(0xFF293142),
-    border: Color(0x22FFFFFF),
-    borderEtched: Color(0x16FFFFFF),
-    specular: Color(0x16FFFFFF),
-    selectionWash: Color(0x14FFFFFF),
-    ambientGlowA: Color(0xFF6E8BFF),
-    ambientGlowB: Color(0xFF8B7CE8),
-    heatLevels: [
-      Color(0x0AFFFFFF),
-      Color(0x366E8BFF),
-      Color(0x666E8BFF),
-      Color(0x998B7CE8),
-      Color(0xCC9C8AF0),
-      Color(0xF2B5A7FA),
-    ],
-    sendButtonBg: Color(0xFFE6E9F0),
-    sendButtonFg: Color(0xFF141720),
-    accent: Color(0xFF6E8BFF),
-    accentSecondary: Color(0xFF9E8CF2),
-    textPrimary: Color(0xFFE6E9F0),
-    textSecondary: Color(0xFFB6BBC5),
-    textMuted: Color(0xFF8F95A3),
-    placeholder: Color(0xFF696F7D),
-    success: Color(0xFF53AD82),
-    warning: Color(0xFFE8B454),
-    danger: Color(0xFFE5645D),
-    poolGemini: Color(0xFF6E8BFF),
-    poolPro: Color(0xFF9E8CF2),
-    poolClaude: Color(0xFF60A7C7),
-  );
-
-  /// Quadrant 0B (Default Light): Morning Mist Blue · Calm DSH Go inspired
-  static const mistLight = PrismPalette(
-    brightness: Brightness.light,
-    bg: Color(0xFFF0F4FC),
-    sidebar: Color(0xFFE5ECF8),
-    surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF6F8FD),
-    surfaceHover: Color(0xFFE8EEF9),
-    codeBg: Color(0xFFEBF0F9),
-    codeHeaderBg: Color(0x0A0B152D),
-    userBubble: Color(0xFFE0E8F9),
-    border: Color(0x1E0B152D),
-    borderEtched: Color(0x140B152D),
-    specular: Color(0xF5FFFFFF),
-    selectionWash: Color(0x100B152D),
-    ambientGlowA: Color(0xFF4F6EF7),
-    ambientGlowB: Color(0xFF7B68EE),
-    heatLevels: [
-      Color(0x0D0B152D),
-      Color(0x364F6EF7),
-      Color(0x664F6EF7),
-      Color(0x996B63F0),
-      Color(0xCC7B68EE),
-      Color(0xFF5B4BDB),
-    ],
-    sendButtonBg: Color(0xFF181C25),
-    sendButtonFg: Color(0xFFFFFFFF),
-    accent: Color(0xFF4F6EF7),
-    accentSecondary: Color(0xFF7B68EE),
-    textPrimary: Color(0xFF181C25),
-    textSecondary: Color(0xFF4A5263),
-    textMuted: Color(0xFF6B7384),
-    placeholder: Color(0xFF8F96A6),
-    success: Color(0xFF1B8A5A),
-    warning: Color(0xFFD17D0A),
-    danger: Color(0xFFD63636),
-    poolGemini: Color(0xFF4F6EF7),
-    poolPro: Color(0xFF7B68EE),
-    poolClaude: Color(0xFF1D89B8),
-  );
-
-  /// Quadrant 1 (Flagship): Obsidian Neutral · Dark
-  static const obsidianDark = PrismPalette(
-    brightness: Brightness.dark,
-    bg: Color(0xFF101115),
-    sidebar: Color(0xFF08080A),
-    surface: Color(0xFF17181E),
-    surfaceElevated: Color(0xFF1F2129),
-    surfaceHover: Color(0xFF24242B),
-    codeBg: Color(0xFF09090B),
-    codeHeaderBg: Color(0x08FFFFFF),
-    userBubble: Color(0xFF19191F),
-    border: Color(0x1DFFFFFF),
-    borderEtched: Color(0x13FFFFFF),
-    specular: Color(0x18FFFFFF),
-    selectionWash: Color(0x12FFFFFF),
-    ambientGlowA: Color(0xFF4C8DF6),
-    ambientGlowB: Color(0xFF9B72CB),
-    heatLevels: [
-      Color(0x0AFFFFFF),
-      Color(0x335B89D6),
-      Color(0x61668ED6),
-      Color(0x947686DA),
-      Color(0xC78A7EDE),
-      Color(0xF0B0A2F0),
-    ],
-    sendButtonBg: Color(0xFFF2F2F5),
-    sendButtonFg: Color(0xFF0E0E11),
-    accent: Color(0xFF5B89D6),
-    accentSecondary: Color(0xFF9B72CB),
-    textPrimary: Color(0xFFF2F2F5),
-    textSecondary: Color(0xFFBDBDC8),
-    textMuted: Color(0xFF8F8F9C),
-    placeholder: Color(0xFF62626F),
-    success: Color(0xFF50A37B),
-    warning: Color(0xFFF2B84B),
-    danger: Color(0xFFE5534B),
-    poolGemini: Color(0xFF5B89D6),
-    poolPro: Color(0xFF846DC9),
-    poolClaude: Color(0xFF629EBD),
-  );
-
-  /// Quadrant 2 (Alt Dark): Warm Charcoal · Dark
-  static const warmCharcoal = PrismPalette(
-    brightness: Brightness.dark,
-    bg: Color(0xFF151413),
-    sidebar: Color(0xFF0E0E0D),
-    surface: Color(0xFF1D1C1A),
-    surfaceElevated: Color(0xFF252320),
-    surfaceHover: Color(0xFF2A2824),
-    codeBg: Color(0xFF0F0F0E),
-    codeHeaderBg: Color(0x09F5F0E6),
-    userBubble: Color(0xFF23211E),
-    border: Color(0x1DF5F0E6),
-    borderEtched: Color(0x13F5F0E6),
-    specular: Color(0x17FFFAF2),
-    selectionWash: Color(0x12F5F0E6),
-    ambientGlowA: Color(0xFFD97757),
-    ambientGlowB: Color(0xFFC28A52),
-    heatLevels: [
-      Color(0x0EF5F0E6),
-      Color(0x3DD97757),
-      Color(0x70D97757),
-      Color(0xA8D97757),
-      Color(0xFFD97757),
-      Color(0xFFEC9A7E),
-    ],
-    sendButtonBg: Color(0xFFF2EFE9),
-    sendButtonFg: Color(0xFF141413),
-    accent: Color(0xFFD97757),
-    accentSecondary: Color(0xFFC28A52),
-    textPrimary: Color(0xFFF2EFE9),
-    textSecondary: Color(0xFFCEC8BC),
-    textMuted: Color(0xFFA39E93),
-    placeholder: Color(0xFF6E6A61),
-    success: Color(0xFF5FA882),
-    warning: Color(0xFFD9A05B),
-    danger: Color(0xFFE27872),
-    poolGemini: Color(0xFFD97757),
-    poolPro: Color(0xFFC28A52),
-    poolClaude: Color(0xFF5FA882),
-  );
-
-  /// Quadrant 3 (Default Light): Daylight Crystal · Light
-  static const daylightCrystal = PrismPalette(
-    brightness: Brightness.light,
-    bg: Color(0xFFF9FBFE),
-    sidebar: Color(0xFFEAEFF6),
-    surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF1F5FB),
-    surfaceHover: Color(0xFFE1E9F4),
-    codeBg: Color(0xFFEDF2F9),
-    codeHeaderBg: Color(0x090F172A),
-    userBubble: Color(0xFFEAF1FB),
-    border: Color(0x1D0F172A),
-    borderEtched: Color(0x120F172A),
-    specular: Color(0xF5FFFFFF),
-    selectionWash: Color(0x100F172A),
-    ambientGlowA: Color(0xFF4C8DF6),
-    ambientGlowB: Color(0xFF9B72CB),
-    heatLevels: [
-      Color(0x0E0F172A),
-      Color(0x382563EB),
-      Color(0x6B2563EB),
-      Color(0x9E4F46E5),
-      Color(0xD17C3AED),
-      Color(0xFF6D28D9),
-    ],
-    sendButtonBg: Color(0xFF0F172A),
-    sendButtonFg: Color(0xFFFFFFFF),
-    accent: Color(0xFF2563EB),
-    accentSecondary: Color(0xFF7C3AED),
-    textPrimary: Color(0xFF0F172A),
-    textSecondary: Color(0xFF334155),
-    textMuted: Color(0xFF5B6B82),
-    placeholder: Color(0xFF8392A7),
-    success: Color(0xFF168055),
-    warning: Color(0xFFD97706),
-    danger: Color(0xFFDC2626),
-    poolGemini: Color(0xFF2563EB),
-    poolPro: Color(0xFF7C3AED),
-    poolClaude: Color(0xFF0284C7),
-  );
-
-  /// Quadrant 4 (Alt Light): Warm Alabaster · Light
-  static const warmAlabaster = PrismPalette(
-    brightness: Brightness.light,
-    bg: Color(0xFFFAF8F4),
-    sidebar: Color(0xFFEFECE5),
-    surface: Color(0xFFFFFFFF),
-    surfaceElevated: Color(0xFFF4F1EA),
-    surfaceHover: Color(0xFFE5E0D3),
-    codeBg: Color(0xFFEFEAE0),
-    codeHeaderBg: Color(0x092A2014),
-    userBubble: Color(0xFFEFECE2),
-    border: Color(0x1F2A2014),
-    borderEtched: Color(0x152A2014),
-    specular: Color(0xF5FFFFFF),
-    selectionWash: Color(0x102A2014),
-    ambientGlowA: Color(0xFFC96442),
-    ambientGlowB: Color(0xFFF2B84B),
-    heatLevels: [
-      Color(0x0E2A2014),
-      Color(0x38C96442),
-      Color(0x70C96442),
-      Color(0xADC96442),
-      Color(0xFFC96442),
-      Color(0xFFAB4E30),
-    ],
-    sendButtonBg: Color(0xFF181715),
-    sendButtonFg: Color(0xFFFFFFFF),
-    accent: Color(0xFFC96442),
-    accentSecondary: Color(0xFFB07428),
-    textPrimary: Color(0xFF181715),
-    textSecondary: Color(0xFF3C3934),
-    textMuted: Color(0xFF625D54),
-    placeholder: Color(0xFF8F897D),
-    success: Color(0xFF2C7A56),
-    warning: Color(0xFFB46D1E),
-    danger: Color(0xFFC44E47),
-    poolGemini: Color(0xFFC96442),
-    poolPro: Color(0xFFB07428),
-    poolClaude: Color(0xFF2C7A56),
+    accent: Color(0xFF1A73E8),
+    accentSecondary: Color(0xFF1557B0),
+    textPrimary: Color(0xFF202124),
+    textSecondary: Color(0xFF444746),
+    textMuted: Color(0xFF6A6A71),
+    placeholder: Color(0xFF9AA0A6),
+    success: Color(0xFF188038),
+    warning: Color(0xFFE37400),
+    danger: Color(0xFFD93025),
+    poolGemini: Color(0xFF1A73E8),
+    poolPro: Color(0xFF4285F4),
+    poolClaude: Color(0xFF188038),
   );
 
   static PrismPalette resolve(PrismThemeId id, Brightness systemBrightness) {
@@ -563,18 +287,6 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
         return desktopDark;
       case PrismThemeId.desktopLight:
         return desktopLight;
-      case PrismThemeId.mistDark:
-        return mistDark;
-      case PrismThemeId.mistLight:
-        return mistLight;
-      case PrismThemeId.obsidianDark:
-        return obsidianDark;
-      case PrismThemeId.warmCharcoal:
-        return warmCharcoal;
-      case PrismThemeId.daylightCrystal:
-        return daylightCrystal;
-      case PrismThemeId.warmAlabaster:
-        return warmAlabaster;
     }
   }
 
@@ -689,7 +401,7 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   }
 }
 
-/// Refined minimal geometric 4-point Antigravity/Prism mark — no heavy dark box.
+/// Clean geometric Antigravity delta-arch emblem matching Antigravity Desktop.
 class AgyBrandMark extends StatelessWidget {
   final double size;
   final Color? color;
@@ -703,13 +415,12 @@ class AgyBrandMark extends StatelessWidget {
       size: Size.square(size),
       painter: _AgyBrandMarkPainter(
         accent: color ?? p.accent,
-        secondary: p.accentSecondary,
+        primary: p.textPrimary,
       ),
     );
   }
 }
 
-/// Kept as an alias so any legacy reference renders the clean [AgyBrandMark].
 class ObsidianPrismLogo extends StatelessWidget {
   final double size;
 
@@ -721,54 +432,67 @@ class ObsidianPrismLogo extends StatelessWidget {
 
 class _AgyBrandMarkPainter extends CustomPainter {
   final Color accent;
-  final Color secondary;
+  final Color primary;
 
   const _AgyBrandMarkPainter({
     required this.accent,
-    required this.secondary,
+    required this.primary,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final s = size.width;
-    final c = Offset(s / 2, s / 2);
-    final r = s * 0.44;
-    final inner = s * 0.14;
+    final w = size.width;
+    final h = size.height;
 
-    final star = Path()
-      ..moveTo(c.dx, c.dy - r)
-      ..quadraticBezierTo(c.dx + inner * 0.35, c.dy - inner * 0.35, c.dx + r, c.dy)
-      ..quadraticBezierTo(c.dx + inner * 0.35, c.dy + inner * 0.35, c.dx, c.dy + r)
-      ..quadraticBezierTo(c.dx - inner * 0.35, c.dy + inner * 0.35, c.dx - r, c.dy)
-      ..quadraticBezierTo(c.dx - inner * 0.35, c.dy - inner * 0.35, c.dx, c.dy - r)
-      ..close();
+    final arch = Path()
+      ..moveTo(w * 0.16, h * 0.84)
+      ..cubicTo(
+        w * 0.34,
+        h * 0.24,
+        w * 0.42,
+        h * 0.14,
+        w * 0.50,
+        h * 0.14,
+      )
+      ..cubicTo(
+        w * 0.58,
+        h * 0.14,
+        w * 0.66,
+        h * 0.24,
+        w * 0.84,
+        h * 0.84,
+      );
 
-    final rect = Rect.fromLTWH(0, 0, s, s);
     canvas.drawPath(
-      star,
+      arch,
       Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [accent, secondary],
-        ).createShader(rect),
+        ..color = primary
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (w * 0.14).clamp(1.8, 4.5)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
     );
 
-    final core = Path()
-      ..moveTo(c.dx, c.dy - r * 0.34)
-      ..lineTo(c.dx + r * 0.34, c.dy)
-      ..lineTo(c.dx, c.dy + r * 0.34)
-      ..lineTo(c.dx - r * 0.34, c.dy)
-      ..close();
-    canvas.drawPath(core, Paint()..color = Colors.white.withAlpha(220));
+    final crossbar = Path()
+      ..moveTo(w * 0.29, h * 0.61)
+      ..quadraticBezierTo(w * 0.50, h * 0.49, w * 0.71, h * 0.61);
+
+    canvas.drawPath(
+      crossbar,
+      Paint()
+        ..color = accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (w * 0.13).clamp(1.6, 4.0)
+        ..strokeCap = StrokeCap.round,
+    );
   }
 
   @override
   bool shouldRepaint(covariant _AgyBrandMarkPainter oldDelegate) =>
-      oldDelegate.accent != accent || oldDelegate.secondary != secondary;
+      oldDelegate.accent != accent || oldDelegate.primary != primary;
 }
 
-/// Obsidian Prism razor-thin 1px Google 4-stop top edge specular filament.
+/// Removed rainbow Prism accent filament in favor of clean Google Antigravity chrome.
 class PrismTopFilament extends StatelessWidget {
   final double leftFraction;
   final double widthFraction;
@@ -782,46 +506,13 @@ class PrismTopFilament extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
-    final a = (opacity.clamp(0.0, 1.0) * 255).round();
-    return IgnorePointer(
-      child: LayoutBuilder(
-        builder: (ctx, constraints) {
-          final maxW = constraints.maxWidth.isFinite ? constraints.maxWidth : 400.0;
-          final left = maxW * leftFraction;
-          final width = maxW * widthFraction;
-          return Align(
-            alignment: Alignment.topLeft,
-            child: Container(
-              margin: EdgeInsets.only(left: left),
-              width: width,
-              height: 1.2,
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [
-                    Colors.transparent,
-                    const Color(0xFF4C8DF6).withAlpha(a),
-                    const Color(0xFF9B72CB).withAlpha(a),
-                    const Color(0xFFEA5A60).withAlpha(a),
-                    const Color(0xFFF2B84B).withAlpha(a),
-                    Colors.transparent,
-                  ],
-                  stops: const [0.0, 0.22, 0.48, 0.72, 0.88, 1.0],
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
-  }
+  Widget build(BuildContext context) => const SizedBox.shrink();
 }
 
-/// Optical surface decoration matching Obsidian Prism's faceted etched hairline
-/// borders and dual-depth shadow layering.
+/// Clean Google surface decoration with subtle hairline border and soft shadow.
 BoxDecoration prismSurfaceDecoration(
   PrismPalette p, {
-  double radius = 10,
+  double radius = 12,
   Color? fill,
   bool elevated = false,
   Color? borderColor,
@@ -830,29 +521,22 @@ BoxDecoration prismSurfaceDecoration(
   return BoxDecoration(
     color: fill ?? (elevated ? p.surfaceElevated : p.surface),
     borderRadius: BorderRadius.circular(radius),
-    border: Border.all(color: borderColor ?? p.borderEtched, width: 1),
+    border: Border.all(color: borderColor ?? p.border, width: 1),
     boxShadow: [
-      if (isDark)
+      if (!isDark)
         BoxShadow(
-          color: Colors.black.withAlpha(elevated ? 96 : 64),
-          blurRadius: elevated ? 22 : 12,
-          offset: Offset(0, elevated ? 8 : 3),
-        )
-      else
-        BoxShadow(
-          color: const Color(0xFF0F172A).withAlpha(elevated ? 22 : 14),
-          blurRadius: elevated ? 20 : 10,
-          offset: Offset(0, elevated ? 6 : 2),
+          color: const Color(0xFF202124).withAlpha(elevated ? 16 : 8),
+          blurRadius: elevated ? 16 : 8,
+          offset: Offset(0, elevated ? 4 : 2),
         ),
     ],
   );
 }
 
-/// JetBrains IDE "Islands" floating panel decoration calibrated separately for
-/// light & dark surfaces against the recessed matte backdrop (`p.sidebar`).
+/// Clean Google Material elevation surface decoration.
 BoxDecoration islandDecoration(
   PrismPalette p, {
-  double radius = 22,
+  double radius = 16,
   Color? fill,
   Color? borderColor,
   double shadowScale = 1.0,
@@ -862,120 +546,39 @@ BoxDecoration islandDecoration(
     color: fill ?? p.surface,
     borderRadius: BorderRadius.circular(radius),
     border: Border.all(
-      color: borderColor ??
-          (isDark ? const Color(0x20FFFFFF) : const Color(0x180B152D)),
+      color: borderColor ?? p.border,
       width: 1,
     ),
     boxShadow: [
       BoxShadow(
-        color: (isDark ? const Color(0xFF03060D) : const Color(0xFF0B152D))
-            .withAlpha(((isDark ? 98 : 18) * shadowScale).round().clamp(0, 255)),
-        blurRadius: isDark ? 22 * shadowScale : 18 * shadowScale,
-        offset: Offset(0, 5 * shadowScale),
-      ),
-      if (!isDark)
-        BoxShadow(
-          color: const Color(0xFF0B152D)
-              .withAlpha((9 * shadowScale).round().clamp(0, 255)),
-          blurRadius: 5 * shadowScale,
-          offset: const Offset(0, 1),
+        color: (isDark ? Colors.black : const Color(0xFF202124)).withAlpha(
+          ((isDark ? 64 : 18) * shadowScale).round().clamp(0, 255),
         ),
+        blurRadius: 16 * shadowScale,
+        offset: Offset(0, 4 * shadowScale),
+      ),
     ],
   );
 }
 
-/// Gemini 5.20 Neural Expressive flowing 4-stop gradient aura bar.
-/// Zero animation cost when [active] is false.
-class NeuralAuraBar extends StatefulWidget {
+/// Subtle monochromatic Google streaming indicator bar.
+class NeuralAuraBar extends StatelessWidget {
   final bool active;
 
   const NeuralAuraBar({super.key, required this.active});
 
   @override
-  State<NeuralAuraBar> createState() => _NeuralAuraBarState();
-}
-
-class _NeuralAuraBarState extends State<NeuralAuraBar>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _ctrl;
-
-  @override
-  void initState() {
-    super.initState();
-    _ctrl = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 2200),
-    );
-    if (widget.active) _ctrl.repeat();
-  }
-
-  @override
-  void didUpdateWidget(covariant NeuralAuraBar oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.active && !_ctrl.isAnimating) {
-      _ctrl.repeat();
-    } else if (!widget.active && _ctrl.isAnimating) {
-      _ctrl.stop();
-      _ctrl.value = 0;
-    }
-  }
-
-  @override
-  void dispose() {
-    _ctrl.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    if (!widget.active) return const SizedBox.shrink();
+    if (!active) return const SizedBox.shrink();
+    final p = PrismPalette.of(context);
     return IgnorePointer(
-      child: AnimatedBuilder(
-        animation: _ctrl,
-        builder: (_, __) {
-          final shift = _ctrl.value * 2.0;
-          final flowGradient = LinearGradient(
-            begin: Alignment(-1.0 + shift, 0),
-            end: Alignment(1.0 + shift, 0),
-            tileMode: TileMode.mirror,
-            colors: const [
-              Color(0xFF4C8DF6),
-              Color(0xFF9B72CB),
-              Color(0xFFEA5A60),
-              Color(0xFFF2B84B),
-              Color(0xFF4C8DF6),
-            ],
-          );
-          final softTint = Color.lerp(
-            const Color(0xFF4C8DF6),
-            const Color(0xFF9B72CB),
-            (_ctrl.value - 0.5).abs() * 2.0,
-          )!;
-          return Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                height: 2.5,
-                width: double.infinity,
-                decoration: BoxDecoration(gradient: flowGradient),
-              ),
-              Container(
-                height: 14,
-                width: double.infinity,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      softTint.withAlpha(38),
-                      Colors.transparent,
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          );
-        },
+      child: SizedBox(
+        height: 2,
+        width: double.infinity,
+        child: LinearProgressIndicator(
+          backgroundColor: Colors.transparent,
+          valueColor: AlwaysStoppedAnimation<Color>(p.accent.withAlpha(180)),
+        ),
       ),
     );
   }
@@ -1003,65 +606,66 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
   // IMPORTANT: Never pin FontVariation('wght', ...) on bodyMedium / bodyLarge!
   // Android's CJK fallback font (e.g. HyperOS MiSans) is also variable and a pinned
   // weight overrides FontWeight.bold in Markdown **bold** spans.
-  final textTheme = baseText.apply(
-    fontFamily: font.fontFamily,
-    bodyColor: p.textPrimary,
-    displayColor: p.textPrimary,
-  ).copyWith(
-    displaySmall: flexStyle(
-      useFlex: useFlex,
-      fontSize: 28,
-      wght: 540,
-      rond: 80,
-      wdth: 102,
-      color: p.textPrimary,
-    ),
-    headlineSmall: flexStyle(
-      useFlex: useFlex,
-      fontSize: 20,
-      wght: 620,
-      rond: 80,
-      color: p.textPrimary,
-    ),
-    titleMedium: flexStyle(
-      useFlex: useFlex,
-      fontSize: 15,
-      wght: 620,
-      rond: 70,
-      color: p.textPrimary,
-    ),
-    titleSmall: flexStyle(
-      useFlex: useFlex,
-      fontSize: 13.5,
-      wght: 600,
-      rond: 60,
-      color: p.textPrimary,
-    ),
-    bodyLarge: TextStyle(
-      fontFamily: font.fontFamily,
-      fontSize: 15,
-      height: 1.65,
-      color: p.textPrimary,
-    ),
-    bodyMedium: TextStyle(
-      fontFamily: font.fontFamily,
-      fontSize: 14,
-      height: 1.55,
-      color: p.textPrimary,
-    ),
-    bodySmall: TextStyle(
-      fontFamily: font.fontFamily,
-      fontSize: 12,
-      color: p.textSecondary,
-    ),
-    labelLarge: flexStyle(
-      useFlex: useFlex,
-      fontSize: 13,
-      wght: 580,
-      rond: 75,
-      color: p.textPrimary,
-    ),
-  );
+  final textTheme = baseText
+      .apply(
+        fontFamily: font.fontFamily,
+        bodyColor: p.textPrimary,
+        displayColor: p.textPrimary,
+      )
+      .copyWith(
+        displaySmall: flexStyle(
+          useFlex: useFlex,
+          fontSize: 28,
+          wght: 540,
+          rond: 40,
+          color: p.textPrimary,
+        ),
+        headlineSmall: flexStyle(
+          useFlex: useFlex,
+          fontSize: 20,
+          wght: 600,
+          rond: 40,
+          color: p.textPrimary,
+        ),
+        titleMedium: flexStyle(
+          useFlex: useFlex,
+          fontSize: 15,
+          wght: 600,
+          rond: 40,
+          color: p.textPrimary,
+        ),
+        titleSmall: flexStyle(
+          useFlex: useFlex,
+          fontSize: 13.5,
+          wght: 600,
+          rond: 40,
+          color: p.textPrimary,
+        ),
+        bodyLarge: TextStyle(
+          fontFamily: font.fontFamily,
+          fontSize: 15,
+          height: 1.65,
+          color: p.textPrimary,
+        ),
+        bodyMedium: TextStyle(
+          fontFamily: font.fontFamily,
+          fontSize: 14,
+          height: 1.55,
+          color: p.textPrimary,
+        ),
+        bodySmall: TextStyle(
+          fontFamily: font.fontFamily,
+          fontSize: 12,
+          color: p.textSecondary,
+        ),
+        labelLarge: flexStyle(
+          useFlex: useFlex,
+          fontSize: 13,
+          wght: 580,
+          rond: 40,
+          color: p.textPrimary,
+        ),
+      );
 
   return ThemeData(
     useMaterial3: true,
@@ -1077,24 +681,47 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
       foregroundColor: p.textPrimary,
       elevation: 0,
       scrolledUnderElevation: 0,
-      toolbarHeight: 52,
+      toolbarHeight: 48,
       surfaceTintColor: Colors.transparent,
     ),
     cardTheme: CardThemeData(
       color: p.surface,
       elevation: 0,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(14),
         side: BorderSide(color: p.borderEtched, width: 1),
       ),
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: p.surface,
+      backgroundColor: isDark ? p.surface : p.bg,
       surfaceTintColor: Colors.transparent,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(14),
+        borderRadius: BorderRadius.circular(20),
         side: BorderSide(color: p.border),
       ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: isDark ? p.surfaceElevated : p.bg,
+      surfaceTintColor: Colors.transparent,
+      elevation: 4,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: BorderSide(color: p.border),
+      ),
+    ),
+    switchTheme: SwitchThemeData(
+      thumbColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return Colors.white;
+        return p.textMuted;
+      }),
+      trackColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return p.accent;
+        return p.surfaceElevated;
+      }),
+      trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+        if (states.contains(WidgetState.selected)) return Colors.transparent;
+        return p.border;
+      }),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
@@ -1102,7 +729,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
         foregroundColor: Colors.white,
         elevation: 0,
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
@@ -1110,7 +737,7 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
         foregroundColor: p.textPrimary,
         side: BorderSide(color: p.border),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(999)),
       ),
     ),
     textButtonTheme: TextButtonThemeData(
@@ -1139,9 +766,10 @@ ThemeData buildPrismTheme(PrismPalette p, AppFont font) {
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: isDark ? p.surfaceElevated : p.textPrimary,
-      contentTextStyle: TextStyle(color: isDark ? p.textPrimary : Colors.white),
+      contentTextStyle:
+          TextStyle(color: isDark ? p.textPrimary : Colors.white),
       behavior: SnackBarBehavior.floating,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
     ),
   );
 }

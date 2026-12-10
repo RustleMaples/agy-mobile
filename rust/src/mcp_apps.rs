@@ -299,6 +299,9 @@ impl McpStdioClient {
                     }
                 }
             }
+            for (_, ch) in pending_reader.lock().await.drain() {
+                let _ = ch.send(Err(anyhow!("MCP server process exited")));
+            }
         });
 
         let client = Arc::new(Self {

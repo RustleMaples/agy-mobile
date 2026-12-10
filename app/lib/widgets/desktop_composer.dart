@@ -8,7 +8,6 @@ import '../models/plugin_models.dart';
 import '../theme/prism_theme.dart';
 import 'context_vial.dart';
 import 'm3e_widgets.dart';
-import 'periodic_model_picker.dart';
 
 class DesktopComposer extends StatelessWidget {
   final TextEditingController promptCtrl;
@@ -56,6 +55,10 @@ class DesktopComposer extends StatelessWidget {
   final ValueChanged<String> onInsertMention;
   final ValueChanged<String> onCancelTimer;
   final VoidCallback onOpenAutomations;
+  final bool isHeroMode;
+  final String? quotaPillLabel;
+  final VoidCallback? onChangeWorkspace;
+  final VoidCallback? onOpenCustomizations;
 
   const DesktopComposer({
     super.key,
@@ -104,6 +107,10 @@ class DesktopComposer extends StatelessWidget {
     required this.onInsertMention,
     required this.onCancelTimer,
     required this.onOpenAutomations,
+    this.isHeroMode = false,
+    this.quotaPillLabel,
+    this.onChangeWorkspace,
+    this.onOpenCustomizations,
   });
 
   String _shortWorkspace() {
@@ -140,12 +147,15 @@ class DesktopComposer extends StatelessWidget {
 
     return SafeArea(
       top: false,
+      bottom: !isHeroMode,
       child: Align(
         alignment: Alignment.bottomCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 780),
           child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+            padding: isHeroMode
+                ? EdgeInsets.zero
+                : const EdgeInsets.fromLTRB(14, 4, 14, 12),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -281,21 +291,86 @@ class DesktopComposer extends StatelessWidget {
                     ),
                   ),
 
-                // 6. Desktop Rounded-Rectangle Composer Card
+                // 5.5. Hero-mode Project Picker directly above card (matching Google ag2-hero)
+                if (isHeroMode)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 4, bottom: 10),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: onChangeWorkspace,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 4),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.folder_outlined,
+                                  size: 15, color: p.textSecondary),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  _shortWorkspace(),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textPrimary,
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              if (branch.isNotEmpty) ...[
+                                const SizedBox(width: 6),
+                                Text(
+                                  branch,
+                                  style: TextStyle(
+                                    fontFamily: 'JetBrainsMono',
+                                    color: p.textMuted,
+                                    fontSize: 11.5,
+                                  ),
+                                ),
+                              ],
+                              const SizedBox(width: 3),
+                              Icon(Icons.keyboard_arrow_down_rounded,
+                                  size: 16, color: p.textMuted),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+
+                // 6. Google Antigravity Composer Card
                 ListenableBuilder(
                   listenable: promptFocus,
                   builder: (_, child) {
                     final focused = promptFocus.hasFocus || isStreaming;
+                    final isDark = p.brightness == Brightness.dark;
+                    final radius = isHeroMode ? 20.0 : 18.0;
                     return Container(
                       decoration: BoxDecoration(
-                        color: p.surface,
-                        borderRadius: BorderRadius.circular(14),
+                        color: isDark ? p.surface : p.bg,
+                        borderRadius: BorderRadius.circular(radius),
                         border: Border.all(
                           color: isStreaming
                               ? p.accent.withAlpha(140)
-                              : (focused ? p.border : p.borderEtched),
+                              : (focused
+                                  ? p.accent.withAlpha(isHeroMode ? 120 : 110)
+                                  : p.border),
                         ),
+                        boxShadow: [
+                          if (!isDark)
+                            BoxShadow(
+                              color: const Color(0xFF202124)
+                                  .withAlpha(isHeroMode ? 14 : 10),
+                              blurRadius: isHeroMode ? 22 : 12,
+                              offset: Offset(0, isHeroMode ? 6 : 2),
+                            ),
+                        ],
                       ),
+                      clipBehavior: Clip.antiAlias,
                       child: child,
                     );
                   },
@@ -303,43 +378,10 @@ class DesktopComposer extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      // Subtle workspace & git branch header
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
-                        child: Row(
-                          children: [
-                            Icon(Icons.folder_outlined,
-                                size: 12.5, color: p.textMuted),
-                            const SizedBox(width: 5),
-                            Text(
-                              _shortWorkspace(),
-                              style: TextStyle(
-                                color: p.textMuted,
-                                fontSize: 11.5,
-                              ),
-                            ),
-                            if (branch.isNotEmpty) ...[
-                              const SizedBox(width: 10),
-                              Icon(Icons.account_tree_outlined,
-                                  size: 12, color: p.textMuted),
-                              const SizedBox(width: 4),
-                              Text(
-                                branch,
-                                style: TextStyle(
-                                  fontFamily: 'JetBrainsMono',
-                                  color: p.textMuted,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-
                       // Attachments Strip
                       if (attachments.isNotEmpty)
                         Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 8, 10, 0),
+                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                           child: SingleChildScrollView(
                             scrollDirection: Axis.horizontal,
                             child: Row(
@@ -403,23 +445,24 @@ class DesktopComposer extends StatelessWidget {
 
                       // Multiline Input Field
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+                        padding: EdgeInsets.fromLTRB(
+                            16, isHeroMode ? 14 : 10, 16, 4),
                         child: TextField(
                           controller: promptCtrl,
                           focusNode: promptFocus,
-                          minLines: 1,
+                          minLines: isHeroMode ? 2 : 1,
                           maxLines: 6,
                           textInputAction: TextInputAction.newline,
                           style: TextStyle(
                             color: p.textPrimary,
-                            fontSize: 14.5,
+                            fontSize: 15,
                             height: 1.45,
                           ),
                           decoration: InputDecoration(
                             filled: false,
                             isDense: true,
                             contentPadding:
-                                const EdgeInsets.symmetric(vertical: 6),
+                                const EdgeInsets.symmetric(vertical: 4),
                             border: InputBorder.none,
                             enabledBorder: InputBorder.none,
                             focusedBorder: InputBorder.none,
@@ -430,61 +473,68 @@ class DesktopComposer extends StatelessWidget {
                                     : '请先在 Settings 启动 ACP 会话…'),
                             hintStyle: TextStyle(
                               color: p.placeholder,
-                              fontSize: 14,
+                              fontSize: 14.5,
                             ),
                           ),
                         ),
                       ),
 
-                      // Bottom Toolbar Row: [+  Model ^]   [ContextRing  Mode v  Send]
+                      // Bottom Toolbar Row: Left [+, Model v] | Right ALWAYS flush right [Ring, Mode v, Queue?, Send]
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+                        padding: const EdgeInsets.fromLTRB(10, 4, 10, 10),
                         child: Row(
                           children: [
-                            InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              onTap: onOpenPlusMenu,
-                              child: SizedBox(
-                                width: 30,
-                                height: 30,
-                                child: Icon(Icons.add_rounded,
-                                    size: 18, color: p.textSecondary),
-                              ),
-                            ),
-                            const SizedBox(width: 2),
-                            Flexible(
-                              child: InkWell(
-                                borderRadius: BorderRadius.circular(8),
-                                onTap: onOpenModelPicker,
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 5),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      MiniPeriodicKeycap(
-                                        modelId: meta.currentModel,
-                                        modelName: _compactModelName(),
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  Tooltip(
+                                    message: '添加附件、@ 引用或 / 指令',
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: onOpenPlusMenu,
+                                      child: SizedBox(
+                                        width: 32,
+                                        height: 32,
+                                        child: Icon(Icons.add_rounded,
+                                            size: 19, color: p.textSecondary),
                                       ),
-                                      const SizedBox(width: 6),
-                                      Flexible(
-                                        child: Text(
-                                          _compactModelName(),
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            color: p.textSecondary,
-                                            fontSize: 12.5,
-                                            fontWeight: FontWeight.w500,
-                                          ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Flexible(
+                                    child: InkWell(
+                                      borderRadius: BorderRadius.circular(999),
+                                      onTap: onOpenModelPicker,
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 6),
+                                        child: Row(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                _compactModelName(),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  color: p.textSecondary,
+                                                  fontSize: 13,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                            const SizedBox(width: 3),
+                                            Icon(
+                                                Icons
+                                                    .keyboard_arrow_down_rounded,
+                                                size: 16,
+                                                color: p.textMuted),
+                                          ],
                                         ),
                                       ),
-                                      const SizedBox(width: 2),
-                                      Icon(Icons.keyboard_arrow_up_rounded,
-                                          size: 15, color: p.textMuted),
-                                    ],
+                                    ),
                                   ),
-                                ),
+                                ],
                               ),
                             ),
                             const SizedBox(width: 6),
@@ -493,11 +543,13 @@ class DesktopComposer extends StatelessWidget {
                               maxTokens: usageSize,
                               onTap: onOpenContextVial,
                             ),
-                            const SizedBox(width: 4),
-                            if (meta.modes.isNotEmpty)
+                            if (meta.modes.isNotEmpty) ...[
+                              const SizedBox(width: 2),
                               PopupMenuButton<String>(
                                 initialValue: meta.currentMode,
-                                color: p.surfaceElevated,
+                                color: p.brightness == Brightness.dark
+                                    ? p.surfaceElevated
+                                    : p.bg,
                                 onSelected: onSelectMode,
                                 itemBuilder: (_) => meta.modes
                                     .map((m) => PopupMenuItem<String>(
@@ -522,18 +574,24 @@ class DesktopComposer extends StatelessWidget {
                                     .toList(),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
-                                      horizontal: 6, vertical: 5),
+                                      horizontal: 4, vertical: 5),
                                   child: Row(
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
                                       Icon(Icons.lock_outline_rounded,
                                           size: 13.5, color: p.textMuted),
-                                      const SizedBox(width: 4),
-                                      Text(
-                                        _activeModeName(),
-                                        style: TextStyle(
-                                          color: p.textSecondary,
-                                          fontSize: 12,
+                                      const SizedBox(width: 3),
+                                      ConstrainedBox(
+                                        constraints:
+                                            const BoxConstraints(maxWidth: 56),
+                                        child: Text(
+                                          _activeModeName(),
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: p.textSecondary,
+                                            fontSize: 12,
+                                          ),
                                         ),
                                       ),
                                       Icon(Icons.keyboard_arrow_down_rounded,
@@ -542,8 +600,9 @@ class DesktopComposer extends StatelessWidget {
                                   ),
                                 ),
                               ),
+                            ],
                             if (isStreaming && hasDraftText) ...[
-                              const SizedBox(width: 4),
+                              const SizedBox(width: 6),
                               Tooltip(
                                 message: '排队发送',
                                 child: InkWell(
@@ -553,8 +612,8 @@ class DesktopComposer extends StatelessWidget {
                                     onQueuePrompt();
                                   },
                                   child: Container(
-                                    width: 30,
-                                    height: 30,
+                                    width: 32,
+                                    height: 32,
                                     decoration: BoxDecoration(
                                       color: p.accent,
                                       shape: BoxShape.circle,
@@ -581,8 +640,8 @@ class DesktopComposer extends StatelessWidget {
                                 }
                               },
                               child: Container(
-                                width: 30,
-                                height: 30,
+                                width: 32,
+                                height: 32,
                                 decoration: BoxDecoration(
                                   color: isStreaming
                                       ? p.danger
@@ -601,7 +660,7 @@ class DesktopComposer extends StatelessWidget {
                                   isStreaming
                                       ? Icons.stop_rounded
                                       : Icons.arrow_upward_rounded,
-                                  size: 16,
+                                  size: 17,
                                   color: isStreaming
                                       ? Colors.white
                                       : ((hasDraftText || attachments.isNotEmpty)
@@ -613,6 +672,86 @@ class DesktopComposer extends StatelessWidget {
                           ],
                         ),
                       ),
+
+                      // Hero-mode integrated soft bottom tray (matching Google ag2-hero)
+                      if (isHeroMode)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: p.brightness == Brightness.dark
+                                ? const Color(0xFF141519)
+                                : const Color(0xFFF0F1F5),
+                            border: Border(
+                              top: BorderSide(color: p.borderEtched),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(Icons.laptop_mac_rounded,
+                                  size: 13.5, color: p.textMuted),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  branch.isNotEmpty
+                                      ? 'Local · $branch'
+                                      : 'Local',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: p.textSecondary,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
+                              if (quotaPillLabel != null &&
+                                  quotaPillLabel!.isNotEmpty)
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(999),
+                                  onTap: onOpenContextVial,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 6, vertical: 2),
+                                    child: Text(
+                                      quotaPillLabel!,
+                                      style: TextStyle(
+                                        fontFamily: 'JetBrainsMono',
+                                        color: p.textMuted,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (onOpenCustomizations != null) ...[
+                                const SizedBox(width: 8),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: onOpenCustomizations,
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 4, vertical: 2),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(Icons.extension_outlined,
+                                            size: 13, color: p.textMuted),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          'Plugins',
+                                          style: TextStyle(
+                                            color: p.textMuted,
+                                            fontSize: 11.5,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                     ],
                   ),
                 ),

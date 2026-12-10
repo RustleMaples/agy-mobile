@@ -77,7 +77,7 @@ class PrismCodeBlockBuilder extends MarkdownElementBuilder {
       margin: const EdgeInsets.symmetric(vertical: 8),
       decoration: BoxDecoration(
         color: palette.codeBg,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: palette.borderEtched),
       ),
       clipBehavior: Clip.antiAlias,
@@ -106,7 +106,7 @@ class PrismCodeBlockBuilder extends MarkdownElementBuilder {
                 const Spacer(),
                 Container(
                   decoration: BoxDecoration(
-                    color: palette.selectionWash,
+                    color: palette.surface,
                     borderRadius: BorderRadius.circular(6),
                     border: Border.all(color: palette.borderEtched),
                   ),
@@ -359,8 +359,12 @@ class _MessageBubbleState extends State<MessageBubble> {
           padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 11),
           decoration: BoxDecoration(
             color: p.userBubble,
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: p.border),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(
+              color: p.brightness == Brightness.dark
+                  ? p.borderEtched
+                  : Colors.transparent,
+            ),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

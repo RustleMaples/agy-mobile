@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' show PlatformDispatcher;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -23,15 +24,40 @@ import 'widgets/desktop_composer.dart';
 import 'widgets/desktop_sidebar.dart';
 import 'widgets/m3e_widgets.dart';
 import 'widgets/mcp_app_webview.dart';
+import 'widgets/model_picker_sheet.dart';
 import 'widgets/overview_panel.dart';
-import 'widgets/periodic_model_picker.dart';
-import 'widgets/pixel_mascots.dart';
 import 'widgets/side_panel.dart';
 import 'widgets/studio_home.dart';
 import 'widgets/timer_widgets.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+    debugPrint('[FlutterError] ${details.exceptionAsString()}');
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('[PlatformError] $error\n$stack');
+    return true;
+  };
+  ErrorWidget.builder = (details) => Material(
+        color: Colors.transparent,
+        child: Center(
+          child: Container(
+            margin: const EdgeInsets.all(16),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+            decoration: BoxDecoration(
+              color: const Color(0xFF18191D),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xFF2C2E35)),
+            ),
+            child: const Text(
+              '界面渲染异常，已自动隔离',
+              style: TextStyle(color: Color(0xFFD5DAE5), fontSize: 12.5),
+            ),
+          ),
+        ),
+      );
   runApp(const AgyMobileApp());
 }
 
@@ -53,24 +79,26 @@ class _AgyMobileAppState extends State<AgyMobileApp> {
   }
 
   Future<void> _loadAppearance() async {
-    final prefs = await SharedPreferences.getInstance();
-    final t = prefs.getString('prism_theme');
-    final f = prefs.getString('app_font');
-    if (!mounted) return;
-    setState(() {
-      if (t != null) {
-        _themeId = PrismThemeId.values.firstWhere(
-          (e) => e.name == t,
-          orElse: () => PrismThemeId.auto,
-        );
-      }
-      if (f != null) {
-        _appFont = AppFont.values.firstWhere(
-          (e) => e.name == f,
-          orElse: () => AppFont.googleSansFlex,
-        );
-      }
-    });
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final t = prefs.getString('prism_theme');
+      final f = prefs.getString('app_font');
+      if (!mounted) return;
+      setState(() {
+        if (t != null) {
+          _themeId = PrismThemeId.values.firstWhere(
+            (e) => e.name == t,
+            orElse: () => PrismThemeId.auto,
+          );
+        }
+        if (f != null) {
+          _appFont = AppFont.values.firstWhere(
+            (e) => e.name == f,
+            orElse: () => AppFont.googleSansFlex,
+          );
+        }
+      });
+    } catch (_) {}
   }
 
   Future<void> _setTheme(PrismThemeId id) async {
@@ -213,8 +241,8 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   bool _loadingHistory = false;
   bool _loadingQuota = false;
   bool _sidebarCollapsed = false;
-  bool _showMascots = false;
-  PixelMascotStyle _mascotStyle = PixelMascotStyle.bugdroid;
+  bool _startingSession = false;
+  bool _reloadingSession = false;
   RefreshRateMode _refreshRateMode = RefreshRateMode.auto;
   String _chatDensity = 'comfortable';
 
@@ -334,6 +362,18 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       _appPaused = paused;
     }
     _syncKeepScreenOn();
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_onAppResumed());
+    }
+  }
+
+  Future<void> _onAppResumed() async {
+    await _client.ensureConnected();
+    if (!mounted) return;
+    await _refreshStatus();
+    if (_status.sessionActive && mounted) {
+      unawaited(_refreshQuota());
+    }
   }
 
   @override
@@ -349,6 +389,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     _sub?.cancel();
     _deepLinkSub?.cancel();
     _scrollCtrl.removeListener(_onScroll);
+    _promptCtrl.removeListener(_onPromptChanged);
     _promptCtrl.dispose();
     _promptFocus.dispose();
     _scrollCtrl.dispose();
@@ -429,57 +470,62 @@ class _WorkspaceShellState extends State<WorkspaceShell>
     _sub = _client.events.listen(_handleEvent);
     _deepLinkSub = _client.deepLinks.listen(_handleUriLink);
 
-    final boot = await Future.wait<dynamic>([
-      SharedPreferences.getInstance(),
-      _client.startDaemon(),
-      CoreClient.getInitialDeepLink(),
-    ]);
-    final prefs = boot[0] as SharedPreferences;
-    final initialLink = boot[2] as String?;
-
-    _workspace = prefs.getString('workspace') ?? '/sdcard';
-    _skipPermissions = prefs.getBool('skip_permissions') ?? false;
-    _savedModel = prefs.getString('saved_model');
-    _savedMode = prefs.getString('saved_mode');
-    _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
-    _showMascots = prefs.getBool('show_mascots') ?? false;
-    _keepScreenAwake = prefs.getBool('keep_screen_awake') ?? true;
-    _overviewPrefs = OverviewSectionPrefs(
-      showArtifacts: prefs.getBool('ov_artifacts') ?? true,
-      showSteps: prefs.getBool('ov_steps') ?? true,
-      showModifiedFiles: prefs.getBool('ov_modified') ?? false,
-      showBackgroundTasks: prefs.getBool('ov_tasks') ?? true,
-      showUploads: prefs.getBool('ov_uploads') ?? false,
-    );
-
-    final styleStr = prefs.getString('mascot_style');
-    if (styleStr != null) {
-      _mascotStyle = PixelMascotStyle.values.firstWhere(
-        (e) => e.name == styleStr,
-        orElse: () => PixelMascotStyle.bugdroid,
-      );
+    SharedPreferences? prefs;
+    String? initialLink;
+    try {
+      final boot = await Future.wait<dynamic>([
+        SharedPreferences.getInstance(),
+        _client.startDaemon(),
+        CoreClient.getInitialDeepLink(),
+      ]);
+      prefs = boot[0] as SharedPreferences;
+      initialLink = boot[2] as String?;
+    } catch (e) {
+      _appendLog('[init error] $e');
     }
-    final rrStr = prefs.getString('refresh_rate_mode');
-    if (rrStr != null) {
-      _refreshRateMode = RefreshRateMode.values.firstWhere(
-        (e) => e.name == rrStr,
-        orElse: () => RefreshRateMode.auto,
+
+    if (prefs != null) {
+      _workspace = prefs.getString('workspace') ?? '/sdcard';
+      _skipPermissions = prefs.getBool('skip_permissions') ?? false;
+      _savedModel = prefs.getString('saved_model');
+      _savedMode = prefs.getString('saved_mode');
+      _sidebarCollapsed = prefs.getBool('sidebar_collapsed') ?? false;
+      _keepScreenAwake = prefs.getBool('keep_screen_awake') ?? true;
+      _overviewPrefs = OverviewSectionPrefs(
+        showArtifacts: prefs.getBool('ov_artifacts') ?? true,
+        showSteps: prefs.getBool('ov_steps') ?? true,
+        showModifiedFiles: prefs.getBool('ov_modified') ?? false,
+        showBackgroundTasks: prefs.getBool('ov_tasks') ?? true,
+        showUploads: prefs.getBool('ov_uploads') ?? false,
       );
+
+      final rrStr = prefs.getString('refresh_rate_mode');
+      if (rrStr != null) {
+        _refreshRateMode = RefreshRateMode.values.firstWhere(
+          (e) => e.name == rrStr,
+          orElse: () => RefreshRateMode.auto,
+        );
+      }
+      _chatDensity = prefs.getString('chat_density') ?? 'comfortable';
     }
+
     RefreshRateManager.instance.start(_refreshRateMode);
-    _chatDensity = prefs.getString('chat_density') ?? 'comfortable';
 
     await _refreshStatus();
 
-    if (_status.sessionActive) {
-      final meta = await _client.getSessionMeta();
-      if (meta != null && mounted) {
-        setState(() => _meta = meta);
-        unawaited(_refreshSessions());
-        unawaited(_refreshQuota());
+    try {
+      if (_status.sessionActive) {
+        final meta = await _client.getSessionMeta();
+        if (meta != null && mounted) {
+          setState(() => _meta = meta);
+          unawaited(_refreshSessions());
+          unawaited(_refreshQuota());
+        }
+      } else if (_status.agyInstalled) {
+        await _startAcpSession(silent: true);
       }
-    } else if (_status.agyInstalled) {
-      await _startAcpSession(silent: true);
+    } catch (e) {
+      _appendLog('[session boot error] $e');
     }
 
     unawaited(_refreshCustomizationsAndApps());
@@ -640,6 +686,8 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   }
 
   Future<void> _startAcpSession({bool silent = false}) async {
+    if (_startingSession) return;
+    _startingSession = true;
     try {
       final meta = await _client.startSession(
         workspace: _workspace,
@@ -678,13 +726,21 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       if (!silent && mounted) {
         _showSnack('启动 ACP 失败: $e');
       }
+    } finally {
+      _startingSession = false;
     }
   }
 
   Future<void> _reloadAcpSession() async {
-    if (!await _confirmInterruptIfNeeded('重载 ACP 会话')) return;
-    await _startAcpSession();
-    if (mounted) _showSnack('已重载 ACP 会话并应用最新插件/MCP 配置');
+    if (_reloadingSession) return;
+    _reloadingSession = true;
+    try {
+      if (!await _confirmInterruptIfNeeded('重载 ACP 会话')) return;
+      await _startAcpSession();
+      if (mounted) _showSnack('已重载 ACP 会话并应用最新插件/MCP 配置');
+    } finally {
+      _reloadingSession = false;
+    }
   }
 
   Future<void> _applySavedModelAndMode(SessionMeta meta) async {
@@ -2154,7 +2210,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
   }
 
   void _openModelPicker() {
-    showPeriodicModelPicker(
+    showGoogleModelPicker(
       context: context,
       meta: _meta,
       onSelectModel: (id) async {
@@ -2162,6 +2218,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
           final updated = await _client.setModel(id);
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('saved_model', id);
+          _savedModel = id;
           if (mounted) setState(() => _meta = updated);
         } catch (e) {
           _showSnack('切换模型失败: $e');
@@ -2172,6 +2229,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
           final updated = await _client.setMode(id);
           final prefs = await SharedPreferences.getInstance();
           await prefs.setString('saved_mode', id);
+          _savedMode = id;
           if (mounted) setState(() => _meta = updated);
         } catch (e) {
           _showSnack('切换模式失败: $e');
@@ -2259,8 +2317,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
           skipPermissions: _skipPermissions,
           themeId: widget.themeId,
           appFont: widget.appFont,
-          showMascots: _showMascots,
-          mascotStyle: _mascotStyle,
           keepScreenAwake: _keepScreenAwake,
           refreshRateMode: _refreshRateMode,
           chatDensity: _chatDensity,
@@ -2268,16 +2324,6 @@ class _WorkspaceShellState extends State<WorkspaceShell>
           loginUrl: _loginUrl,
           onThemeChanged: widget.onThemeChanged,
           onFontChanged: widget.onFontChanged,
-          onShowMascotsChanged: (v) async {
-            setState(() => _showMascots = v);
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setBool('show_mascots', v);
-          },
-          onMascotStyleChanged: (st) async {
-            setState(() => _mascotStyle = st);
-            final prefs = await SharedPreferences.getInstance();
-            await prefs.setString('mascot_style', st.name);
-          },
           onKeepScreenAwakeChanged: (v) async {
             setState(() => _keepScreenAwake = v);
             _syncKeepScreenOn();
@@ -2534,7 +2580,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
 
   void _scrollToBottom({bool animate = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_scrollCtrl.hasClients) return;
+      if (!mounted || !_scrollCtrl.hasClients) return;
       if (animate) {
         _scrollCtrl.animateTo(
           _scrollCtrl.position.maxScrollExtent,
@@ -2853,7 +2899,9 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                   workspace: _workspace,
                   sessionId: _meta.sessionId,
                   tabs: _sideTabs,
-                  activeIndex: _sideTabIndex,
+                  activeIndex: _sideTabs.isEmpty
+                      ? 0
+                      : _sideTabIndex.clamp(0, _sideTabs.length - 1),
                   maximized: _sidePanelMaximized,
                   isFullScreenPhone: phoneFullSidePanel,
                   artifacts: _artifacts,
@@ -2861,6 +2909,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                   auxPaneSidecars: auxSidecars,
                   onSelectTab: (i) => setState(() => _sideTabIndex = i),
                   onCloseTab: (i) {
+                    if (i < 0 || i >= _sideTabs.length) return;
                     setState(() {
                       _sideTabs.removeAt(i);
                       if (_sideTabs.isEmpty) {
@@ -2932,9 +2981,10 @@ class _WorkspaceShellState extends State<WorkspaceShell>
       MainSurfaceKind.globalPlugin =>
         _activeGlobalPlugin?.labelFor('global') ?? 'Plugin',
     };
+    final quotaPill = _compactQuotaSummary();
 
     return Container(
-      height: 46,
+      height: 48,
       padding: const EdgeInsets.symmetric(horizontal: 8),
       decoration: BoxDecoration(
         color: p.bg,
@@ -2994,6 +3044,28 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             tooltip: 'Search & Command Palette',
           ),
           const SizedBox(width: 4),
+          if (isWide && _sidebarCollapsed) ...[
+            const AgyBrandMark(size: 15),
+            const SizedBox(width: 7),
+            Text(
+              'Antigravity',
+              style: TextStyle(
+                color: p.textPrimary,
+                fontSize: 13.5,
+                fontWeight: FontWeight.w600,
+                letterSpacing: -0.1,
+              ),
+            ),
+            Container(
+              width: 1,
+              height: 14,
+              margin: const EdgeInsets.symmetric(horizontal: 10),
+              color: p.borderEtched,
+            ),
+          ] else if (!isWide) ...[
+            const AgyBrandMark(size: 15),
+            const SizedBox(width: 6),
+          ],
           Expanded(
             child: Row(
               children: [
@@ -3039,6 +3111,49 @@ class _WorkspaceShellState extends State<WorkspaceShell>
               ],
             ),
           ),
+          if (isWide &&
+              _status.sessionActive &&
+              quotaPill != null &&
+              quotaPill.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(right: 4),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(999),
+                onTap: _openContextQuotaSheet,
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: p.surfaceElevated,
+                    borderRadius: BorderRadius.circular(999),
+                    border: Border.all(color: p.borderEtched),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: p.success,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        quotaPill,
+                        style: TextStyle(
+                          fontFamily: 'JetBrainsMono',
+                          color: p.textSecondary,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           if (!_status.sessionActive)
             Padding(
               padding: const EdgeInsets.only(right: 4),
@@ -3224,8 +3339,7 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                         usageSize: _usageSize,
                         activeTimerCount: _activeTimers.length,
                         useFlex: widget.appFont == AppFont.googleSansFlex,
-                        showMascot: _showMascots,
-                        mascotStyle: _mascotStyle,
+                        composer: _buildDesktopComposer(isHeroMode: true),
                         onRefreshQuota: _refreshQuota,
                         onOpenVial: _openContextQuotaSheet,
                         onOpenTimers: () => setState(
@@ -3233,6 +3347,9 @@ class _WorkspaceShellState extends State<WorkspaceShell>
                         onOpenModelPicker: _openModelPicker,
                         onSelectStarterPrompt: (prompt) {
                           _promptCtrl.text = prompt;
+                          _promptCtrl.selection = TextSelection.fromPosition(
+                            TextPosition(offset: prompt.length),
+                          );
                           _promptFocus.requestFocus();
                         },
                         onOpenSettings: _openSettings,
@@ -3337,142 +3454,154 @@ class _WorkspaceShellState extends State<WorkspaceShell>
             ),
             if (_pendingPermission != null)
               _buildPermissionBanner(p, _pendingPermission!),
-            DesktopComposer(
-              promptCtrl: _promptCtrl,
-              promptFocus: _promptFocus,
-              clockTick: _liveClockTick,
-              isStreaming: _isStreaming,
-              activePhaseLabel: _activePhaseLabel,
-              phaseStartedAt: _phaseStartedAt,
-              steps: _plan,
-              hasActiveSteps: _hasActiveSteps,
-              activeTimers: _activeTimers,
-              queuedPrompt: _queuedPrompt,
-              hasDraftText: _hasDraftText,
-              workspace: _workspace,
-              gitReview: _gitReview,
-              meta: _meta,
-              sessionActive: _status.sessionActive,
-              usageUsed: _usageUsed,
-              usageSize: _usageSize,
-              getLiveTokPerSec: _currentLiveTokPerSec,
-              attachments: _attachments,
-              attachedAppContexts: _attachedAppContexts,
-              showSlashMenu: _showSlashMenu,
-              slashQuery: _promptCtrl.text.toLowerCase(),
-              enabledSkills: _customizations.skills,
-              showMentionMenu: _showMentionMenu,
-              mentionQuery: _mentionQuery,
-              mentionFiles: _mentionFiles,
-              recentSessions: _sessions,
-              rules: _customizations.rules,
-              mcpServers: _customizations.mcpServers,
-              onSend: () => _sendPrompt(),
-              onCancelTurn: () {
-                _client.cancelTurn();
-                _stopPhaseTimer();
-                _turnStartedAt = null;
-                setState(() => _isStreaming = false);
-                _syncClockTicker();
-                _syncKeepScreenOn();
-              },
-              onQueuePrompt: () {
-                final draft = _promptCtrl.text.trim();
-                if (draft.isEmpty) return;
-                _promptCtrl.clear();
-                setState(() => _queuedPrompt = draft);
-              },
-              onSendQueuedNow: _sendQueuedNow,
-              onRecallQueued: _recallQueued,
-              onOpenPlusMenu: _openComposerPlusMenu,
-              onRemoveAttachment: (idx) =>
-                  setState(() => _attachments.removeAt(idx)),
-              onRemoveAppContext: (idx) =>
-                  setState(() => _attachedAppContexts.removeAt(idx)),
-              onOpenModelPicker: _openModelPicker,
-              onOpenContextVial: _openContextQuotaSheet,
-              onSelectMode: (id) async {
-                try {
-                  final updated = await _client.setMode(id);
-                  final prefs = await SharedPreferences.getInstance();
-                  await prefs.setString('saved_mode', id);
-                  if (mounted) setState(() => _meta = updated);
-                } catch (e) {
-                  _showSnack('切换模式失败: $e');
-                }
-              },
-              onOpenReview: _openReviewInSidePanel,
-              onInsertSlashCommand: (cmd) {
-                if (cmd == '/schedule') {
-                  _promptCtrl.text = '/schedule 5m ';
-                  _promptCtrl.selection = TextSelection.fromPosition(
-                    TextPosition(offset: _promptCtrl.text.length),
-                  );
-                  setState(() => _showSlashMenu = false);
-                } else if (cmd == '/compact') {
-                  _promptCtrl.clear();
-                  setState(() => _showSlashMenu = false);
-                  _confirmAndCompact();
-                } else {
-                  _promptCtrl.text = '$cmd ';
-                  _promptCtrl.selection = TextSelection.fromPosition(
-                    TextPosition(offset: _promptCtrl.text.length),
-                  );
-                  setState(() => _showSlashMenu = false);
-                }
-              },
-              onInsertMention: (insert) {
-                final text = _promptCtrl.text;
-                final cursor = _promptCtrl.selection.baseOffset;
-                final safeCursor =
-                    (cursor >= 0 && cursor <= text.length) ? cursor : text.length;
-                final before = text.substring(0, safeCursor);
-                final after = text.substring(safeCursor);
-                final updatedBefore = before.replaceFirst(
-                  RegExp(r'@[^\s]*$'),
-                  insert,
-                );
-                _promptCtrl.text = '$updatedBefore$after';
-                _promptCtrl.selection = TextSelection.fromPosition(
-                  TextPosition(offset: updatedBefore.length),
-                );
-                setState(() => _showMentionMenu = false);
-              },
-              onCancelTimer: _cancelTimer,
-              onOpenAutomations: () => setState(
-                  () => _activeSurface = MainSurfaceKind.automations),
-            ),
+            if (_messages.isNotEmpty) _buildDesktopComposer(isHeroMode: false),
           ],
         ),
 
         // Scroll-to-Bottom Button
-        Positioned(
-          right: 18,
-          bottom: 112,
-          child: ValueListenableBuilder<bool>(
-            valueListenable: _showScrollToBottom,
-            builder: (_, showBot, __) {
-              if (!showBot) return const SizedBox.shrink();
-              return InkWell(
-                borderRadius: BorderRadius.circular(999),
-                onTap: () => _scrollToBottom(animate: true),
-                child: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: p.surfaceElevated,
-                    shape: BoxShape.circle,
-                    border: Border.all(color: p.border),
+        if (_messages.isNotEmpty)
+          Positioned(
+            right: 18,
+            bottom: 112,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: _showScrollToBottom,
+              builder: (_, showBot, __) {
+                if (!showBot) return const SizedBox.shrink();
+                return InkWell(
+                  borderRadius: BorderRadius.circular(999),
+                  onTap: () => _scrollToBottom(animate: true),
+                  child: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: p.surfaceElevated,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: p.border),
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(Icons.arrow_downward_rounded,
+                        size: 17, color: p.textPrimary),
                   ),
-                  alignment: Alignment.center,
-                  child: Icon(Icons.arrow_downward_rounded,
-                      size: 17, color: p.textPrimary),
-                ),
-              );
-            },
+                );
+              },
+            ),
           ),
-        ),
       ],
+    );
+  }
+
+  Widget _buildDesktopComposer({required bool isHeroMode}) {
+    return DesktopComposer(
+      promptCtrl: _promptCtrl,
+      promptFocus: _promptFocus,
+      clockTick: _liveClockTick,
+      isStreaming: _isStreaming,
+      activePhaseLabel: _activePhaseLabel,
+      phaseStartedAt: _phaseStartedAt,
+      steps: _plan,
+      hasActiveSteps: _hasActiveSteps,
+      activeTimers: _activeTimers,
+      queuedPrompt: _queuedPrompt,
+      hasDraftText: _hasDraftText,
+      workspace: _workspace,
+      gitReview: _gitReview,
+      meta: _meta,
+      sessionActive: _status.sessionActive,
+      usageUsed: _usageUsed,
+      usageSize: _usageSize,
+      getLiveTokPerSec: _currentLiveTokPerSec,
+      attachments: _attachments,
+      attachedAppContexts: _attachedAppContexts,
+      showSlashMenu: _showSlashMenu,
+      slashQuery: _promptCtrl.text.toLowerCase(),
+      enabledSkills: _customizations.skills,
+      showMentionMenu: _showMentionMenu,
+      mentionQuery: _mentionQuery,
+      mentionFiles: _mentionFiles,
+      recentSessions: _sessions,
+      rules: _customizations.rules,
+      mcpServers: _customizations.mcpServers,
+      isHeroMode: isHeroMode,
+      quotaPillLabel: _compactQuotaSummary(),
+      onChangeWorkspace: _promptChangeWorkspace,
+      onOpenCustomizations: () => setState(() {
+        _activeSurface = MainSurfaceKind.customizations;
+        _customizationsInitialTab = 1;
+      }),
+      onSend: () => _sendPrompt(),
+      onCancelTurn: () {
+        _client.cancelTurn();
+        _stopPhaseTimer();
+        _turnStartedAt = null;
+        setState(() => _isStreaming = false);
+        _syncClockTicker();
+        _syncKeepScreenOn();
+      },
+      onQueuePrompt: () {
+        final draft = _promptCtrl.text.trim();
+        if (draft.isEmpty) return;
+        _promptCtrl.clear();
+        setState(() => _queuedPrompt = draft);
+      },
+      onSendQueuedNow: _sendQueuedNow,
+      onRecallQueued: _recallQueued,
+      onOpenPlusMenu: _openComposerPlusMenu,
+      onRemoveAttachment: (idx) => setState(() => _attachments.removeAt(idx)),
+      onRemoveAppContext: (idx) =>
+          setState(() => _attachedAppContexts.removeAt(idx)),
+      onOpenModelPicker: _openModelPicker,
+      onOpenContextVial: _openContextQuotaSheet,
+      onSelectMode: (id) async {
+        try {
+          final updated = await _client.setMode(id);
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('saved_mode', id);
+          _savedMode = id;
+          if (mounted) setState(() => _meta = updated);
+        } catch (e) {
+          _showSnack('切换模式失败: $e');
+        }
+      },
+      onOpenReview: _openReviewInSidePanel,
+      onInsertSlashCommand: (cmd) {
+        if (cmd == '/schedule') {
+          _promptCtrl.text = '/schedule 5m ';
+          _promptCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: _promptCtrl.text.length),
+          );
+          setState(() => _showSlashMenu = false);
+        } else if (cmd == '/compact') {
+          _promptCtrl.clear();
+          setState(() => _showSlashMenu = false);
+          _confirmAndCompact();
+        } else {
+          _promptCtrl.text = '$cmd ';
+          _promptCtrl.selection = TextSelection.fromPosition(
+            TextPosition(offset: _promptCtrl.text.length),
+          );
+          setState(() => _showSlashMenu = false);
+        }
+      },
+      onInsertMention: (insert) {
+        final text = _promptCtrl.text;
+        final cursor = _promptCtrl.selection.baseOffset;
+        final safeCursor =
+            (cursor >= 0 && cursor <= text.length) ? cursor : text.length;
+        final before = text.substring(0, safeCursor);
+        final after = text.substring(safeCursor);
+        final updatedBefore = before.replaceFirst(
+          RegExp(r'@[^\s]*$'),
+          insert,
+        );
+        _promptCtrl.text = '$updatedBefore$after';
+        _promptCtrl.selection = TextSelection.fromPosition(
+          TextPosition(offset: updatedBefore.length),
+        );
+        setState(() => _showMentionMenu = false);
+      },
+      onCancelTimer: _cancelTimer,
+      onOpenAutomations: () =>
+          setState(() => _activeSurface = MainSurfaceKind.automations),
     );
   }
 

@@ -5,8 +5,7 @@ import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
 import 'm3e_widgets.dart';
 
-/// Compact live countdown strip docked directly above the floating pill composer
-/// whenever AGY server-side `schedule` timers or local scheduled prompts are active.
+/// Compact live countdown strip kept for optional compatibility.
 class ActiveTimersStrip extends StatelessWidget {
   final List<ActiveScheduleTimer> timers;
   final VoidCallback onOpenPanel;
@@ -24,53 +23,27 @@ class ActiveTimersStrip extends StatelessWidget {
     if (timers.isEmpty) return const SizedBox.shrink();
     final p = PrismPalette.of(context);
     final visible = timers.take(3).toList();
-    final extra = timers.length - visible.length;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
-      decoration: islandDecoration(
-        p,
-        radius: 18,
-        fill: p.surfaceElevated,
-        borderColor: p.accent.withAlpha(90),
-        shadowScale: 0.75,
+      decoration: BoxDecoration(
+        color: p.surface,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
       ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(18),
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            onTap: onOpenPanel,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 9, 8, 9),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (var i = 0; i < visible.length; i++) ...[
-                    if (i > 0)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 6),
-                        child: Divider(height: 1, color: p.borderEtched),
-                      ),
-                    _buildRow(p, visible[i]),
-                  ],
-                  if (extra > 0) ...[
-                    const SizedBox(height: 5),
-                    Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '+ 还有 $extra 个定时任务 · 点击查看全部',
-                        style: TextStyle(
-                          color: p.accent,
-                          fontSize: 11,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(12),
+        onTap: onOpenPanel,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (var i = 0; i < visible.length; i++) ...[
+                if (i > 0) Divider(height: 10, color: p.borderEtched),
+                _buildRow(p, visible[i]),
+              ],
+            ],
           ),
         ),
       ),
@@ -81,14 +54,12 @@ class ActiveTimersStrip extends StatelessWidget {
     final timeLabel = t.isCron
         ? 'CRON ${t.cronExpression}'
         : (t.triggered ? '即将触发…' : formatCountdown(t.remaining));
-    final prog = t.progress;
-
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         Row(
           children: [
-            PulseDot(color: p.accent, pulse: !t.triggered, size: 7),
+            PulseDot(color: p.accent, pulse: !t.triggered, size: 6.5),
             const SizedBox(width: 7),
             Text(
               timeLabel,
@@ -96,24 +67,7 @@ class ActiveTimersStrip extends StatelessWidget {
                 fontFamily: 'JetBrainsMono',
                 color: p.accent,
                 fontSize: 11.5,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(width: 6),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(999),
-                border: Border.all(color: p.borderEtched),
-              ),
-              child: Text(
-                t.isAgyTool ? 'AGY 后台' : '本地定时',
-                style: TextStyle(
-                  color: p.textSecondary,
-                  fontSize: 9.5,
-                  fontWeight: FontWeight.w600,
-                ),
+                fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(width: 8),
@@ -122,34 +76,27 @@ class ActiveTimersStrip extends StatelessWidget {
                 t.prompt,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 12,
-                ),
+                style: TextStyle(color: p.textPrimary, fontSize: 12),
               ),
             ),
-            SizedBox(
-              width: 28,
-              height: 28,
-              child: IconButton(
-                padding: EdgeInsets.zero,
-                iconSize: 15,
-                color: p.textMuted,
-                icon: const Icon(Icons.close_rounded),
-                tooltip: t.isAgyTool ? '忽略显示' : '取消定时任务',
-                onPressed: () => onCancelTimer(t.id),
-              ),
+            IconButton(
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              iconSize: 15,
+              color: p.textMuted,
+              icon: const Icon(Icons.close_rounded),
+              onPressed: () => onCancelTimer(t.id),
             ),
           ],
         ),
         if (t.fireAt != null && (t.durationSeconds ?? 0) > 0) ...[
-          const SizedBox(height: 5),
+          const SizedBox(height: 4),
           SmoothTimerProgressBar(
             createdAt: t.createdAt,
             fireAt: t.fireAt!,
-            height: 3,
+            height: 2.5,
             color: p.accent,
-            backgroundColor: p.surface,
+            backgroundColor: p.surfaceElevated,
           ),
         ],
       ],
@@ -157,8 +104,7 @@ class ActiveTimersStrip extends StatelessWidget {
   }
 }
 
-/// Touch-friendly Scheduled Tasks GUI inside the Antigravity Workbench
-/// displaying live countdowns and a quick local prompt timer creator.
+/// Official Google Antigravity `Scheduled Tasks` surface (`ag2-scheduled.png`).
 class ScheduledTasksPanel extends StatefulWidget {
   final List<ActiveScheduleTimer> timers;
   final ValueChanged<String> onCancelTimer;
@@ -177,284 +123,355 @@ class ScheduledTasksPanel extends StatefulWidget {
 
 class _ScheduledTasksPanelState extends State<ScheduledTasksPanel> {
   static const List<(String, int)> _presets = [
-    ('30秒', 30),
-    ('1分钟', 60),
-    ('3分钟', 180),
-    ('5分钟', 300),
-    ('15分钟', 900),
-    ('30分钟', 1800),
+    ('30s', 30),
+    ('1m', 60),
+    ('3m', 180),
+    ('5m', 300),
+    ('15m', 900),
+    ('30m', 1800),
   ];
 
-  int _selectedPresetSec = 300;
-  bool _customMode = false;
-  final _customMinCtrl = TextEditingController(text: '10');
-  final _promptCtrl = TextEditingController();
+  String _search = '';
 
-  @override
-  void dispose() {
-    _customMinCtrl.dispose();
-    _promptCtrl.dispose();
-    super.dispose();
-  }
+  Future<void> _openCreateDialog() async {
+    final promptCtrl = TextEditingController();
+    final customCtrl = TextEditingController(text: '10');
+    int selectedSec = 300;
+    bool customMode = false;
 
-  void _submit() {
-    final prompt = _promptCtrl.text.trim();
-    if (prompt.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('请先输入到点后要发送的指令')),
-      );
-      return;
-    }
-    int seconds = _selectedPresetSec;
-    if (_customMode) {
-      final mins = int.tryParse(_customMinCtrl.text.trim()) ?? 0;
-      if (mins <= 0) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('请输入有效的自定义分钟数（大于 0）')),
+    final created = await showDialog<({Duration dur, String prompt})>(
+      context: context,
+      builder: (ctx) {
+        final p = PrismPalette.of(ctx);
+        return StatefulBuilder(
+          builder: (ctx, setDlg) => AlertDialog(
+            title: const Text('New Scheduled Task'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(
+                    '延迟时长',
+                    style: TextStyle(
+                      color: p.textSecondary,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset in _presets)
+                        ChoiceChip(
+                          label: Text(preset.$1,
+                              style: const TextStyle(fontSize: 12)),
+                          selected: !customMode && selectedSec == preset.$2,
+                          onSelected: (_) => setDlg(() {
+                            customMode = false;
+                            selectedSec = preset.$2;
+                          }),
+                          selectedColor: p.selectionWash,
+                          backgroundColor: p.surfaceElevated,
+                          side: BorderSide(
+                            color: (!customMode && selectedSec == preset.$2)
+                                ? p.accent
+                                : p.borderEtched,
+                          ),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ChoiceChip(
+                        label: const Text('Custom',
+                            style: TextStyle(fontSize: 12)),
+                        selected: customMode,
+                        onSelected: (_) => setDlg(() => customMode = true),
+                        selectedColor: p.selectionWash,
+                        backgroundColor: p.surfaceElevated,
+                        side: BorderSide(
+                          color: customMode ? p.accent : p.borderEtched,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                    ],
+                  ),
+                  if (customMode) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: customCtrl,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                      decoration: const InputDecoration(
+                        labelText: '延迟分钟数',
+                        hintText: '10',
+                        suffixText: 'min',
+                        isDense: true,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: promptCtrl,
+                    minLines: 2,
+                    maxLines: 4,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Prompt',
+                      hintText: '到点后自动发送到当前会话的指令…',
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('取消'),
+              ),
+              ElevatedButton(
+                onPressed: () {
+                  final txt = promptCtrl.text.trim();
+                  if (txt.isEmpty) {
+                    ScaffoldMessenger.of(ctx).showSnackBar(
+                      const SnackBar(content: Text('请先输入触发指令')),
+                    );
+                    return;
+                  }
+                  int secs = selectedSec;
+                  if (customMode) {
+                    final mins = int.tryParse(customCtrl.text.trim()) ?? 0;
+                    if (mins <= 0) {
+                      ScaffoldMessenger.of(ctx).showSnackBar(
+                        const SnackBar(content: Text('请输入大于 0 的分钟数')),
+                      );
+                      return;
+                    }
+                    secs = mins * 60;
+                  }
+                  Navigator.pop(
+                    ctx,
+                    (dur: Duration(seconds: secs), prompt: txt),
+                  );
+                },
+                child: const Text('Create'),
+              ),
+            ],
+          ),
         );
-        return;
-      }
-      seconds = mins * 60;
+      },
+    );
+
+    if (created != null && mounted) {
+      HapticFeedback.lightImpact();
+      widget.onCreateLocalTimer(created.dur, created.prompt);
     }
-    HapticFeedback.lightImpact();
-    widget.onCreateLocalTimer(Duration(seconds: seconds), prompt);
-    _promptCtrl.clear();
   }
 
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
+    final q = _search.trim().toLowerCase();
+    final filtered = q.isEmpty
+        ? widget.timers
+        : widget.timers
+            .where((t) =>
+                t.prompt.toLowerCase().contains(q) ||
+                (t.cronExpression ?? '').toLowerCase().contains(q))
+            .toList();
+
     return ListView(
-      padding: const EdgeInsets.fromLTRB(12, 10, 12, 18),
+      padding: const EdgeInsets.fromLTRB(24, 24, 24, 32),
       children: [
+        // Header: "Scheduled Tasks" + tonal "+ New" button (ag2-scheduled.png)
         Row(
           children: [
-            Icon(Icons.schedule_rounded, size: 15, color: p.accent),
-            const SizedBox(width: 6),
-            Text(
-              '进行中的定时任务 (${widget.timers.length})',
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
+            Expanded(
+              child: Text(
+                'Scheduled Tasks',
+                style: TextStyle(
+                  color: p.textPrimary,
+                  fontSize: 22,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -0.3,
+                ),
+              ),
+            ),
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _openCreateDialog,
+              child: Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+                decoration: BoxDecoration(
+                  color: p.surfaceElevated,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: p.borderEtched),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.add_rounded, size: 16, color: p.textPrimary),
+                    const SizedBox(width: 5),
+                    Text(
+                      'New',
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
         ),
-        const SizedBox(height: 8),
-        if (widget.timers.isEmpty)
-          Container(
-            padding: const EdgeInsets.all(14),
-            decoration: BoxDecoration(
-              color: p.surface,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: p.borderEtched),
+        const SizedBox(height: 16),
+
+        // Clean full-width Google search box
+        SizedBox(
+          height: 40,
+          child: TextField(
+            onChanged: (v) => setState(() => _search = v),
+            style: TextStyle(color: p.textPrimary, fontSize: 13.5),
+            decoration: InputDecoration(
+              hintText: 'Search tasks...',
+              prefixIcon:
+                  Icon(Icons.search_rounded, size: 17, color: p.textMuted),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 9),
+              filled: true,
+              fillColor: p.surfaceElevated,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: p.borderEtched),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: p.borderEtched),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: p.accent, width: 1.2),
+              ),
             ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        if (filtered.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 36),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Icon(Icons.schedule_rounded, size: 32, color: p.placeholder),
+                const SizedBox(height: 10),
                 Text(
-                  '当前没有活跃的定时器',
+                  widget.timers.isEmpty
+                      ? '暂无运行中的定时任务'
+                      : '未找到匹配的定时任务',
                   style: TextStyle(
-                    color: p.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w600,
+                    color: p.textSecondary,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
                   ),
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  '当 Antigravity 调用 schedule / cron 工具监控后台任务，或您在下方创建本地定时提醒时，实时倒计时会自动显示在此处。',
+                  '点击右上角 + New 创建本地定时指令，或由 Agent 自动注册后台 schedule / cron 任务。',
+                  textAlign: TextAlign.center,
                   style: TextStyle(
                     color: p.textMuted,
-                    fontSize: 11.5,
-                    height: 1.45,
+                    fontSize: 12,
+                    height: 1.5,
                   ),
                 ),
               ],
             ),
           )
         else
-          ...widget.timers.map((t) => _buildTimerCard(p, t)),
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            Icon(Icons.add_alarm_rounded, size: 15, color: p.accent),
-            const SizedBox(width: 6),
-            Text(
-              '快速新建定时提示词',
-              style: TextStyle(
-                color: p.textPrimary,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+          for (var i = 0; i < filtered.length; i++) ...[
+            if (i > 0) Divider(height: 1, color: p.borderEtched),
+            _buildTaskRow(p, filtered[i]),
           ],
-        ),
-        const SizedBox(height: 8),
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            color: p.surface,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: p.borderEtched),
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  for (final preset in _presets)
-                    ChoiceChip(
-                      label: Text(preset.$1, style: const TextStyle(fontSize: 11.5)),
-                      selected: !_customMode && _selectedPresetSec == preset.$2,
-                      onSelected: (_) {
-                        setState(() {
-                          _customMode = false;
-                          _selectedPresetSec = preset.$2;
-                        });
-                      },
-                      selectedColor: p.accent.withAlpha(32),
-                      backgroundColor: p.surfaceElevated,
-                      side: BorderSide(
-                        color: (!_customMode && _selectedPresetSec == preset.$2)
-                            ? p.accent
-                            : p.borderEtched,
-                      ),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                  ChoiceChip(
-                    label: const Text('自定义', style: TextStyle(fontSize: 11.5)),
-                    selected: _customMode,
-                    onSelected: (_) => setState(() => _customMode = true),
-                    selectedColor: p.accent.withAlpha(32),
-                    backgroundColor: p.surfaceElevated,
-                    side: BorderSide(
-                      color: _customMode ? p.accent : p.borderEtched,
-                    ),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ],
-              ),
-              if (_customMode) ...[
-                const SizedBox(height: 10),
-                TextField(
-                  controller: _customMinCtrl,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    labelText: '延迟分钟数',
-                    hintText: '例如 10',
-                    suffixText: '分钟',
-                    isDense: true,
-                  ),
-                ),
-              ],
-              const SizedBox(height: 10),
-              TextField(
-                controller: _promptCtrl,
-                minLines: 2,
-                maxLines: 4,
-                style: TextStyle(color: p.textPrimary, fontSize: 13),
-                decoration: const InputDecoration(
-                  hintText: '到点后自动向当前会话发送的指令…',
-                ),
-              ),
-              const SizedBox(height: 12),
-              ElevatedButton.icon(
-                onPressed: _submit,
-                icon: const Icon(Icons.timer_outlined, size: 17),
-                label: const Text('创建定时任务', style: TextStyle(fontSize: 13)),
-              ),
-            ],
-          ),
-        ),
       ],
     );
   }
 
-  Widget _buildTimerCard(PrismPalette p, ActiveScheduleTimer t) {
-    final countdown = t.isCron
-        ? 'CRON ${t.cronExpression}'
-        : (t.triggered ? '等待触发回应…' : formatCountdown(t.remaining));
-    final prog = t.progress;
+  Widget _buildTaskRow(PrismPalette p, ActiveScheduleTimer t) {
+    final scheduleSummary = t.isCron
+        ? 'Cron · ${t.cronExpression}'
+        : (t.triggered ? 'Triggering now…' : 'In ${formatCountdown(t.remaining)}');
+    final sourceTag = t.isAgyTool ? 'Agent background' : 'Local timer';
 
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(13),
-      decoration: BoxDecoration(
-        color: p.surface,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: p.accent.withAlpha(75)),
-      ),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 12),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
             children: [
-              PulseDot(color: p.accent, pulse: !t.triggered, size: 7.5),
-              const SizedBox(width: 7),
-              Text(
-                countdown,
-                style: TextStyle(
-                  fontFamily: 'JetBrainsMono',
-                  color: p.accent,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      t.prompt,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: p.textPrimary,
+                        fontSize: 14,
+                        fontWeight: FontWeight.w500,
+                        height: 1.35,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text.rich(
+                      TextSpan(
+                        style: TextStyle(color: p.textMuted, fontSize: 12),
+                        children: [
+                          TextSpan(
+                            text: scheduleSummary,
+                            style: TextStyle(
+                              color: p.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          TextSpan(text: ' · $sourceTag'),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ),
               const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                decoration: BoxDecoration(
-                  color: p.surfaceElevated,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: p.borderEtched),
-                ),
-                child: Text(
-                  t.isAgyTool ? 'AGY 后台定时器' : '本地定时任务',
-                  style: TextStyle(
-                    color: p.textSecondary,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert_rounded,
+                    size: 18, color: p.textMuted),
+                onSelected: (v) {
+                  if (v == 'cancel') widget.onCancelTimer(t.id);
+                },
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: 'cancel',
+                    child: Text(t.isAgyTool ? 'Hide from list' : 'Delete task'),
                   ),
-                ),
+                ],
               ),
-              const Spacer(),
-              TextButton(
-                onPressed: () => widget.onCancelTimer(t.id),
-                style: TextButton.styleFrom(
-                  visualDensity: VisualDensity.compact,
-                  foregroundColor: p.danger,
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  minimumSize: Size.zero,
-                ),
-                child: Text(
-                  t.isAgyTool ? '忽略' : '取消',
-                  style: const TextStyle(fontSize: 11.5),
-                ),
+              Switch(
+                value: true,
+                onChanged: (_) => widget.onCancelTimer(t.id),
               ),
             ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            t.prompt,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: p.textPrimary,
-              fontSize: 12.5,
-              height: 1.4,
-            ),
           ),
           if (t.fireAt != null && (t.durationSeconds ?? 0) > 0) ...[
             const SizedBox(height: 8),
             SmoothTimerProgressBar(
               createdAt: t.createdAt,
               fireAt: t.fireAt!,
-              height: 4,
+              height: 3,
               color: p.accent,
               backgroundColor: p.surfaceElevated,
             ),

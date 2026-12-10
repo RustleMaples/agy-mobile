@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
 
 import '../core_client.dart';
-import '../models/chat_models.dart';
 import '../theme/prism_theme.dart';
-import 'm3e_widgets.dart';
-import 'pixel_mascots.dart';
 
+/// Official Google Antigravity centered Hero home (`ag2-hero.jpg`).
 class StudioHome extends StatelessWidget {
   final EnvStatus status;
   final SessionMeta meta;
@@ -20,8 +18,7 @@ class StudioHome extends StatelessWidget {
   final int? usageSize;
   final int activeTimerCount;
   final bool useFlex;
-  final bool showMascot;
-  final PixelMascotStyle mascotStyle;
+  final Widget composer;
   final VoidCallback onRefreshQuota;
   final VoidCallback onOpenVial;
   final VoidCallback onOpenTimers;
@@ -45,8 +42,7 @@ class StudioHome extends StatelessWidget {
     required this.usageSize,
     required this.activeTimerCount,
     required this.useFlex,
-    this.showMascot = false,
-    this.mascotStyle = PixelMascotStyle.bugdroid,
+    required this.composer,
     required this.onRefreshQuota,
     required this.onOpenVial,
     required this.onOpenTimers,
@@ -56,257 +52,149 @@ class StudioHome extends StatelessWidget {
     this.onOpenCustomizations,
   });
 
-  String _shortWorkspace(String raw) {
-    final trimmed = raw.trim();
-    if (trimmed.isEmpty || trimmed == '/') return '/';
-    final parts = trimmed.split('/').where((s) => s.isNotEmpty).toList();
-    return parts.isEmpty ? trimmed : parts.last;
-  }
-
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
-    final active5h = quotaItems
-            .where((q) => !q.disabled && q.window == '5h')
-            .firstOrNull ??
-        quotaItems.where((q) => !q.disabled).firstOrNull;
-    final quotaPillLabel = (active5h != null && active5h.percent != null)
-        ? '5h ${(active5h.percent! * 100).round()}%'
-        : (quotaLoading ? 'Quota…' : 'Quota');
+    final isDark = p.brightness == Brightness.dark;
 
-    final starters = [
+    const starters = [
       (
         icon: Icons.folder_outlined,
-        title: 'Explore workspace',
-        subtitle: 'Summarize architecture and key modules',
+        label: 'Explore workspace',
         prompt: '请帮我梳理并审查当前工作区的整体目录结构与核心模块',
       ),
       (
         icon: Icons.checklist_rounded,
-        title: 'Plan & implement',
-        subtitle: 'Draft an implementation plan with tracked steps',
+        label: 'Plan & implement',
         prompt: '/plan 请先调研代码，再用分步任务规划并执行接下来的改造',
       ),
       (
         icon: Icons.bug_report_outlined,
-        title: 'Debug & fix',
-        subtitle: 'Inspect build errors, logs, or bottlenecks',
+        label: 'Debug & fix',
         prompt: '请检查工作区内的日志或报错信息，定位根因并修复',
-      ),
-      (
-        icon: Icons.extension_outlined,
-        title: status.sessionActive ? 'Check environment' : 'Setup & ACP',
-        subtitle: status.sessionActive
-            ? 'Inspect git status, tests, and toolchain'
-            : 'Open Settings to mount Ubuntu Chroot and start ACP',
-        prompt: '检查当前 git 状态与工具链可用性',
       ),
     ];
 
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(22, 24, 22, 24),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 660),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.center,
-                children: [
-                  if (showMascot) ...[
-                    PixelMascot(
-                      style: mascotStyle,
-                      mood: MascotMood.idle,
-                      scale: 1.1,
-                    ),
-                    const SizedBox(height: 10),
-                  ] else ...[
-                    const AgyBrandMark(size: 28),
-                    const SizedBox(height: 12),
-                  ],
-                  Text(
-                    status.sessionActive
-                        ? 'What would you like to work on?'
-                        : 'Ready to connect ACP',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: p.textPrimary,
-                      fontSize: 22,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: -0.3,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    status.sessionActive
-                        ? '${_shortWorkspace(workspace)}${gitBranch.isNotEmpty ? ' · $gitBranch' : ''}'
-                        : 'Configure Ubuntu Chroot & sign in via Settings',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontFamily: 'JetBrainsMono',
-                      color: p.textMuted,
-                      fontSize: 12,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 18),
-
-              // Minimal monochrome telemetry pills
-              Wrap(
-                alignment: WrapAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  _DesktopHomePill(
-                    leading: PulseDot(
-                      color: status.sessionActive ? p.success : p.warning,
-                      pulse: status.sessionActive,
-                      size: 6,
-                    ),
-                    label: status.sessionActive ? 'ACP Connected' : 'Setup ACP',
-                    onTap: onOpenSettings,
-                  ),
-                  _DesktopHomePill(
-                    leading:
-                        Icon(Icons.speed_rounded, size: 13, color: p.textMuted),
-                    label: quotaPillLabel,
-                    onTap: onOpenVial,
-                  ),
-                  if (onOpenCustomizations != null)
-                    _DesktopHomePill(
-                      leading: Icon(Icons.extension_outlined,
-                          size: 13, color: p.textMuted),
-                      label: installedPluginCount > 0
-                          ? 'Plugins ($installedPluginCount)'
-                          : 'Customizations',
-                      onTap: onOpenCustomizations!,
-                    ),
-                  if (activeTimerCount > 0)
-                    _DesktopHomePill(
-                      leading: Icon(Icons.schedule_rounded,
-                          size: 13, color: p.accent),
-                      label: 'Automations ($activeTimerCount)',
-                      onTap: onOpenTimers,
-                    ),
-                ],
-              ),
-              const SizedBox(height: 22),
-
-              // Clean 2x2 Desktop Starter Rows
-              LayoutBuilder(
-                builder: (ctx, c) {
-                  final twoCols = c.maxWidth >= 480;
-                  final itemW =
-                      twoCols ? (c.maxWidth - 10) / 2 : c.maxWidth;
-                  return Wrap(
-                    spacing: 10,
-                    runSpacing: 10,
-                    children: starters.map((s) {
-                      return SizedBox(
-                        width: itemW,
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(12),
-                          onTap: () {
-                            if (!status.sessionActive &&
-                                s.title == 'Setup & ACP') {
-                              onOpenSettings();
-                              return;
-                            }
-                            onSelectStarterPrompt(s.prompt);
-                          },
-                          child: Container(
-                            padding: const EdgeInsets.all(13),
-                            decoration: BoxDecoration(
-                              color: p.surface,
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: p.borderEtched),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Icon(s.icon,
-                                        size: 15, color: p.textSecondary),
-                                    const SizedBox(width: 8),
-                                    Expanded(
-                                      child: Text(
-                                        s.title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: TextStyle(
-                                          color: p.textPrimary,
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  s.subtitle,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: p.textMuted,
-                                    fontSize: 11.5,
-                                    height: 1.4,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
+    return Container(
+      color: isDark ? p.bg : const Color(0xFFF8F9FC),
+      child: Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 740),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Subtle minimalist Google Antigravity identity
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 18),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const AgyBrandMark(size: 20),
+                      const SizedBox(width: 8),
+                      Text(
+                        'Antigravity',
+                        style: TextStyle(
+                          color: p.textSecondary,
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: -0.2,
                         ),
-                      );
-                    }).toList(),
-                  );
-                },
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
+                      ),
+                    ],
+                  ),
+                ),
 
-class _DesktopHomePill extends StatelessWidget {
-  final Widget leading;
-  final String label;
-  final VoidCallback onTap;
+                if (!status.sessionActive)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 14),
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isDark ? p.surface : p.bg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: p.border),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.info_outline_rounded,
+                                size: 16, color: p.accent),
+                            const SizedBox(width: 8),
+                            Flexible(
+                              child: Text(
+                                '需要先在设置中配置 Ubuntu Chroot 并启动 ACP',
+                                style: TextStyle(
+                                  color: p.textSecondary,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            ElevatedButton(
+                              onPressed: onOpenSettings,
+                              style: ElevatedButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 12, vertical: 6),
+                              ),
+                              child: const Text('打开设置',
+                                  style: TextStyle(fontSize: 12)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
 
-  const _DesktopHomePill({
-    required this.leading,
-    required this.label,
-    required this.onTap,
-  });
+                // Centered Hero Composer Box
+                composer,
 
-  @override
-  Widget build(BuildContext context) {
-    final p = PrismPalette.of(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(8),
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: p.surface,
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: p.borderEtched),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            leading,
-            const SizedBox(width: 6),
-            Text(
-              label,
-              style: TextStyle(color: p.textSecondary, fontSize: 11.5),
+                const SizedBox(height: 16),
+
+                // Subtle single-line Google suggestion pills
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: starters.map((s) {
+                    return InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () => onSelectStarterPrompt(s.prompt),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 13, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: isDark ? p.surface : p.bg,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: p.borderEtched),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(s.icon, size: 14, color: p.textMuted),
+                            const SizedBox(width: 6),
+                            Text(
+                              s.label,
+                              style: TextStyle(
+                                color: p.textSecondary,
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w400,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

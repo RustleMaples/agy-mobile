@@ -595,30 +595,33 @@ class _NavItemRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
+    final isLight = p.brightness == Brightness.light;
+    final activeBg = isLight ? p.selectionWash : p.surfaceElevated;
+    final activeFg = isLight ? p.accent : p.textPrimary;
     return InkWell(
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(10),
       onTap: onTap,
       child: Container(
         height: 36,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: active ? p.surfaceElevated : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
-          border: active ? Border.all(color: p.borderEtched) : null,
+          color: active ? activeBg : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+          border: active && !isLight ? Border.all(color: p.borderEtched) : null,
         ),
         child: Row(
           children: [
             Icon(
               icon,
               size: 16,
-              color: active ? p.textPrimary : p.textSecondary,
+              color: active ? activeFg : p.textSecondary,
             ),
             const SizedBox(width: 9),
             Expanded(
               child: Text(
                 label,
                 style: TextStyle(
-                  color: active ? p.textPrimary : p.textSecondary,
+                  color: active ? activeFg : p.textSecondary,
                   fontSize: 13,
                   fontWeight: active ? FontWeight.w600 : FontWeight.w400,
                 ),
@@ -726,6 +729,9 @@ class _SessionRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
+    final isLight = p.brightness == Brightness.light;
+    final activeBg = isLight ? p.selectionWash : p.surfaceElevated;
+    final activeFg = isLight ? p.accent : p.textPrimary;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
@@ -733,7 +739,7 @@ class _SessionRow extends StatelessWidget {
         margin: const EdgeInsets.only(left: 8, bottom: 2),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: active ? p.surfaceHover : Colors.transparent,
+          color: active ? activeBg : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(
@@ -741,7 +747,7 @@ class _SessionRow extends StatelessWidget {
             Icon(
               Icons.chat_bubble_outline_rounded,
               size: 13.5,
-              color: active ? p.textPrimary : p.textMuted,
+              color: active ? activeFg : p.textMuted,
             ),
             const SizedBox(width: 8),
             Expanded(
@@ -750,7 +756,7 @@ class _SessionRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: active ? p.textPrimary : p.textSecondary,
+                  color: active ? activeFg : p.textSecondary,
                   fontSize: 12.5,
                   fontWeight: active ? FontWeight.w500 : FontWeight.w400,
                 ),
@@ -777,6 +783,9 @@ class _GlobalPluginRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = PrismPalette.of(context);
+    final isLight = p.brightness == Brightness.light;
+    final activeBg = isLight ? p.selectionWash : p.surfaceElevated;
+    final activeFg = isLight ? p.accent : p.textPrimary;
     return InkWell(
       borderRadius: BorderRadius.circular(8),
       onTap: onTap,
@@ -784,7 +793,7 @@ class _GlobalPluginRow extends StatelessWidget {
         margin: const EdgeInsets.only(bottom: 2),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
         decoration: BoxDecoration(
-          color: active ? p.surfaceHover : Colors.transparent,
+          color: active ? activeBg : Colors.transparent,
           borderRadius: BorderRadius.circular(8),
         ),
         child: Row(
@@ -793,7 +802,7 @@ class _GlobalPluginRow extends StatelessWidget {
               width: 18,
               height: 18,
               decoration: BoxDecoration(
-                color: p.accent.withAlpha(32),
+                color: p.accent.withAlpha(24),
                 borderRadius: BorderRadius.circular(5),
               ),
               alignment: Alignment.center,
@@ -806,7 +815,7 @@ class _GlobalPluginRow extends StatelessWidget {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: active ? p.textPrimary : p.textSecondary,
+                  color: active ? activeFg : p.textSecondary,
                   fontSize: 12.5,
                   fontWeight: active ? FontWeight.w500 : FontWeight.w400,
                 ),

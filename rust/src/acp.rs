@@ -254,6 +254,9 @@ impl AcpSession {
                     }
                 }
             }
+            for (_, ch) in pending_reader.lock().await.drain() {
+                let _ = ch.send(Err(anyhow!("agy acp process exited")));
+            }
             let _ = tx_reader.send(CoreEvent::Error {
                 message: "agy acp process exited".to_string(),
             });
@@ -1028,7 +1031,12 @@ async fn read_transcript_tail_stats(
         "{rootfs}/root/.gemini/antigravity-cli/brain/{session_id}/.system_generated/logs/transcript.jsonl"
     );
     let cmd = format!("tail -n 120 '{}' 2>/dev/null", escape_sh_single(&path));
-    let output = Command::new("su").args(["-M", "-c", &cmd]).output().await.ok()?;
+    let mut cmd_builder = Command::new("su");
+    cmd_builder.args(["-M", "-c", &cmd]).kill_on_drop(true);
+    let output = tokio::time::timeout(Duration::from_secs(4), cmd_builder.output())
+        .await
+        .ok()?
+        .ok()?;
     if !output.status.success() {
         return None;
     }
@@ -1394,7 +1402,7 @@ impl ReplayAccumulator {
                 images: Vec::new(),
             });
         }
-        self.messages.last_mut().unwrap()
+        self.messages.last_mut().expect("message pushed above")
     }
 
     pub fn push_user_text(&mut self, text: &str) {
