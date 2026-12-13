@@ -616,16 +616,14 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                       child: field,
                     ),
                     leading: leadingKey ?? const SizedBox.shrink(),
-                    footer: dictating
-                        ? const SizedBox.shrink()
-                        : FadeTransition(
-                            opacity: _footerFade,
-                            child: Listener(
-                              behavior: HitTestBehavior.translucent,
-                              onPointerDown: (_) => _clearHiddenKeyboardFocus(),
-                              child: footer,
-                            ),
-                          ),
+                    footer: FadeTransition(
+                      opacity: _footerFade,
+                      child: Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (_) => _clearHiddenKeyboardFocus(),
+                        child: footer,
+                      ),
+                    ),
                     // Exactly a key tall, whatever sits beside the key: the row's height is
                     // what keeps the gaps around it even.
                     trailing: SizedBox(
