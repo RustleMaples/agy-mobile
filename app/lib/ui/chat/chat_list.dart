@@ -100,7 +100,7 @@ class ChatList extends StatelessWidget {
                   child: UserBubble(
                     text: m.text,
                     attachments: att,
-                    onEdit: ctrl.isStreaming ? null : () => ctrl.editAndResend(msgIdx),
+                    onEdit: ctrl.isStreaming ? null : () => ctrl.editAndResend(m.text),
                     onQuote: (q) => ctrl.setQuote(q),
                   ),
                 );

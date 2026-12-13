@@ -55,7 +55,7 @@ class _AgyAppState extends State<AgyApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(Feel.loadRestSounds());
       if (Feel.prefs.value.sounds && Feel.prefs.value.launchSound) {
-        unawaited(Feel.cue(Cue.launch));
+        Feel.cue(Cue.launch);
       }
     });
   }

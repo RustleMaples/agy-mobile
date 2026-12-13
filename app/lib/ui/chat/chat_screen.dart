@@ -170,7 +170,7 @@ class _ChatScreenState extends State<ChatScreen> {
             children: [
               if (ctrl.usageSize != null) ...[
                 ContextRing(
-                  fraction: ctrl.contextFraction,
+                  fraction: ctrl.contextFraction ?? 0.0,
                   onTap: () => _openUsage(context),
                 ),
                 const SizedBox(width: 8),
@@ -237,49 +237,50 @@ class _ChatScreenState extends State<ChatScreen> {
               )
             : null);
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        const Positioned.fill(child: AppBackdrop()),
-        if (hasMessages)
-          ValueListenableBuilder<double>(
-            valueListenable: _dockHeight,
-            builder: (context, dockH, _) => ChatList(
-              topInset: headerHeight,
-              bottomInset: dockH,
-              onScrolledUnder: _scrolledUnder,
-              onOpenUsage: () => _openUsage(context),
-            ),
-          )
-        else
-          ValueListenableBuilder<double>(
-            valueListenable: _dockHeight,
-            builder: (context, dockH, _) => Padding(
-              padding: EdgeInsets.only(top: headerHeight, bottom: dockH),
-              child: LayoutBuilder(
-                builder: (context, constraints) => SingleChildScrollView(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-                        child: ChatEmptyState(
-                          connected: envReady,
-                          connecting: envReady && !ctrl.status.sessionActive,
-                          starting: envReady && !ctrl.status.sessionActive,
-                          idle: idleAction,
-                          workspace: ctrl.shortWorkspaceName(),
-                          onWorkspace: widget.onOpenSettings,
-                          suggestions: defaultSuggestions,
-                          tips: defaultTips(),
-                          onSuggestion: (s) {
-                            Feel.tap();
-                            ctrl.promptCtrl.text = s.prompt;
-                            ctrl.promptCtrl.selection = TextSelection.fromPosition(
-                              TextPosition(offset: ctrl.promptCtrl.text.length),
-                            );
-                            ctrl.promptFocus.requestFocus();
-                          },
+    return AppBackdrop(
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          if (hasMessages)
+            ValueListenableBuilder<double>(
+              valueListenable: _dockHeight,
+              builder: (context, dockH, _) => ChatList(
+                topInset: headerHeight,
+                bottomInset: dockH,
+                onScrolledUnder: _scrolledUnder,
+                onOpenUsage: () => _openUsage(context),
+              ),
+            )
+          else
+            ValueListenableBuilder<double>(
+              valueListenable: _dockHeight,
+              builder: (context, dockH, _) => Padding(
+                padding: EdgeInsets.only(top: headerHeight, bottom: dockH),
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                      child: Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+                          child: ChatEmptyState(
+                            connected: envReady,
+                            connecting: envReady && !ctrl.status.sessionActive,
+                            starting: envReady && !ctrl.status.sessionActive,
+                            idle: idleAction,
+                            workspace: ctrl.shortWorkspaceName(),
+                            onWorkspace: widget.onOpenSettings,
+                            suggestions: defaultSuggestions,
+                            tips: defaultTips(),
+                            onSuggestion: (s) {
+                              Feel.tap();
+                              ctrl.promptCtrl.text = s.prompt;
+                              ctrl.promptCtrl.selection = TextSelection.fromPosition(
+                                TextPosition(offset: ctrl.promptCtrl.text.length),
+                              );
+                              ctrl.promptFocus.requestFocus();
+                            },
+                          ),
                         ),
                       ),
                     ),
@@ -287,16 +288,18 @@ class _ChatScreenState extends State<ChatScreen> {
                 ),
               ),
             ),
-          ),
-        if (hasMessages)
-          ValueListenableBuilder<double>(
-            valueListenable: _dockHeight,
-            builder: (context, dockH, _) => ChatJumpToBottomButton(
-              visible: ctrl.showScrollToBottom,
-              bottomOffset: dockH + 10,
-              onTap: () => ctrl.scrollToBottom(animate: true),
+          if (hasMessages)
+            ValueListenableBuilder<double>(
+              valueListenable: _dockHeight,
+              builder: (context, dockH, _) => ValueListenableBuilder<bool>(
+                valueListenable: ctrl.showScrollToBottom,
+                builder: (context, visible, _) => ChatJumpToBottomButton(
+                  visible: visible,
+                  bottomOffset: dockH + 10,
+                  onTap: () => ctrl.scrollToBottom(animate: true),
+                ),
+              ),
             ),
-          ),
         Positioned(
           top: 0,
           left: 0,
@@ -397,7 +400,8 @@ class _ChatScreenState extends State<ChatScreen> {
             ],
           ),
         ),
-      ],
+        ],
+      ),
     );
   }
 }

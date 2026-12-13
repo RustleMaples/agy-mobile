@@ -20,6 +20,7 @@ import '../shell/adaptive/adaptive_scaffold.dart' show AdaptiveChrome;
 import '../shell/adaptive/detail_panel_keys.dart';
 import '../theme/app_icons.dart';
 import '../theme/theme.dart';
+import 'model_sheet.dart' show ModelChip;
 
 /// Optional back action shown in place of the drawer menu key.
 class HeaderBack {

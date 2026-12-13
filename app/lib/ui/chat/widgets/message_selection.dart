@@ -3,6 +3,7 @@
 // See THIRD_PARTY_NOTICES.md.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;

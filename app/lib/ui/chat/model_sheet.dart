@@ -95,6 +95,7 @@ class ModelChip extends StatelessWidget {
   static const _padStart = 12.0;
   static const _padEnd = 8.0;
   static const _chevron = 16.0;
+  static const compactWidth = _padStart + _chevron + _padEnd;
 
   @override
   Widget build(BuildContext context) {

@@ -543,8 +543,7 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                     ),
                   ),
                 ),
-              ),
-            );
+              );
             if (fullscreen) {
               // Reparent the keyed editor in this frame: no second input connection or draft.
               return FullscreenDraft(

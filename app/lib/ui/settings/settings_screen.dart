@@ -223,7 +223,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   );
                   ctrl.setFeelPrefs(next);
                   if (v) {
-                    Feel.moment(Haptic.on, Cue.toggleOn);
+                    Feel.moment(Haptic.on, Cue.on);
                   } else {
                     Feel.toggle(false);
                   }
@@ -462,7 +462,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               icon: AppIcons.fullLog,
               tint: _SettingsHues.env,
               title: 'agy-core 运行日志',
-              value: '${ctrl.logs.length} 行',
+              value: Text('${ctrl.logs.length} 行'),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [

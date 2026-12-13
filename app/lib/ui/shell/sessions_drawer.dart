@@ -158,7 +158,7 @@ class _SessionsDrawerState extends State<SessionsDrawer> {
     final grouped = _groupByDay(filtered);
 
     return GlassSurface(
-      tier: GlassTier.drawer,
+      tier: GlassTier.sheet,
       borderRadius: BorderRadius.zero,
       child: Material(
         type: MaterialType.transparency,
