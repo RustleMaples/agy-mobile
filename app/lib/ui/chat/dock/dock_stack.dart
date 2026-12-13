@@ -307,7 +307,14 @@ typedef _Place = ({double y, double scale, double opacity, double clip, double d
 /// jumping.
 class RenderDockStack extends RenderBox
     with ContainerRenderObjectMixin<RenderBox, DockStackParentData>, RenderBoxContainerDefaultsMixin<RenderBox, DockStackParentData> {
-  RenderDockStack({required this._spread, required this._turn, required this._hasAccessory, required this.onShown});
+  RenderDockStack({
+    required double spread,
+    required double turn,
+    required bool hasAccessory,
+    required this.onShown,
+  }) : _spread = spread,
+       _turn = turn,
+       _hasAccessory = hasAccessory;
 
   double get spread => _spread;
   double _spread;

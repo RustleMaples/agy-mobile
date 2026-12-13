@@ -269,7 +269,7 @@ class _FamilyCard extends StatelessWidget {
       child: Material(
         color: isSelected
             ? colors.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.16 : 0.08)
-            : surfaces.card,
+            : surfaces.card.fill,
         shape: Squircle.border(
           AppShape.md,
           side: BorderSide(

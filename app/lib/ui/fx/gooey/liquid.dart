@@ -299,11 +299,11 @@ class _LiquidMarker extends SingleChildRenderObjectWidget {
 /// Registers the item's box with its group while attached.
 class _RenderLiquidMarker extends RenderProxyBox {
   _RenderLiquidMarker({
-    required this._engine,
+    required LiquidEngine engine,
     required LiquidEffect effect,
     required BorderRadius radius,
     required LiquidMoveOptions? move,
-  }) {
+  }) : _engine = engine {
     blob = LiquidBlob(box: this, effect: effect, radius: radius, move: move);
   }
 
@@ -393,15 +393,20 @@ class _LiquidLayer extends SingleChildRenderObjectWidget {
 /// passes on top.
 class _RenderLiquid extends RenderProxyBox {
   _RenderLiquid({
-    required this._engine,
-    required this._blur,
-    required this._contrast,
+    required LiquidEngine engine,
+    required double blur,
+    required double contrast,
     required Color fill,
-    required this._shadows,
-    required this._filterPadding,
+    required List<LiquidShadow> shadows,
+    required double filterPadding,
     required bool reduced,
-    required this._devicePixelRatio,
-  }) {
+    required double devicePixelRatio,
+  }) : _engine = engine,
+       _blur = blur,
+       _contrast = contrast,
+       _shadows = shadows,
+       _filterPadding = filterPadding,
+       _devicePixelRatio = devicePixelRatio {
     _fill = fill;
     _shape.color = fill.withValues(alpha: 1);
     _engine.reduced = reduced;

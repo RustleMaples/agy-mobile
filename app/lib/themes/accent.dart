@@ -40,7 +40,7 @@ import 'palette.dart';
 class AppAccent {
   const AppAccent({
     required this.id,
-    this._label,
+    String? label,
     required this.seed,
     required this.pressed,
     required this.container,
@@ -58,7 +58,7 @@ class AppAccent {
     required this.tintChroma,
     required this.haze,
     required this.hazeDark,
-  });
+  }) : _label = label;
 
   /// 持久化键:预设名,或 [customId] / [wallpaperId]。
   final String id;

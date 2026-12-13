@@ -194,7 +194,7 @@ class UsageBody extends StatelessWidget {
     final dsh = DshColors.of(context);
     final surfaces = DshSurfaces.of(context);
 
-    final frac = ctrl.contextFraction;
+    final frac = ctrl.contextFraction ?? 0.0;
     final ctxColor = contextTone(context, frac);
     final used = ctrl.usageUsed ?? 0;
     final size = ctrl.usageSize ?? 0;
@@ -215,7 +215,7 @@ class UsageBody extends StatelessWidget {
           Container(
             padding: const EdgeInsets.all(14),
             decoration: ShapeDecoration(
-              color: surfaces.card,
+              color: surfaces.card.fill,
               shape: Squircle.border(
                 AppShape.md,
                 side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.35), width: 0.5),
@@ -321,7 +321,7 @@ class UsageBody extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(12),
               decoration: ShapeDecoration(
-                color: surfaces.card,
+                color: surfaces.card.fill,
                 shape: Squircle.border(AppShape.md),
               ),
               child: Text(
@@ -333,7 +333,7 @@ class UsageBody extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(14),
               decoration: ShapeDecoration(
-                color: surfaces.card,
+                color: surfaces.card.fill,
                 shape: Squircle.border(AppShape.md),
               ),
               child: Text(
@@ -345,7 +345,7 @@ class UsageBody extends StatelessWidget {
             Container(
               padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
               decoration: ShapeDecoration(
-                color: surfaces.card,
+                color: surfaces.card.fill,
                 shape: Squircle.border(
                   AppShape.md,
                   side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.35), width: 0.5),
@@ -392,7 +392,7 @@ class _MetricCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(12),
       decoration: ShapeDecoration(
-        color: surfaces.card,
+        color: surfaces.card.fill,
         shape: Squircle.border(
           AppShape.md,
           side: BorderSide(color: colors.outlineVariant.withValues(alpha: 0.35), width: 0.5),

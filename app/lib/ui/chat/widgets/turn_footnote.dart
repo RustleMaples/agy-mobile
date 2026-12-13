@@ -62,7 +62,7 @@ class TurnFootnote extends StatelessWidget {
       if (time != null) time else if (speed != null) speed else if (cache != null) cache,
     ].where((s) => s.isNotEmpty).toList();
 
-    return list.isEmpty ? <String>[formatRelativeTime(msg.timestamp)] : list;
+    return list.isEmpty ? <String>[formatRelativeTime(msg.timestamp.toIso8601String())] : list;
   }
 
   @override

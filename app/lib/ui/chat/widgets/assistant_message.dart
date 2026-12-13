@@ -40,7 +40,6 @@ class AssistantMessage extends StatelessWidget {
     final action = await showMessageMenu(
       context,
       text: text,
-      markdown: true,
       actions: [
         MessageAction.copy,
         MessageAction.selectText,

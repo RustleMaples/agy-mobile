@@ -219,9 +219,9 @@ class ComposerTray extends StatelessWidget {
           final ctxIdx = i - attachments.length;
           final c = appContexts[ctxIdx];
           return _Removable(
-            label: '移除 ${c.sourceLabel}',
+            label: '移除 ${c.label}',
             onRemove: () => onRemoveAppContext(ctxIdx),
-            child: _ContextTile(label: c.sourceLabel, preview: c.text),
+            child: _ContextTile(label: c.label, preview: c.text),
           );
         },
       ),

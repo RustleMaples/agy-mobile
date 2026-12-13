@@ -15,9 +15,10 @@ import 'widgets/stream_row.dart' show StreamChevron;
 
 /// 一条建议:一枚带色底的线性小图标 + 标题 + 一行说明,点了把 [prompt] 填进输入条。
 class ChatSuggestion {
-  const ChatSuggestion(this.icon, String label, String prompt, {this._detail, this.tint = SuggestionTint.blue})
+  const ChatSuggestion(this.icon, String label, String prompt, {String? detail, this.tint = SuggestionTint.blue})
     : _label = label,
       _prompt = prompt,
+      _detail = detail,
       _defaultIndex = null;
 
   const ChatSuggestion._default(this.icon, this._defaultIndex, this.tint) : _label = null, _prompt = null, _detail = null;

@@ -2401,10 +2401,10 @@ class AgyController extends ChangeNotifier {
   // --- Sending, Queuing, Canceling & Slash ---
 
   Future<void> sendPrompt([
-    String? overrideText, {
+    String? overrideText,
     VoidCallback? onOpenUsage,
     VoidCallback? onOpenModels,
-  }) async {
+  ]) async {
     var text = (overrideText ?? promptCtrl.text).trim();
     if (text.isEmpty &&
         _attachments.isEmpty &&

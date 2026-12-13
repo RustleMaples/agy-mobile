@@ -347,7 +347,7 @@ class _GitChangesBar extends StatelessWidget {
     final dsh = DshColors.of(context);
     final files = ctrl.gitReview?.files ?? const [];
     final added = files.fold<int>(0, (s, f) => s + f.added);
-    final removed = files.fold<int>(0, (s, f) => s + f.removed);
+    final removed = files.fold<int>(0, (s, f) => s + f.deleted);
     final countText = '${files.length} 个未提交改动';
 
     return GlassSurface(
