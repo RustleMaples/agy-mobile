@@ -7,7 +7,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -113,6 +113,7 @@ pub struct AcpSession {
     replay: Arc<std::sync::Mutex<Option<ReplayAccumulator>>>,
     active_sid: Arc<std::sync::Mutex<String>>,
     metrics: Arc<std::sync::Mutex<TurnMetricsTracker>>,
+    alive: Arc<AtomicBool>,
     pub rootfs: String,
     pub session_id: String,
     pub workspace: String,
@@ -155,6 +156,7 @@ impl AcpSession {
             Arc::new(std::sync::Mutex::new(String::new()));
         let metrics: Arc<std::sync::Mutex<TurnMetricsTracker>> =
             Arc::new(std::sync::Mutex::new(TurnMetricsTracker::default()));
+        let alive = Arc::new(AtomicBool::new(true));
 
         let tx_err = tx.clone();
         tokio::spawn(async move {
@@ -170,6 +172,7 @@ impl AcpSession {
         let replay_reader = Arc::clone(&replay);
         let active_sid_reader = Arc::clone(&active_sid);
         let metrics_reader = Arc::clone(&metrics);
+        let alive_reader = Arc::clone(&alive);
         let rootfs_reader = rootfs.to_string();
         let tx_reader = tx.clone();
         tokio::spawn(async move {
@@ -254,6 +257,7 @@ impl AcpSession {
                     }
                 }
             }
+            alive_reader.store(false, Ordering::Release);
             for (_, ch) in pending_reader.lock().await.drain() {
                 let _ = ch.send(Err(anyhow!("agy acp process exited")));
             }
@@ -280,6 +284,7 @@ impl AcpSession {
             replay,
             active_sid,
             metrics,
+            alive,
             rootfs: rootfs.to_string(),
             session_id: String::new(),
             workspace: workspace.to_string(),
@@ -710,7 +715,12 @@ impl AcpSession {
             .await
     }
 
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::Acquire)
+    }
+
     pub async fn stop(&self) {
+        self.alive.store(false, Ordering::Release);
         let mut child = self.child.lock().await;
         let _ = child.kill().await;
     }

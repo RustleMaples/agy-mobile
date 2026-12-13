@@ -2,6 +2,9 @@ import 'dart:ui' show FontVariation;
 
 import 'package:flutter/material.dart';
 
+import '../themes/semantic_colors.dart';
+import '../themes/surfaces.dart';
+
 enum PrismThemeId {
   auto,
   desktopDark,
@@ -192,7 +195,55 @@ class PrismPalette extends ThemeExtension<PrismPalette> {
   });
 
   static PrismPalette of(BuildContext context) {
-    return Theme.of(context).extension<PrismPalette>() ?? desktopDark;
+    final ext = Theme.of(context).extension<PrismPalette>();
+    if (ext != null) return ext;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final dsh = theme.extension<DshColors>();
+    final surfaces = theme.extension<DshSurfaces>();
+    if (dsh != null && surfaces != null) {
+      final isDark = theme.brightness == Brightness.dark;
+      return PrismPalette(
+        brightness: theme.brightness,
+        bg: surfaces.backdropTop,
+        sidebar: surfaces.sheet.fallbackFill,
+        surface: surfaces.card.fallbackFill,
+        surfaceElevated: scheme.surfaceContainerHigh,
+        surfaceHover: scheme.surfaceContainerHighest,
+        codeBg: dsh.codeWellBg,
+        codeHeaderBg: dsh.codeWellHeader,
+        userBubble: surfaces.userBubble,
+        border: scheme.outlineVariant,
+        borderEtched: dsh.codeWellBorder,
+        specular: surfaces.chrome.rim,
+        selectionWash: scheme.primary.withValues(alpha: isDark ? 0.18 : 0.09),
+        ambientGlowA: surfaces.glowPrimary,
+        ambientGlowB: surfaces.glowSecondary,
+        heatLevels: [
+          scheme.primary.withValues(alpha: 0.06),
+          scheme.primary.withValues(alpha: 0.22),
+          scheme.primary.withValues(alpha: 0.42),
+          scheme.primary.withValues(alpha: 0.62),
+          scheme.primary.withValues(alpha: 0.82),
+          scheme.primary,
+        ],
+        sendButtonBg: scheme.primary,
+        sendButtonFg: scheme.onPrimary,
+        accent: scheme.primary,
+        accentSecondary: scheme.secondary,
+        textPrimary: scheme.onSurface,
+        textSecondary: scheme.onSurfaceVariant,
+        textMuted: dsh.textTertiary,
+        placeholder: dsh.textDisabled,
+        success: dsh.success,
+        warning: dsh.warning,
+        danger: dsh.danger,
+        poolGemini: scheme.primary,
+        poolPro: dsh.info,
+        poolClaude: dsh.warning,
+      );
+    }
+    return theme.brightness == Brightness.dark ? desktopDark : desktopLight;
   }
 
   /// Google Antigravity Official Dark Palette (`antigravity.google` CSS tokens)

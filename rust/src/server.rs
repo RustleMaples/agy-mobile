@@ -34,6 +34,8 @@ use tower_http::cors::CorsLayer;
 pub struct AppState {
     pub rootfs: Arc<Mutex<String>>,
     pub workspace: Arc<Mutex<String>>,
+    pub skip_permissions: Arc<Mutex<bool>>,
+    pub session_start_lock: Arc<Mutex<()>>,
     pub session: Arc<Mutex<Option<Arc<AcpSession>>>>,
     pub login_stdin: Arc<Mutex<Option<ChildStdin>>>,
     pub events: broadcast::Sender<CoreEvent>,
@@ -47,6 +49,8 @@ impl AppState {
         Self {
             rootfs: Arc::new(Mutex::new(DEFAULT_ROOTFS.to_string())),
             workspace: Arc::new(Mutex::new(DEFAULT_WORKSPACE.to_string())),
+            skip_permissions: Arc::new(Mutex::new(false)),
+            session_start_lock: Arc::new(Mutex::new(())),
             session: Arc::new(Mutex::new(None)),
             login_stdin: Arc::new(Mutex::new(None)),
             events,
@@ -54,6 +58,37 @@ impl AppState {
             mcp_apps: McpAppHost::default(),
         }
     }
+}
+
+/// Ensures a live `agy acp` process exists, auto-starting it on demand (single-flight).
+pub async fn ensure_live_session(state: &AppState) -> anyhow::Result<Arc<AcpSession>> {
+    {
+        let mut guard = state.session.lock().await;
+        if let Some(ref s) = *guard {
+            if s.is_alive() {
+                return Ok(Arc::clone(s));
+            }
+        }
+        *guard = None;
+    }
+
+    let _start_guard = state.session_start_lock.lock().await;
+    {
+        let mut guard = state.session.lock().await;
+        if let Some(ref s) = *guard {
+            if s.is_alive() {
+                return Ok(Arc::clone(s));
+            }
+        }
+        *guard = None;
+    }
+
+    let rootfs = state.rootfs.lock().await.clone();
+    let workspace = state.workspace.lock().await.clone();
+    let skip_perms = *state.skip_permissions.lock().await;
+    let sess = AcpSession::start(&rootfs, &workspace, skip_perms, state.events.clone()).await?;
+    *state.session.lock().await = Some(Arc::clone(&sess));
+    Ok(sess)
 }
 
 pub fn build_router(state: AppState) -> Router {
@@ -111,12 +146,19 @@ pub fn build_router(state: AppState) -> Router {
 async fn get_status(State(state): State<AppState>) -> impl IntoResponse {
     let rootfs = state.rootfs.lock().await.clone();
     let workspace = state.workspace.lock().await.clone();
-    let session_id = state
-        .session
-        .lock()
-        .await
-        .as_ref()
-        .map(|s| s.session_id.clone());
+    let session_id = {
+        let mut guard = state.session.lock().await;
+        if let Some(ref s) = *guard {
+            if s.is_alive() {
+                Some(s.session_id.clone())
+            } else {
+                *guard = None;
+                None
+            }
+        } else {
+            None
+        }
+    };
     let status = probe_status(&rootfs, &workspace, session_id).await;
     Json(status)
 }
@@ -570,12 +612,16 @@ async fn post_session_start(
     State(state): State<AppState>,
     Json(req): Json<StartSessionReq>,
 ) -> impl IntoResponse {
+    let _start_guard = state.session_start_lock.lock().await;
     let rootfs = state.rootfs.lock().await.clone();
     if let Some(ws) = req.workspace.filter(|s| !s.trim().is_empty()) {
         *state.workspace.lock().await = ws;
     }
     let workspace = state.workspace.lock().await.clone();
-    let skip_perms = req.skip_permissions.unwrap_or(false);
+    if let Some(sp) = req.skip_permissions {
+        *state.skip_permissions.lock().await = sp;
+    }
+    let skip_perms = *state.skip_permissions.lock().await;
 
     // Stop any previous session
     if let Some(prev) = state.session.lock().await.take() {
@@ -596,9 +642,9 @@ async fn post_session_start(
 }
 
 async fn get_sessions(State(state): State<AppState>) -> impl IntoResponse {
-    let sess = state.session.lock().await.clone();
-    let Some(sess) = sess else {
-        return (StatusCode::OK, Json(json!({ "sessions": [] })));
+    let sess = match ensure_live_session(&state).await {
+        Ok(s) => s,
+        Err(_) => return (StatusCode::OK, Json(json!({ "sessions": [] }))),
     };
     match sess.list_sessions().await {
         Ok(list) => (StatusCode::OK, Json(json!({ "sessions": list }))),
@@ -622,12 +668,14 @@ async fn post_session_new(
         *state.workspace.lock().await = ws;
     }
     let workspace = state.workspace.lock().await.clone();
-    let sess = state.session.lock().await.clone();
-    let Some(sess) = sess else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "No active ACP process. Start session first."})),
-        );
+    let sess = match ensure_live_session(&state).await {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("{e:#}")})),
+            );
+        }
     };
     match sess.new_session(&workspace, &state.events).await {
         Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
@@ -653,12 +701,14 @@ async fn post_session_load(
         .cwd
         .filter(|s| !s.trim().is_empty())
         .unwrap_or(fallback_ws);
-    let sess = state.session.lock().await.clone();
-    let Some(sess) = sess else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "No active ACP process. Start session first."})),
-        );
+    let sess = match ensure_live_session(&state).await {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("{e:#}")})),
+            );
+        }
     };
     match sess.load_session(&req.session_id, &cwd, &state.events).await {
         Ok(snapshot) => (StatusCode::OK, Json(json!(snapshot))),
@@ -670,10 +720,12 @@ async fn post_session_load(
 }
 
 async fn get_session_meta(State(state): State<AppState>) -> impl IntoResponse {
-    let sess = state.session.lock().await.clone();
-    match sess {
-        Some(s) => (StatusCode::OK, Json(json!({ "meta": s.get_meta().await }))),
-        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "No active session" }))),
+    match ensure_live_session(&state).await {
+        Ok(s) => (StatusCode::OK, Json(json!({ "meta": s.get_meta().await }))),
+        Err(e) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": format!("{e:#}") })),
+        ),
     }
 }
 
@@ -686,9 +738,14 @@ async fn post_session_model(
     State(state): State<AppState>,
     Json(req): Json<SetModelReq>,
 ) -> impl IntoResponse {
-    let sess = state.session.lock().await.clone();
-    let Some(sess) = sess else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "No active session"})));
+    let sess = match ensure_live_session(&state).await {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("{e:#}")})),
+            );
+        }
     };
     match sess.set_model(&req.model_id).await {
         Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
@@ -708,9 +765,14 @@ async fn post_session_mode(
     State(state): State<AppState>,
     Json(req): Json<SetModeReq>,
 ) -> impl IntoResponse {
-    let sess = state.session.lock().await.clone();
-    let Some(sess) = sess else {
-        return (StatusCode::BAD_REQUEST, Json(json!({"error": "No active session"})));
+    let sess = match ensure_live_session(&state).await {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("{e:#}")})),
+            );
+        }
     };
     match sess.set_mode(&req.mode_id).await {
         Ok(meta) => (StatusCode::OK, Json(json!({ "meta": meta }))),
@@ -732,12 +794,14 @@ async fn post_session_prompt(
     State(state): State<AppState>,
     Json(req): Json<PromptReq>,
 ) -> impl IntoResponse {
-    let sess = state.session.lock().await.clone();
-    let Some(sess) = sess else {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(json!({"error": "No active ACP session. Start a session first."})),
-        );
+    let sess = match ensure_live_session(&state).await {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"error": format!("{e:#}")})),
+            );
+        }
     };
 
     let tx = state.events.clone();

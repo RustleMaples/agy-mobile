@@ -66,7 +66,9 @@ jobs:
           mkdir -p assets/fonts
           curl -fsSL "https://raw.githubusercontent.com/google/fonts/main/ofl/googlesansflex/GoogleSansFlex%5BROND%2Copsz%2Cslnt%2Cwdth%2Cwght%5D.ttf" -o assets/fonts/GoogleSansFlex.ttf
           curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Regular.ttf" -o assets/fonts/JetBrainsMono-Regular.ttf
+          curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Italic.ttf" -o assets/fonts/JetBrainsMono-Italic.ttf
           curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Medium.ttf" -o assets/fonts/JetBrainsMono-Medium.ttf
+          curl -fsSL "https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Bold.ttf" -o assets/fonts/JetBrainsMono-Bold.ttf
           flutter create --platforms=android --org io.agymobile --project-name agy_mobile .
           cp android_overlay/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp -r android_overlay/res/* android/app/src/main/res/
@@ -80,6 +82,7 @@ jobs:
           fi
           mkdir -p android/app/src/main/kotlin/io/agymobile/agy_mobile
           cp android_overlay/MainActivity.kt android/app/src/main/kotlin/io/agymobile/agy_mobile/MainActivity.kt
+          cp android_overlay/FeelPlugin.kt android/app/src/main/kotlin/io/agymobile/agy_mobile/FeelPlugin.kt
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           cp ../rust/target/aarch64-linux-android/release/agy-core android/app/src/main/jniLibs/arm64-v8a/libagy_core.so
           flutter pub get
@@ -87,7 +90,7 @@ jobs:
       - name: Build ARM64 Release APK
         working-directory: app
         run: |
-          flutter build apk --release --target-platform android-arm64 --tree-shake-icons --split-debug-info=build/symbols --obfuscate --build-name=4.1.0 --build-number=${{ github.run_number }}
+          flutter build apk --release --target-platform android-arm64 --tree-shake-icons --split-debug-info=build/symbols --obfuscate --build-name=5.0.0 --build-number=${{ github.run_number }}
           ls -lh build/app/outputs/flutter-apk/app-release.apk
 
       - name: Upload APK artifact
@@ -100,7 +103,7 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          TAG="v4.1.0-run${{ github.run_number }}-${GITHUB_SHA::7}"
+          TAG="v5.0.0-run${{ github.run_number }}-${GITHUB_SHA::7}"
           gh release create "$TAG" app/build/app/outputs/flutter-apk/app-release.apk \
             --title "AGY Mobile ($TAG)" \
-            --notes "Official Google Antigravity Desktop UI overhaul (light/dark tokens, flush-right composer controls, centered Hero home), Prism theme removal, and Rust/Flutter crash-hardening & reconnect stability."
+            --notes "Full DSH Go UI, Feel sound/haptics engine, OKLCH themes, auto-start ACP, Google subscription telemetry, and Google model family adaptation."

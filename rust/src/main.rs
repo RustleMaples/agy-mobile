@@ -23,6 +23,15 @@ async fn main() -> anyhow::Result<()> {
         .unwrap_or(18421);
 
     let state = server::AppState::new();
+    let boot_state = state.clone();
+    tokio::spawn(async move {
+        let rf = boot_state.rootfs.lock().await.clone();
+        let ws = boot_state.workspace.lock().await.clone();
+        let st = chroot::probe_status(&rf, &ws, None).await;
+        if st.root_available && st.rootfs_installed && st.agy_installed {
+            let _ = server::ensure_live_session(&boot_state).await;
+        }
+    });
     let app = server::build_router(state);
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     info!("agy-core listening on http://{addr}");
