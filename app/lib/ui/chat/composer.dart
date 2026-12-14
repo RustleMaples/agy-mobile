@@ -512,7 +512,16 @@ class _ComposerState extends State<Composer> with SingleTickerProviderStateMixin
                 contentInsertionConfiguration: switch (widget.onContentInserted) {
                   final onInserted? => ContentInsertionConfiguration(
                     onContentInserted: onInserted,
-                    allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+                    allowedMimeTypes: const [
+                      'image/png',
+                      'image/jpeg',
+                      'image/gif',
+                      'image/webp',
+                      'image/bmp',
+                      'image/heic',
+                      'image/heif',
+                      'image/*',
+                    ],
                   ),
                   null => null,
                 },

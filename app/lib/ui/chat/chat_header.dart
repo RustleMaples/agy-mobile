@@ -77,7 +77,17 @@ class HeaderTrailingSlot extends StatelessWidget {
   final Widget? trailing;
 
   @override
-  Widget build(BuildContext context) => trailing ?? const SizedBox.shrink();
+  Widget build(BuildContext context) {
+    final t = trailing;
+    if (t == null) return const SizedBox.shrink();
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const SizedBox(width: gap),
+        t,
+      ],
+    );
+  }
 }
 
 /// 顶栏状态行的内容:状态点 + 一句人话。颜色从不单独表达状态。

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:ui' show PlatformDispatcher;
 
 import 'package:flutter/material.dart';
@@ -128,13 +129,14 @@ class _AgyAppState extends State<AgyApp> with WidgetsBindingObserver {
                 darkTheme: darkTheme,
                 builder: (context, child) {
                   AppLocale.use(Localizations.localeOf(context));
-                  return EasedKeyboardInset(
-                    child: MirroredSideInsets(
-                      child: SheetRecedePage(
-                        child: child ?? const SizedBox.shrink(),
-                      ),
+                  final content = MirroredSideInsets(
+                    child: SheetRecedePage(
+                      child: child ?? const SizedBox.shrink(),
                     ),
                   );
+                  return Platform.operatingSystem == 'ohos'
+                      ? EasedKeyboardInset(child: content)
+                      : content;
                 },
                 home: const HomeShell(),
               ),

@@ -91,6 +91,17 @@ class _ChatScreenState extends State<ChatScreen> {
     openAgyDetail(context);
   }
 
+  void _handleContentInserted(KeyboardInsertedContent content) {
+    final ctrl = _ctrl ?? AgyScope.maybeRead(context);
+    if (ctrl == null) return;
+    final data = content.data;
+    if (data == null || data.isEmpty) {
+      ctrl.showToast('无法读取剪贴板图片');
+      return;
+    }
+    ctrl.addPastedImage(data, mimeType: content.mimeType, uri: content.uri);
+  }
+
   HeaderStatus _resolveStatus(AgyController ctrl) {
     if (ctrl.isStreaming) {
       return HeaderStatus(StatusTone.busy, ctrl.activePhaseLabel);
@@ -130,7 +141,8 @@ class _ChatScreenState extends State<ChatScreen> {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final headerHeight = ChatHeader.heightOf(context);
-    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
+    final composerMaxLines = Composer.linesFor(context);
     final (maxProseWidth, _) = ctrl.densityMetrics();
 
     final hasMessages = ctrl.messages.isNotEmpty;
@@ -177,14 +189,7 @@ class _ChatScreenState extends State<ChatScreen> {
               ],
               if (modes.isNotEmpty)
                 InkWell(
-                  onTap: () {
-                    Feel.tick();
-                    showPlusPanel(
-                      context,
-                      onOpenCommandPalette: widget.onOpenCommandPalette,
-                      onOpenSettings: widget.onOpenSettings,
-                    );
-                  },
+                  onTap: () => _openModels(context),
                   borderRadius: BorderRadius.circular(14),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -206,7 +211,7 @@ class _ChatScreenState extends State<ChatScreen> {
               const Spacer(),
               IconButton(
                 icon: Icon(
-                  _fullscreen ? AppIcons.collapse : AppIcons.expand,
+                  _fullscreen ? AppIcons.collapse : AppIcons.fullscreen,
                   size: 18,
                   color: DshColors.of(context).textTertiary,
                 ),
@@ -238,9 +243,12 @@ class _ChatScreenState extends State<ChatScreen> {
             : null);
 
     return AppBackdrop(
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: true,
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
           if (hasMessages)
             ValueListenableBuilder<double>(
               valueListenable: _dockHeight,
@@ -336,62 +344,69 @@ class _ChatScreenState extends State<ChatScreen> {
                     _dockHeight.value = h;
                   }
                 },
-                child: Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(maxWidth: maxProseWidth),
-                    child: Padding(
-                      padding: EdgeInsets.fromLTRB(12, 6, 12, bottomPad + 8),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (ctrl.pendingPermission case final perm?)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 8),
-                              child: ApprovalCard(permission: perm),
-                            ),
-                          const ChatDock(),
-                          const SlashPalette(),
-                          Composer(
-                            controller: ctrl.promptCtrl,
-                            focusNode: ctrl.promptFocus,
-                            fullscreen: _fullscreen,
-                            onFullscreenChanged: (v) => setState(() => _fullscreen = v),
-                            connected: envReady,
-                            running: ctrl.isStreaming,
-                            stopping: ctrl.stopping,
-                            sessionReady: ctrl.status.sessionActive || envReady,
-                            hasAttachments: ctrl.attachments.isNotEmpty ||
-                                ctrl.attachedAppContexts.isNotEmpty ||
-                                ctrl.quotedText != null,
-                            sendSound: false,
-                            placeholder: ctrl.isStreaming ? '继续输入，自动排队并在本轮结束后发送…' : '向 Antigravity 提问…',
-                            leading: AttachButton(
-                              onPressed: () => showPlusPanel(
-                                context,
-                                onOpenCommandPalette: widget.onOpenCommandPalette,
-                                onOpenSettings: widget.onOpenSettings,
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: maxProseWidth),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (ctrl.pendingPermission case final perm?)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 8),
+                                child: ApprovalCard(permission: perm),
                               ),
+                            const ChatDock(),
+                            const SlashPalette(),
+                            Composer(
+                              controller: ctrl.promptCtrl,
+                              focusNode: ctrl.promptFocus,
+                              fullscreen: _fullscreen,
+                              onFullscreenChanged: (v) => setState(() => _fullscreen = v),
+                              keyboardInset: keyboardInset,
+                              maxLines: composerMaxLines,
+                              onContentInserted: _handleContentInserted,
+                              connected: envReady,
+                              running: ctrl.isStreaming,
+                              stopping: ctrl.stopping,
+                              sessionReady: ctrl.status.sessionActive || envReady,
+                              hasAttachments: ctrl.attachments.isNotEmpty ||
+                                  ctrl.attachedAppContexts.isNotEmpty ||
+                                  ctrl.quotedText != null,
+                              sendSound: false,
+                              placeholder: ctrl.isStreaming ? '继续输入，自动排队并在本轮结束后发送…' : '向 Antigravity 提问…',
+                              leading: AttachButton(
+                                onPressed: () => showPlusPanel(
+                                  context,
+                                  onOpenCommandPalette: widget.onOpenCommandPalette,
+                                  onOpenSettings: widget.onOpenSettings,
+                                ),
+                                onExpand: () => setState(() => _fullscreen = true),
+                              ),
+                              tray: tray,
+                              footer: idleFooter,
+                              onSend: () {
+                                if (ctrl.isStreaming) {
+                                  ctrl.queuePrompt();
+                                } else {
+                                  unawaited(
+                                    ctrl.sendPrompt(
+                                      null,
+                                      () => _openUsage(context),
+                                      () => _openModels(context),
+                                    ),
+                                  );
+                                }
+                              },
+                              onStop: ctrl.cancelTurn,
+                              onSendOptions: ctrl.isStreaming ? ctrl.queuePrompt : null,
                             ),
-                            tray: tray,
-                            footer: idleFooter,
-                            onSend: () {
-                              if (ctrl.isStreaming) {
-                                ctrl.queuePrompt();
-                              } else {
-                                unawaited(
-                                  ctrl.sendPrompt(
-                                    null,
-                                    () => _openUsage(context),
-                                    () => _openModels(context),
-                                  ),
-                                );
-                              }
-                            },
-                            onStop: ctrl.cancelTurn,
-                            onSendOptions: ctrl.isStreaming ? ctrl.queuePrompt : null,
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
                   ),
@@ -401,6 +416,7 @@ class _ChatScreenState extends State<ChatScreen> {
           ),
         ),
         ],
+        ),
       ),
     );
   }

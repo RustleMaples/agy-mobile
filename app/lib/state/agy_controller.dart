@@ -1622,6 +1622,81 @@ class AgyController extends ChangeNotifier {
     }
   }
 
+  void addPastedImage(Uint8List bytes, {String? mimeType, String? uri}) {
+    if (_disposed) return;
+    if (bytes.isEmpty) {
+      showToast('无法读取剪贴板图片');
+      return;
+    }
+    final sniffed = _sniffImageMime(bytes);
+    final resolvedMime = sniffed ??
+        ((mimeType != null &&
+                mimeType.startsWith('image/') &&
+                mimeType != 'image/*')
+            ? mimeType
+            : 'image/png');
+    final ext = switch (resolvedMime) {
+      'image/jpeg' || 'image/jpg' => 'jpg',
+      'image/gif' => 'gif',
+      'image/webp' => 'webp',
+      'image/bmp' => 'bmp',
+      'image/heic' => 'heic',
+      'image/heif' => 'heif',
+      _ => 'png',
+    };
+    final stamp = DateTime.now().millisecondsSinceEpoch;
+    _attachments.add(PendingAttachment(
+      name: 'pasted_image_$stamp.$ext',
+      mimeType: resolvedMime,
+      base64Data: base64Encode(bytes),
+      isImage: true,
+      isBinary: false,
+      sizeBytes: bytes.length,
+      previewBytes: bytes,
+      sourcePath: uri,
+    ));
+    Feel.tick();
+    _notify();
+  }
+
+  String? _sniffImageMime(Uint8List bytes) {
+    if (bytes.length >= 8 &&
+        bytes[0] == 0x89 &&
+        bytes[1] == 0x50 &&
+        bytes[2] == 0x4E &&
+        bytes[3] == 0x47) {
+      return 'image/png';
+    }
+    if (bytes.length >= 3 &&
+        bytes[0] == 0xFF &&
+        bytes[1] == 0xD8 &&
+        bytes[2] == 0xFF) {
+      return 'image/jpeg';
+    }
+    if (bytes.length >= 6 &&
+        bytes[0] == 0x47 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x38) {
+      return 'image/gif';
+    }
+    if (bytes.length >= 12 &&
+        bytes[0] == 0x52 &&
+        bytes[1] == 0x49 &&
+        bytes[2] == 0x46 &&
+        bytes[3] == 0x46 &&
+        bytes[8] == 0x57 &&
+        bytes[9] == 0x45 &&
+        bytes[10] == 0x42 &&
+        bytes[11] == 0x50) {
+      return 'image/webp';
+    }
+    if (bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D) {
+      return 'image/bmp';
+    }
+    return null;
+  }
+
   String _inferMimeType(String ext) {
     switch (ext) {
       case 'png':
