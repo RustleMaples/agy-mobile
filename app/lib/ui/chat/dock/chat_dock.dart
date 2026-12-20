@@ -61,10 +61,10 @@ class _PlanBarState extends State<_PlanBar> {
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
     final steps = widget.steps;
-    final done = steps.where((s) => s.status == 'completed').length;
+    final done = steps.where((s) => _isPlanDone(s.status)).length;
     final total = steps.length;
     final current = steps.where((s) => s.status == 'in_progress').firstOrNull ??
-        steps.where((s) => s.status != 'completed').firstOrNull;
+        steps.where((s) => !_isPlanDone(s.status)).firstOrNull;
     final label = done == total
         ? l10n.chatTodoAllDone
         : (widget.streaming && current?.status == 'in_progress')
@@ -138,6 +138,8 @@ class _PlanBarState extends State<_PlanBar> {
   }
 }
 
+bool _isPlanDone(String status) => status == 'completed' || status == 'done';
+
 class _PlanRow extends StatelessWidget {
   const _PlanRow({required this.step});
 
@@ -148,13 +150,14 @@ class _PlanRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
+    final isDone = _isPlanDone(step.status);
     final (icon, color) = switch (step.status) {
-      'completed' => (AppIcons.success, dsh.success),
+      'completed' || 'done' => (AppIcons.success, dsh.success),
       'in_progress' => (AppIcons.inProgress, colors.primary),
       _ => (AppIcons.pending, dsh.textTertiary),
     };
     final style = theme.textTheme.bodyMedium!.copyWith(
-      color: step.status == 'completed' ? dsh.textTertiary : colors.onSurface,
+      color: isDone ? dsh.textTertiary : colors.onSurface,
       fontWeight: step.status == 'in_progress' ? FontWeight.w600 : null,
     );
     return Padding(

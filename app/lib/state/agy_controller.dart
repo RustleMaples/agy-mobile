@@ -163,6 +163,8 @@ class AgyController extends ChangeNotifier {
   // --- Public getters ---
   EnvStatus get status => _status;
   SessionMeta get meta => _meta;
+  OrchestratorConfig _orchestratorConfig = const OrchestratorConfig();
+  OrchestratorConfig get orchestratorConfig => _orchestratorConfig;
   List<SessionSummary> get sessions => _sessions;
   List<PlanStep> get plan => _plan;
   List<QuotaItem> get quota => _quota;
@@ -1749,6 +1751,31 @@ class AgyController extends ChangeNotifier {
       }
     } catch (e) {
       showToast('切换模型失败: $e');
+    }
+  }
+
+  Future<void> loadOrchestratorConfig() async {
+    try {
+      final cfg = await client.getOrchestratorConfig();
+      if (!_disposed) {
+        _orchestratorConfig = cfg;
+        _notify();
+      }
+    } catch (_) {
+      // Keep local defaults if core is still booting.
+    }
+  }
+
+  Future<void> updateOrchestratorConfig(OrchestratorConfig cfg) async {
+    try {
+      final saved = await client.setOrchestratorConfig(cfg);
+      if (!_disposed) {
+        _orchestratorConfig = saved;
+        _notify();
+      }
+      showToast('已更新 Orchestrator 编排配置（新对话或重启 ACP 后生效）');
+    } catch (e) {
+      showToast('保存 Orchestrator 配置失败: $e');
     }
   }
 

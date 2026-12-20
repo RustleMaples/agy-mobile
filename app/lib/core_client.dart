@@ -113,6 +113,50 @@ class ModeInfo {
       );
 }
 
+class OrchestratorSlot {
+  final String model;
+  final String effort;
+  const OrchestratorSlot({required this.model, required this.effort});
+
+  factory OrchestratorSlot.fromJson(Map<String, dynamic>? j, {required String defaultModel, required String defaultEffort}) {
+    final m = (j?['model'] ?? '').toString().trim();
+    final e = (j?['effort'] ?? '').toString().trim();
+    return OrchestratorSlot(
+      model: m.isEmpty ? defaultModel : m,
+      effort: e.isEmpty ? defaultEffort : e,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {'model': model, 'effort': effort};
+}
+
+class OrchestratorConfig {
+  final OrchestratorSlot planner;
+  final OrchestratorSlot executor;
+  const OrchestratorConfig({
+    this.planner = const OrchestratorSlot(model: 'gemini-4-neon', effort: 'high'),
+    this.executor = const OrchestratorSlot(model: 'gemini-4-hydrogen', effort: 'medium'),
+  });
+
+  factory OrchestratorConfig.fromJson(Map<String, dynamic> j) => OrchestratorConfig(
+        planner: OrchestratorSlot.fromJson(
+          j['planner'] as Map<String, dynamic>?,
+          defaultModel: 'gemini-4-neon',
+          defaultEffort: 'high',
+        ),
+        executor: OrchestratorSlot.fromJson(
+          j['executor'] as Map<String, dynamic>?,
+          defaultModel: 'gemini-4-hydrogen',
+          defaultEffort: 'medium',
+        ),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'planner': planner.toJson(),
+        'executor': executor.toJson(),
+      };
+}
+
 class PlanStep {
   final String content;
   final String status;
@@ -788,6 +832,32 @@ class CoreClient {
     return SessionMeta.fromJson(
       (body['meta'] as Map<String, dynamic>?) ?? const {},
     );
+  }
+
+  Future<OrchestratorConfig> getOrchestratorConfig() async {
+    final res = await _http
+        .get(Uri.parse('$baseUrl/api/orchestrator'))
+        .timeout(const Duration(seconds: 10));
+    final body = _decodeJsonMap(res.body);
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? '读取 Orchestrator 配置失败');
+    }
+    return OrchestratorConfig.fromJson(body);
+  }
+
+  Future<OrchestratorConfig> setOrchestratorConfig(OrchestratorConfig cfg) async {
+    final res = await _http
+        .post(
+          Uri.parse('$baseUrl/api/orchestrator'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode(cfg.toJson()),
+        )
+        .timeout(const Duration(seconds: 10));
+    final body = _decodeJsonMap(res.body);
+    if (res.statusCode != 200) {
+      throw Exception(body['error'] ?? '保存 Orchestrator 配置失败');
+    }
+    return OrchestratorConfig.fromJson(body);
   }
 
   Future<void> sendPrompt(

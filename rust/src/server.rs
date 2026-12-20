@@ -108,6 +108,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/session/meta", get(get_session_meta))
         .route("/api/session/model", post(post_session_model))
         .route("/api/session/mode", post(post_session_mode))
+        .route("/api/orchestrator", get(get_orchestrator).post(post_orchestrator))
         .route("/api/session/prompt", post(post_session_prompt))
         .route("/api/session/permission", post(post_session_permission))
         .route("/api/session/cancel", post(post_session_cancel))
@@ -1407,4 +1408,131 @@ async fn post_terminal_run(
             Json(json!({ "ok": false, "exit_code": -1, "output": format!("{e:#}") })),
         ),
     }
+}
+
+// --- Orchestrator Settings (~/.gemini/antigravity-cli/settings.json) ---
+
+#[derive(Deserialize, Serialize, Clone)]
+struct OrchestratorSlot {
+    model: String,
+    effort: String,
+}
+
+#[derive(Deserialize, Serialize, Clone)]
+struct OrchestratorReq {
+    planner: OrchestratorSlot,
+    executor: OrchestratorSlot,
+}
+
+fn orchestrator_settings_path(rootfs: &str) -> std::path::PathBuf {
+    let base = rootfs.trim_end_matches('/');
+    std::path::PathBuf::from(format!("{base}/root/.gemini/antigravity-cli/settings.json"))
+}
+
+fn read_orchestrator_json(rootfs: &str) -> Value {
+    let path = orchestrator_settings_path(rootfs);
+    let mut planner_model = "gemini-4-neon".to_string();
+    let mut planner_effort = "high".to_string();
+    let mut executor_model = "gemini-4-hydrogen".to_string();
+    let mut executor_effort = "medium".to_string();
+
+    if let Ok(raw) = std::fs::read_to_string(&path) {
+        if let Ok(v) = serde_json::from_str::<Value>(&raw) {
+            if let Some(orch) = v.get("orchestrator") {
+                if let Some(p) = orch.get("planner") {
+                    if let Some(m) = p.get("model").and_then(|x| x.as_str()) {
+                        if !m.trim().is_empty() {
+                            planner_model = m.trim().to_string();
+                        }
+                    }
+                    if let Some(e) = p.get("effort").and_then(|x| x.as_str()) {
+                        if !e.trim().is_empty() {
+                            planner_effort = e.trim().to_string();
+                        }
+                    }
+                }
+                if let Some(ex) = orch.get("executor") {
+                    if let Some(m) = ex.get("model").and_then(|x| x.as_str()) {
+                        if !m.trim().is_empty() {
+                            executor_model = m.trim().to_string();
+                        }
+                    }
+                    if let Some(e) = ex.get("effort").and_then(|x| x.as_str()) {
+                        if !e.trim().is_empty() {
+                            executor_effort = e.trim().to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    json!({
+        "ok": true,
+        "planner": { "model": planner_model, "effort": planner_effort },
+        "executor": { "model": executor_model, "effort": executor_effort },
+        "path": path.to_string_lossy(),
+    })
+}
+
+async fn get_orchestrator(State(state): State<AppState>) -> impl IntoResponse {
+    let rootfs = state.rootfs.lock().await.clone();
+    (StatusCode::OK, Json(read_orchestrator_json(&rootfs)))
+}
+
+async fn post_orchestrator(
+    State(state): State<AppState>,
+    Json(req): Json<OrchestratorReq>,
+) -> impl IntoResponse {
+    let rootfs = state.rootfs.lock().await.clone();
+    let path = orchestrator_settings_path(&rootfs);
+    if let Some(parent) = path.parent() {
+        if let Err(e) = std::fs::create_dir_all(parent) {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("创建配置目录失败: {e}") })),
+            );
+        }
+    }
+
+    let mut root_val = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| json!({}));
+
+    if let Some(obj) = root_val.as_object_mut() {
+        obj.insert(
+            "orchestrator".to_string(),
+            json!({
+                "planner": {
+                    "model": req.planner.model.trim(),
+                    "effort": req.planner.effort.trim(),
+                },
+                "executor": {
+                    "model": req.executor.model.trim(),
+                    "effort": req.executor.effort.trim(),
+                },
+            }),
+        );
+    }
+
+    let serialized = match serde_json::to_string_pretty(&root_val) {
+        Ok(s) => s,
+        Err(e) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({ "ok": false, "error": format!("序列化配置失败: {e}") })),
+            );
+        }
+    };
+
+    if let Err(e) = std::fs::write(&path, format!("{serialized}\n")) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("写入 settings.json 失败: {e}") })),
+        );
+    }
+
+    (StatusCode::OK, Json(read_orchestrator_json(&rootfs)))
 }

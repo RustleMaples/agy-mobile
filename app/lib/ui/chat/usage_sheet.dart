@@ -435,7 +435,14 @@ class _QuotaRow extends StatelessWidget {
     final theme = Theme.of(context);
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
-    final pct = (item.percent ?? 0.0).clamp(0.0, 100.0);
+    final parsedRemaining = RegExp(r'(\d+(?:\.\d+)?)\s*%').firstMatch(item.remaining);
+    final rawPct = item.percent;
+    final pct = (parsedRemaining != null
+            ? (double.tryParse(parsedRemaining.group(1)!) ?? 0.0)
+            : rawPct != null
+                ? (rawPct <= 1.0 ? rawPct * 100.0 : rawPct)
+                : 0.0)
+        .clamp(0.0, 100.0);
     final frac = (pct / 100.0).clamp(0.0, 1.0);
     final barColor = item.disabled
         ? dsh.textDisabled
