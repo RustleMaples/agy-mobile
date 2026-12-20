@@ -1789,7 +1789,7 @@ class AgyController extends ChangeNotifier {
         _orchestratorConfig = saved;
         _notify();
       }
-      showToast('已更新 Orchestrator 编排配置（新对话或重启 ACP 后生效）');
+      showToast('已更新执行端：${saved.executor.model} · ${saved.executor.effort}（新对话生效）');
     } catch (e) {
       showToast('保存 Orchestrator 配置失败: $e');
     }

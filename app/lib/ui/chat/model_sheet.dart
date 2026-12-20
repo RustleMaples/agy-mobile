@@ -224,20 +224,38 @@ class _ModelSheetBodyState extends State<_ModelSheetBody> {
                             onSelectId: (id) {
                               Feel.tap();
                               ctrl.selectModel(id);
+                              if (kind == _ModelGroupKind.orchestrator) {
+                                final lower = '${fam.baseId} ${fam.displayName} $id'.toLowerCase();
+                                final plannerId = lower.contains('carbon')
+                                    ? 'gemini-4-carbon'
+                                    : 'gemini-4-neon';
+                                final cur = ctrl.orchestratorConfig;
+                                if (cur.planner.model != plannerId) {
+                                  ctrl.updateOrchestratorConfig(
+                                    OrchestratorConfig(
+                                      planner: OrchestratorSlot(
+                                        model: plannerId,
+                                        effort: cur.planner.effort,
+                                      ),
+                                      executor: cur.executor,
+                                    ),
+                                  );
+                                }
+                              }
                             },
                           ),
+                        if (kind == _ModelGroupKind.orchestrator)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: _OrchestratorExecutorCard(
+                              config: ctrl.orchestratorConfig,
+                              onChanged: (next) {
+                                Feel.tick();
+                                ctrl.updateOrchestratorConfig(next);
+                              },
+                            ),
+                          ),
                       ],
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
-                    child: Text('Orchestrator 双模型编排', style: AppType.eyebrow(color: dsh.textTertiary)),
-                  ),
-                  _OrchestratorConfigCard(
-                    config: ctrl.orchestratorConfig,
-                    onChanged: (next) {
-                      Feel.tick();
-                      ctrl.updateOrchestratorConfig(next);
-                    },
-                  ),
                   if (ctrl.meta.modes.isNotEmpty) ...[
                     Padding(
                       padding: const EdgeInsets.fromLTRB(4, 16, 4, 8),
@@ -271,20 +289,14 @@ class _ModelSheetBodyState extends State<_ModelSheetBody> {
   }
 }
 
-class _OrchestratorConfigCard extends StatelessWidget {
-  const _OrchestratorConfigCard({
+class _OrchestratorExecutorCard extends StatelessWidget {
+  const _OrchestratorExecutorCard({
     required this.config,
     required this.onChanged,
   });
 
   final OrchestratorConfig config;
   final ValueChanged<OrchestratorConfig> onChanged;
-
-  static const _planners = [
-    ('gemini-4-neon', 'Neon'),
-    ('gemini-4-carbon', 'Carbon'),
-    ('claude-opus-5.5', 'Opus 5.5'),
-  ];
 
   static const _executors = [
     ('gemini-4-helium', 'Helium'),
@@ -301,35 +313,59 @@ class _OrchestratorConfigCard extends StatelessWidget {
     final colors = theme.colorScheme;
     final dsh = DshColors.of(context);
     final surfaces = DshSurfaces.of(context);
+    final slot = config.executor;
+    final hasOption = _executors.any((o) => o.$1 == slot.model);
+    final effectiveEffort = _efforts.contains(slot.effort) ? slot.effort : 'medium';
 
-    Widget slotRow({
-      required String label,
-      required List<(String, String)> options,
-      required OrchestratorSlot slot,
-      required ValueChanged<OrchestratorSlot> onSlotChanged,
-    }) {
-      final hasOption = options.any((o) => o.$1 == slot.model);
-      final effectiveEffort = _efforts.contains(slot.effort) ? slot.effort : 'medium';
-      return Column(
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+      decoration: ShapeDecoration(
+        color: surfaces.card.fill,
+        shape: Squircle.border(
+          AppShape.md,
+          side: BorderSide(
+            color: colors.outlineVariant.withValues(alpha: 0.35),
+            width: 0.5,
+          ),
+        ),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            label,
-            style: theme.textTheme.labelMedium?.copyWith(
-              color: colors.onSurfaceVariant,
-              fontWeight: FontWeight.w500,
-            ),
+          Row(
+            children: [
+              Text(
+                '执行端 (Executor)',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  color: colors.onSurfaceVariant,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                '搭配上方规划端',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10.5,
+                  color: dsh.textTertiary,
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 6),
           Wrap(
             spacing: 6,
             runSpacing: 6,
             children: [
-              for (final (id, name) in options)
+              for (final (id, name) in _executors)
                 ChoiceChip(
                   label: Text(name),
                   selected: slot.model == id,
-                  onSelected: (_) => onSlotChanged(OrchestratorSlot(model: id, effort: slot.effort)),
+                  onSelected: (_) => onChanged(
+                    OrchestratorConfig(
+                      planner: config.planner,
+                      executor: OrchestratorSlot(model: id, effort: slot.effort),
+                    ),
+                  ),
                   visualDensity: VisualDensity.compact,
                 ),
               if (!hasOption)
@@ -348,44 +384,12 @@ class _OrchestratorConfigCard extends StatelessWidget {
             segments: [
               for (final e in _efforts) PillSegment(e, kEffortShortLabels[e] ?? e),
             ],
-            onChanged: (e) => onSlotChanged(OrchestratorSlot(model: slot.model, effort: e)),
-          ),
-        ],
-      );
-    }
-
-    return Container(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
-      decoration: ShapeDecoration(
-        color: surfaces.card.fill,
-        shape: Squircle.border(
-          AppShape.md,
-          side: BorderSide(
-            color: colors.outlineVariant.withValues(alpha: 0.35),
-            width: 0.5,
-          ),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          slotRow(
-            label: '规划端 (Planner)',
-            options: _planners,
-            slot: config.planner,
-            onSlotChanged: (p) => onChanged(OrchestratorConfig(planner: p, executor: config.executor)),
-          ),
-          const SizedBox(height: 12),
-          slotRow(
-            label: '执行端 (Executor)',
-            options: _executors,
-            slot: config.executor,
-            onSlotChanged: (ex) => onChanged(OrchestratorConfig(planner: config.planner, executor: ex)),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '写入 ~/.gemini/antigravity-cli/settings.json，新对话或重启 ACP 后生效',
-            style: theme.textTheme.bodySmall?.copyWith(fontSize: 11.5, color: dsh.textTertiary),
+            onChanged: (e) => onChanged(
+              OrchestratorConfig(
+                planner: config.planner,
+                executor: OrchestratorSlot(model: slot.model, effort: e),
+              ),
+            ),
           ),
         ],
       ),

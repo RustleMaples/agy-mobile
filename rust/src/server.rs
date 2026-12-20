@@ -1424,19 +1424,31 @@ struct OrchestratorReq {
     executor: OrchestratorSlot,
 }
 
-fn orchestrator_settings_path(rootfs: &str) -> std::path::PathBuf {
+fn orchestrator_settings_path(rootfs: &str) -> String {
     let base = rootfs.trim_end_matches('/');
-    std::path::PathBuf::from(format!("{base}/root/.gemini/antigravity-cli/settings.json"))
+    format!("{base}/root/.gemini/antigravity-cli/settings.json")
 }
 
-fn read_orchestrator_json(rootfs: &str) -> Value {
+async fn read_settings_raw(path: &str) -> Option<String> {
+    let escaped = path.replace('\'', "'\\''");
+    if let Ok((true, out)) = run_su(&format!("if [ -f '{escaped}' ]; then cat '{escaped}'; fi")).await {
+        let trimmed = out.trim();
+        if !trimmed.is_empty() {
+            return Some(out);
+        }
+        return None;
+    }
+    std::fs::read_to_string(path).ok()
+}
+
+async fn read_orchestrator_json(rootfs: &str) -> Value {
     let path = orchestrator_settings_path(rootfs);
     let mut planner_model = "gemini-4-neon".to_string();
     let mut planner_effort = "high".to_string();
     let mut executor_model = "gemini-4-hydrogen".to_string();
     let mut executor_effort = "medium".to_string();
 
-    if let Ok(raw) = std::fs::read_to_string(&path) {
+    if let Some(raw) = read_settings_raw(&path).await {
         if let Ok(v) = serde_json::from_str::<Value>(&raw) {
             if let Some(orch) = v.get("orchestrator") {
                 if let Some(p) = orch.get("planner") {
@@ -1471,13 +1483,13 @@ fn read_orchestrator_json(rootfs: &str) -> Value {
         "ok": true,
         "planner": { "model": planner_model, "effort": planner_effort },
         "executor": { "model": executor_model, "effort": executor_effort },
-        "path": path.to_string_lossy(),
+        "path": path,
     })
 }
 
 async fn get_orchestrator(State(state): State<AppState>) -> impl IntoResponse {
     let rootfs = state.rootfs.lock().await.clone();
-    (StatusCode::OK, Json(read_orchestrator_json(&rootfs)))
+    (StatusCode::OK, Json(read_orchestrator_json(&rootfs).await))
 }
 
 async fn post_orchestrator(
@@ -1486,17 +1498,13 @@ async fn post_orchestrator(
 ) -> impl IntoResponse {
     let rootfs = state.rootfs.lock().await.clone();
     let path = orchestrator_settings_path(&rootfs);
-    if let Some(parent) = path.parent() {
-        if let Err(e) = std::fs::create_dir_all(parent) {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "ok": false, "error": format!("创建配置目录失败: {e}") })),
-            );
-        }
-    }
+    let parent = match path.rsplit_once('/') {
+        Some((dir, _)) => dir.to_string(),
+        None => "/".to_string(),
+    };
 
-    let mut root_val = std::fs::read_to_string(&path)
-        .ok()
+    let mut root_val = read_settings_raw(&path)
+        .await
         .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
         .filter(|v| v.is_object())
         .unwrap_or_else(|| json!({}));
@@ -1527,12 +1535,20 @@ async fn post_orchestrator(
         }
     };
 
-    if let Err(e) = std::fs::write(&path, format!("{serialized}\n")) {
-        return (
+    let esc_parent = parent.replace('\'', "'\\''");
+    let esc_path = path.replace('\'', "'\\''");
+    let cmd = format!(
+        "mkdir -p '{esc_parent}' && cat <<'__AGY_SETTINGS_EOF__' > '{esc_path}'\n{serialized}\n__AGY_SETTINGS_EOF__\nchmod 600 '{esc_path}'"
+    );
+    match run_su(&cmd).await {
+        Ok((true, _)) => (StatusCode::OK, Json(read_orchestrator_json(&rootfs).await)),
+        Ok((false, out)) => (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "ok": false, "error": format!("写入 settings.json 失败: {e}") })),
-        );
+            Json(json!({ "ok": false, "error": format!("写入 settings.json 失败: {}", out.trim()) })),
+        ),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "ok": false, "error": format!("执行 su 写入失败: {e}") })),
+        ),
     }
-
-    (StatusCode::OK, Json(read_orchestrator_json(&rootfs)))
 }
