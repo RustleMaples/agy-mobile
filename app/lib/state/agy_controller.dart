@@ -46,6 +46,8 @@ class AgyController extends ChangeNotifier {
   final ValueNotifier<int> liveClockTick = ValueNotifier<int>(0);
   final ValueNotifier<bool> showScrollToBottom = ValueNotifier<bool>(false);
   final ValueNotifier<AgyNotice?> notice = ValueNotifier<AgyNotice?>(null);
+  bool _followBottom = true;
+  bool _autoScrollScheduled = false;
 
   final StreamTexture _texture = StreamTexture();
 
@@ -486,10 +488,24 @@ class AgyController extends ChangeNotifier {
     if (!scrollCtrl.hasClients) return;
     final offset = scrollCtrl.offset;
     final dist = scrollCtrl.position.maxScrollExtent - offset;
+    _followBottom = dist <= 120;
     final show = dist > 240 && _messages.isNotEmpty;
     if (show != showScrollToBottom.value) {
       showScrollToBottom.value = show;
     }
+  }
+
+  void _autoFollowBottom() {
+    if (!_followBottom || _autoScrollScheduled || _disposed) return;
+    _autoScrollScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _autoScrollScheduled = false;
+      if (_disposed || !_followBottom || !scrollCtrl.hasClients) return;
+      final max = scrollCtrl.position.maxScrollExtent;
+      if ((max - scrollCtrl.offset).abs() > 1.0) {
+        scrollCtrl.jumpTo(max);
+      }
+    });
   }
 
   void _onPromptChanged() {
@@ -2382,6 +2398,7 @@ class AgyController extends ChangeNotifier {
       );
     }
     _notify();
+    _autoFollowBottom();
     _syncClockTicker();
     _syncKeepScreenOn();
     _notifyAux();
@@ -2464,6 +2481,7 @@ class AgyController extends ChangeNotifier {
     }
     _handleScheduleToolEvent(id, title, rawInVal, rawOutVal);
     _notify();
+    _autoFollowBottom();
 
     if (isSuccess && _mcpApps.isNotEmpty && !_autoOpenedToolIds.contains(id)) {
       final hay = '$title $id ${kind ?? ''}'.toLowerCase();
@@ -2856,6 +2874,7 @@ class AgyController extends ChangeNotifier {
   }
 
   void scrollToBottom({bool animate = false}) {
+    _followBottom = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_disposed || !scrollCtrl.hasClients) return;
       if (animate) {
