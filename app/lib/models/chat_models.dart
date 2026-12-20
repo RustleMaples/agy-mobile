@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -95,16 +96,52 @@ class ToolCallItem {
   }
 }
 
-/// Extracts a concise single-line JetBrainsMono parameter preview from a tool call's
-/// JSON/text input (falling back to output), matching v0.9.2 (`b243b18`).
+/// Extracts a concise, human-readable single-line preview from a tool call's
+/// JSON/text input (falling back to output), avoiding raw JSON noise.
 String? extractToolPreviewLine(ToolCallItem t) {
   final raw = (t.rawInputPreview != null && t.rawInputPreview!.trim().isNotEmpty)
       ? t.rawInputPreview!.trim()
       : (t.rawOutputPreview?.trim() ?? '');
   if (raw.isEmpty) return null;
 
+  // 1. Prefer structured JSON parsing when possible so escaped quotes/newlines stay clean.
+  if (raw.startsWith('{')) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        for (final key in const [
+          'toolSummary',
+          'Description',
+          'description',
+          'Path',
+          'path',
+          'TargetFile',
+          'DirectoryPath',
+          'SearchPath',
+          'CommandLine',
+          'command',
+          'query',
+          'Query',
+          'url',
+          'Prompt',
+          'prompt',
+          'Action',
+        ]) {
+          final v = decoded[key];
+          if (v is String && v.trim().isNotEmpty) {
+            final clean = v.trim().replaceAll(RegExp(r'\s+'), ' ');
+            return clean.length > 88 ? '${clean.substring(0, 88)}…' : clean;
+          }
+        }
+      }
+    } catch (_) {
+      // Partial/truncated preview JSON: fall through to smart regex extraction.
+    }
+  }
+
+  // 2. Regex fallback supporting escaped characters inside quoted JSON strings.
   final keyMatch = RegExp(
-    r'"(?:Path|path|CommandLine|command|query|Prompt|prompt|url|Target|target|DirectoryPath|SearchPath|Action)"\s*:\s*"([^"]{1,140})"',
+    r'"(?:toolSummary|Path|path|TargetFile|CommandLine|command|query|Query|Prompt|prompt|url|DirectoryPath|SearchPath|Action)"\s*:\s*"((?:\\.|[^"\\]){1,160})',
   ).firstMatch(raw);
   if (keyMatch != null) {
     final val = keyMatch
@@ -112,12 +149,14 @@ String? extractToolPreviewLine(ToolCallItem t) {
         .replaceAll(r'\"', '"')
         .replaceAll(r'\\', r'\')
         .replaceAll(r'\n', ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
         .trim();
-    if (val.isNotEmpty) {
-      return val.length > 96 ? '${val.substring(0, 96)}…' : val;
+    if (val.isNotEmpty && val != r'\') {
+      return val.length > 88 ? '${val.substring(0, 88)}…' : val;
     }
   }
 
+  // 3. Fallback line scan: skip bare JSON punctuation, keys like `"Edits": [`, or lone `\`.
   for (final rawLine in raw.split('\n')) {
     final line = rawLine.trim();
     if (line.isEmpty ||
@@ -126,23 +165,33 @@ String? extractToolPreviewLine(ToolCallItem t) {
         line == '[' ||
         line == ']' ||
         line == '},' ||
-        line == '],') {
+        line == '],' ||
+        line == r'\' ||
+        RegExp(r'^"[^"]+"\s*:\s*[\[{]?$').hasMatch(line)) {
       continue;
     }
-    final cleaned = line.replaceAll(RegExp(r'\s+'), ' ');
-    return cleaned.length > 96 ? '${cleaned.substring(0, 96)}…' : cleaned;
+    final cleaned = line
+        .replaceAll(RegExp(r'\\+$'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (cleaned.isEmpty || cleaned == '{' || cleaned == '}') continue;
+    return cleaned.length > 88 ? '${cleaned.substring(0, 88)}…' : cleaned;
   }
   return null;
 }
 
 String extractToolCompactTarget(ToolCallItem t) {
   final raw = extractToolPreviewLine(t);
-  if (raw == null || raw.isEmpty) return t.title;
+  if (raw == null || raw.isEmpty) {
+    final title = t.title.trim();
+    return title.replaceAll(RegExp(r'\\+$'), '').trim();
+  }
   if ((raw.startsWith('/') || raw.startsWith('~/')) && !raw.contains(' ')) {
     final parts = raw.split('/').where((s) => s.isNotEmpty).toList();
-    if (parts.length >= 4) {
-      return parts.sublist(parts.length - 3).join('/');
+    if (parts.length >= 3) {
+      return parts.sublist(parts.length - 2).join('/');
     }
+    if (parts.isNotEmpty) return parts.last;
   }
   return raw;
 }
@@ -277,12 +326,32 @@ class ChatAttachmentBadge {
   return (cleanText: work.trim(), parsedAttachments: parsed);
 }
 
+enum MessageSegmentKind { thought, tool, text }
+
+class MessageSegment {
+  final MessageSegmentKind kind;
+  String text;
+  final String? toolId;
+
+  MessageSegment.thought(this.text)
+      : kind = MessageSegmentKind.thought,
+        toolId = null;
+  MessageSegment.text(this.text)
+      : kind = MessageSegmentKind.text,
+        toolId = null;
+  MessageSegment.tool(String id)
+      : kind = MessageSegmentKind.tool,
+        text = '',
+        toolId = id;
+}
+
 class ChatMessage {
   final String id;
   final String role; // 'user' | 'agent'
   String text;
   String thought;
   final List<ToolCallItem> toolCalls;
+  final List<MessageSegment> segments;
   final List<Uint8List> images;
   final List<ChatAttachmentBadge> fileAttachments;
   int imageCount;
@@ -302,6 +371,7 @@ class ChatMessage {
     this.text = '',
     this.thought = '',
     List<ToolCallItem>? toolCalls,
+    List<MessageSegment>? segments,
     List<Uint8List>? images,
     List<ChatAttachmentBadge>? fileAttachments,
     this.imageCount = 0,
@@ -315,9 +385,34 @@ class ChatMessage {
     this.cacheReadTokens,
     this.inputTokens,
   })  : toolCalls = toolCalls ?? [],
+        segments = segments ?? [],
         images = images ?? [],
         fileAttachments = fileAttachments ?? [],
         timestamp = timestamp ?? DateTime.now();
+
+  void appendText(String chunk) {
+    if (chunk.isEmpty) return;
+    text += chunk;
+    if (segments.isNotEmpty && segments.last.kind == MessageSegmentKind.text) {
+      segments.last.text += chunk;
+    } else {
+      segments.add(MessageSegment.text(chunk));
+    }
+  }
+
+  void appendThought(String chunk) {
+    if (chunk.isEmpty) return;
+    thought += chunk;
+    if (segments.isNotEmpty && segments.last.kind == MessageSegmentKind.thought) {
+      segments.last.text += chunk;
+    } else {
+      segments.add(MessageSegment.thought(chunk));
+    }
+  }
+
+  void addToolSegment(String toolId) {
+    segments.add(MessageSegment.tool(toolId));
+  }
 }
 
 class PendingPermission {

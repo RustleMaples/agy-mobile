@@ -110,14 +110,105 @@ class AssistantMessage extends StatelessWidget {
     final hasThought = m.thought.trim().isNotEmpty;
     final hasTools = m.toolCalls.isNotEmpty;
     final hasText = m.text.trim().isNotEmpty;
-    final thinkingActive = m.isStreaming && !hasText && !hasTools;
-    final matchedApps = _matchMcpApps(ctrl.mcpApps, m.toolCalls);
+    final toolsById = {for (final t in m.toolCalls) t.id: t};
+    final appsByToolId = <String, List<McpAppTool>>{};
+    for (final match in _matchMcpApps(ctrl.mcpApps, m.toolCalls)) {
+      appsByToolId.putIfAbsent(match.tool.id, () => []).add(match.app);
+    }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        if (hasThought)
+    Widget buildMcpApp(ToolCallItem tool, McpAppTool app) {
+      if (app.hasAuxPane) {
+        return _AuxPanePill(
+          app: app,
+          onTap: () => ctrl.openMcpAppInSidePanel(app),
+        );
+      }
+      if (app.isInlineEligible) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          child: McpAppWebView(
+            client: ctrl.client,
+            tool: app,
+            mode: McpAppSurfaceMode.inline,
+            initialArgs: _tryDecodeMap(tool.rawInputPreview),
+            initialResult: _tryDecodeResult(tool.rawOutputPreview),
+            onSendMessage: (txt, {bool startNew = false}) async {
+              if (startNew) {
+                await ctrl.newConversation();
+              }
+              await ctrl.sendPrompt(txt);
+            },
+            onUpdateModelContext: (label, txt) => ctrl.updateModelContext(label, txt),
+            onOpenUrl: ctrl.handleUriLink,
+            onOpenFileUri: ctrl.handleUriLink,
+            onOpenInSidePanel: () => ctrl.openMcpAppInSidePanel(app),
+          ),
+        );
+      }
+      return const SizedBox.shrink();
+    }
+
+    Widget buildTextBlock(String blockText, {required bool streamingBlock}) {
+      return GestureDetector(
+        onLongPress: m.isStreaming ? null : () => _openMenu(context),
+        child: MessageSelection(
+          text: blockText,
+          onQuote: m.isStreaming ? null : onQuote,
+          onMore: m.isStreaming ? null : () => _openMenu(context),
+          child: MarkdownBody(
+            text: blockText,
+            streaming: streamingBlock,
+            selectable: false,
+          ),
+        ),
+      );
+    }
+
+    final useTimeline = m.segments.isNotEmpty;
+    final children = <Widget>[];
+
+    if (useTimeline) {
+      for (var i = 0; i < m.segments.length; i++) {
+        final seg = m.segments[i];
+        final isLast = i == m.segments.length - 1;
+        switch (seg.kind) {
+          case MessageSegmentKind.thought:
+            if (seg.text.trim().isNotEmpty) {
+              children.add(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: ThinkingPill(
+                    reasoning: seg.text,
+                    active: m.isStreaming && isLast,
+                    streaming: m.isStreaming && isLast,
+                  ),
+                ),
+              );
+            }
+          case MessageSegmentKind.tool:
+            final tool = seg.toolId != null ? toolsById[seg.toolId!] : null;
+            if (tool != null) {
+              children.add(ToolRow(key: ValueKey(tool.id), tool: tool));
+              for (final app in appsByToolId[tool.id] ?? const <McpAppTool>[]) {
+                children.add(buildMcpApp(tool, app));
+              }
+            }
+          case MessageSegmentKind.text:
+            if (seg.text.trim().isNotEmpty) {
+              if (children.isNotEmpty) children.add(const SizedBox(height: 4));
+              children.add(
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 2),
+                  child: buildTextBlock(seg.text, streamingBlock: m.isStreaming && isLast),
+                ),
+              );
+            }
+        }
+      }
+    } else {
+      final thinkingActive = m.isStreaming && !hasText && !hasTools;
+      if (hasThought) {
+        children.add(
           Padding(
             padding: const EdgeInsets.only(bottom: 4),
             child: ThinkingPill(
@@ -126,63 +217,37 @@ class AssistantMessage extends StatelessWidget {
               streaming: m.isStreaming,
             ),
           ),
-        if (hasTools)
-          for (final t in m.toolCalls)
-            ToolRow(
-              key: ValueKey(t.id),
-              tool: t,
-            ),
-        for (final match in matchedApps)
-          if (match.app.hasAuxPane)
-            _AuxPanePill(
-              app: match.app,
-              onTap: () => ctrl.openMcpAppInSidePanel(match.app),
-            )
-          else if (match.app.isInlineEligible)
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              child: McpAppWebView(
-                client: ctrl.client,
-                tool: match.app,
-                mode: McpAppSurfaceMode.inline,
-                initialArgs: _tryDecodeMap(match.tool.rawInputPreview),
-                initialResult: _tryDecodeResult(match.tool.rawOutputPreview),
-                onSendMessage: (txt, {bool startNew = false}) async {
-                  if (startNew) {
-                    await ctrl.newConversation();
-                  }
-                  await ctrl.sendPrompt(txt);
-                },
-                onUpdateModelContext: (label, txt) => ctrl.updateModelContext(label, txt),
-                onOpenUrl: ctrl.handleUriLink,
-                onOpenFileUri: ctrl.handleUriLink,
-                onOpenInSidePanel: () => ctrl.openMcpAppInSidePanel(match.app),
-              ),
-            ),
-        if (m.isStreaming && !hasText && !hasThought && !hasTools)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 6),
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: TypingIndicator(),
-            ),
+        );
+      }
+      for (final t in m.toolCalls) {
+        children.add(ToolRow(key: ValueKey(t.id), tool: t));
+        for (final app in appsByToolId[t.id] ?? const <McpAppTool>[]) {
+          children.add(buildMcpApp(t, app));
+        }
+      }
+      if (hasText) {
+        if (hasThought || hasTools) children.add(const SizedBox(height: 4));
+        children.add(buildTextBlock(m.text, streamingBlock: m.isStreaming));
+      }
+    }
+
+    if (m.isStreaming && !hasText && !hasThought && !hasTools) {
+      children.add(
+        const Padding(
+          padding: EdgeInsets.symmetric(vertical: 6),
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: TypingIndicator(),
           ),
-        if (hasText) ...[
-          if (hasThought || hasTools) const SizedBox(height: 4),
-          GestureDetector(
-            onLongPress: m.isStreaming ? null : () => _openMenu(context),
-            child: MessageSelection(
-              text: m.text,
-              onQuote: m.isStreaming ? null : onQuote,
-              onMore: m.isStreaming ? null : () => _openMenu(context),
-              child: MarkdownBody(
-                text: m.text,
-                streaming: m.isStreaming,
-                selectable: false,
-              ),
-            ),
-          ),
-        ],
+        ),
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ...children,
         if (showActions && !m.isStreaming && (hasText || hasTools))
           ReplyActionRow(
             text: () => m.text,

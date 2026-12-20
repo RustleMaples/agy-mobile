@@ -2175,6 +2175,7 @@ class AgyController extends ChangeNotifier {
         }
         break;
       case 'agent_text_chunk':
+        if (_pendingThoughtBuf.isNotEmpty) _flushStreamBuffers();
         _startPhase('生成回复');
         final textChunk = (evt['text'] ?? '').toString();
         _recordLiveChunk(textChunk);
@@ -2182,6 +2183,7 @@ class AgyController extends ChangeNotifier {
         _scheduleFlush();
         break;
       case 'agent_thought_chunk':
+        if (_pendingTextBuf.isNotEmpty) _flushStreamBuffers();
         _startPhase('思考中');
         final thoughtChunk = (evt['text'] ?? '').toString();
         _recordLiveChunk(thoughtChunk);
@@ -2360,13 +2362,13 @@ class AgyController extends ChangeNotifier {
     }
     final last = _messages.last;
     last.isStreaming = true;
+    if (addThought.isNotEmpty) {
+      last.appendThought(addThought);
+    }
     if (addText.isNotEmpty) {
-      last.text += addText;
+      last.appendText(addText);
       final beat = _texture.next(last.text);
       if (beat != null) Feel.stream(beat);
-    }
-    if (addThought.isNotEmpty) {
-      last.thought += addThought;
     }
 
     if (_activeTimers.isNotEmpty) {
@@ -2458,6 +2460,7 @@ class AgyController extends ChangeNotifier {
         rawInputPreview: rawInPreview,
         rawOutputPreview: rawOutPreview,
       ));
+      _messages.last.addToolSegment(id);
     }
     _handleScheduleToolEvent(id, title, rawInVal, rawOutVal);
     _notify();
